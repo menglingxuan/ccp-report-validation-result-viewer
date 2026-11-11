@@ -4,7 +4,8 @@
 // 契约（见 docs/DATA_SCHEMA.md §3.1/§3.2）：
 //   - `reportChannelDefs = [{id,name,desc,format,fieldDefs:[{id,name,userTag,type}]}]`；
 //   - `sourceChannelDefs = [{id,name,format}]`（format: csv / xml）；
-//   - `usedCtxKeyDefs = { <ctxKey>: {id,type,rules,def} }`（rules: fmd / cvt / vdt），item.ctxDtls 只留 {hits}；
+//   - `usedCtxKeyDefs = [{name,id,type,rules,def}]`（数组形态；旧的对象形态 `<ctxKey>: {id,…}` 仍可读），
+//     `rules` 为 fmd / cvt / vdt 名称数组，item.ctxDtls 只留 `{ id, hits }`（旧对象形态只留 `{ hits }`）；
 //   - item.channels[].id / .sources[].id / .sources[].fields[].id / 规则 metaCtxs 必须在对应声明表里解析；
 //   - item 里可以重复写名称，但必须与声明一致；声明表被引用时不可省；
 //   - warnings / errors / uncompared 只写名称（不带 id），logs 与 skippedItems 写 id。
@@ -92,8 +93,8 @@ test('契约：hoistRegistries 把 item 内的定义提到声明表（生成器�
     fieldDefs: [FIELD],
   }]);
   assert.deepEqual(migrated.sourceChannelDefs, [{ id: 1, name: SRC_A, format: 'csv' }]);
-  assert.deepEqual(migrated.usedCtxKeyDefs, { [CTX_KEY]: { id: 1, type: 'builtin', rules: ['fmd'], def: 'HKTR 默认上下文' } });
-  assert.deepEqual(migrated.items[0].ctxDtls, { [CTX_KEY]: { hits: 'h' } }, 'item 内只留 { hits }');
+  assert.deepEqual(migrated.usedCtxKeyDefs, [{ name: CTX_KEY, id: 1, type: 'builtin', rules: ['fmd'], def: 'HKTR 默认上下文' }]);
+  assert.deepEqual(migrated.items[0].ctxDtls, [{ id: 1, hits: 'h' }], 'item 内只留 { id, hits }');
   assert.equal('fields' in migrated.items[0].channels[0], false, 'item 内不再写字段定义');
   assert.equal(migrated.items[0].channels[0].sources[0].fields[0].cmpRight.valueSrcFmt, 'xml', 'valueSrcFmt 原样保留');
   assert.equal(validateDataset(migrated).ok, true, JSON.stringify(validateDataset(migrated).errors));
@@ -112,7 +113,7 @@ test('契约：旧字段名不再被归一化（srcType / scopes 一律视为非
       }],
     }],
   });
-  assert.deepEqual(legacy.usedCtxKeyDefs[CTX_KEY].rules, [], 'scopes 不再被读成 rules');
+  assert.deepEqual(legacy.usedCtxKeyDefs.find((e) => e.name === CTX_KEY).rules, [], 'scopes 不再被读成 rules');
   assert.equal('srcType' in legacy.items[0].channels[0].sources[0].fields[0].cmpLeft, true, 'srcType 不再被改名');
   const r = validateDataset(legacy);
   assert.equal(r.ok, false);

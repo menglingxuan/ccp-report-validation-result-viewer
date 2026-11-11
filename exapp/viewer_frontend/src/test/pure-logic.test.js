@@ -351,15 +351,18 @@ test('每个 item 都有独立的 ctxDtls（需求 9）', () => {
   const hydrated = T.setData(raw);  // 查看器加载形态（hydrate 补回定义）
   assert.ok(hydrated.items[0].ctxDtls, 'item 应内联 ctxDtls');
   assert.equal(hydrated.ctxDtls, undefined, '顶层不应有 ctxDtls（定义在顶层 usedCtxKeyDefs）');
-  // 落盘形态：item 内只留 { hits }（id / 定义在顶层 usedCtxKeyDefs，加载时补回）。
-  assert.deepEqual(Object.keys(raw.items[0].ctxDtls['hktr.ctx.default']), ['hits']);
+  // 落盘形态（新形态）：item 内只留 { id, hits }（名称 / 定义在顶层 usedCtxKeyDefs，加载时按 id 补回）。
+  assert.ok(Array.isArray(raw.items[0].ctxDtls), 'item.ctxDtls 应为数组（v4 新形态）');
+  assert.deepEqual(Object.keys(raw.items[0].ctxDtls[0]), ['id', 'hits']);
+  // hydrate 后：数组条目带 name / display / id / rules / type。
+  const pick = (it) => (it.ctxDtls || []).find((d) => d.name === 'hktr.ctx.default');
+  assert.ok(Array.isArray(hydrated.items[0].ctxDtls), 'hydrate 后 item.ctxDtls 仍为数组（内存形态）');
   assert.notEqual(
-    hydrated.items[0].ctxDtls['hktr.ctx.default'].hits,
-    hydrated.items[1].ctxDtls['hktr.ctx.default'].hits,
+    pick(hydrated.items[0]).hits,
+    pick(hydrated.items[1]).hits,
     '不同 item 的 ctx hits 定义应不同',
   );
-  // hydrate 后：id(int) / rules(规则名数组) / type(builtin|user) 齐备。
-  const d0 = hydrated.items[0].ctxDtls['hktr.ctx.default'];
+  const d0 = pick(hydrated.items[0]);
   assert.ok(Number.isInteger(d0.id) && d0.id > 0, 'ctxDtls 应有正整数 id（从顶层补回）');
   assert.ok(Array.isArray(d0.rules) && d0.rules.length > 0, 'hydrate 后 ctxDtls 应有 rules 数组');
   assert.ok(d0.rules.every((r) => ['fmd', 'cvt', 'vdt'].includes(r)), 'rules 只能是 fmd / cvt / vdt');

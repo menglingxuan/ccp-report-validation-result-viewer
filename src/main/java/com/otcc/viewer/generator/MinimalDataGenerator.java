@@ -18,7 +18,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.LinkedHashMap;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -101,7 +101,7 @@ public final class MinimalDataGenerator {
                 .counterpartyItemId("")
                 .platformOriTradeId("PT-ME-0001")
                 .platformOriTradeDealId("PD-ME-0001")
-                .ctxDtls(new LinkedHashMap<>())
+                .ctxDtls(new ArrayList<>())
                 .channels(List.of(channel))
                 .warnings(List.of())
                 .errors(List.of())

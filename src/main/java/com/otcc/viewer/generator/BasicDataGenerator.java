@@ -9,6 +9,7 @@ import com.otcc.viewer.model.ChannelFiles;
 import com.otcc.viewer.model.CmpSide;
 import com.otcc.viewer.model.ConversionRule;
 import com.otcc.viewer.model.CtxDetail;
+import com.otcc.viewer.model.CtxKeyDef;
 import com.otcc.viewer.model.ExcelFile;
 import com.otcc.viewer.model.ExtraResult;
 import com.otcc.viewer.model.Field;
@@ -97,9 +98,11 @@ public final class BasicDataGenerator {
         String product = "IRS";
         String tradeId = "BASIC-0001";
 
-        Map<String, CtxDetail> ctxDtls = buildCtxDefs();
+        List<CtxDetail> ctxDtls = buildCtxDefs();
         Map<String, Integer> ctxIdByKey = new LinkedHashMap<>();
-        ValidationJsonGenerator.buildUsedCtxKeyDefs().forEach((k, v) -> ctxIdByKey.put(k, v.getId()));
+        for (CtxKeyDef def : ValidationJsonGenerator.buildUsedCtxKeyDefs()) {
+            ctxIdByKey.putIfAbsent(def.getName(), def.getId());
+        }
 
         List<Channel> channels = new ArrayList<>();
         for (String name : List.of("HKTR", "JSFA", "CFTC")) {
@@ -249,14 +252,16 @@ public final class BasicDataGenerator {
         return ctx.get(0) + ":\n-; " + rule;
     }
 
-    private static Map<String, CtxDetail> buildCtxDefs() {
-        Map<String, CtxDetail> defs = new LinkedHashMap<>();
-        for (String name : List.of("HKTR", "JSFA", "CFTC")) {
-            String p = name.toLowerCase();
-            defs.put(p + ".ctx.default", CtxDetail.builder()
-                    .hits("命中 3 个映射条目（EO 2 / AO 1）").build());
-            defs.put(p + ".ctx.v2", CtxDetail.builder()
-                    .hits("命中 2 个映射条目（EO 1 / AO 1）").build());
+    private static List<CtxDetail> buildCtxDefs() {
+        List<CtxDetail> defs = new ArrayList<>();
+        for (CtxKeyDef key : ValidationJsonGenerator.buildUsedCtxKeyDefs()) {
+            if (key.getName().endsWith(".ctx.default")) {
+                defs.add(CtxDetail.builder().id(key.getId())
+                        .hits("命中 3 个映射条目（EO 2 / AO 1）").build());
+            } else if (key.getName().endsWith(".ctx.v2")) {
+                defs.add(CtxDetail.builder().id(key.getId())
+                        .hits("命中 2 个映射条目（EO 1 / AO 1）").build());
+            }
         }
         return defs;
     }

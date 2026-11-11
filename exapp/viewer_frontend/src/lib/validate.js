@@ -7,7 +7,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveConfigFile } from './config.js';
-import { CTX_RULES, DEFAULT_COMPATIBLE_API_VERSIONS, normalizeCompatibleApiVersions, apiVersionSupported } from '../public/core.js';
+import { CTX_RULES, DEFAULT_COMPATIBLE_API_VERSIONS, normalizeCompatibleApiVersions, apiVersionSupported,
+  normalizeCtxKeyDefs, normalizeCtxDtls } from '../public/core.js';
 
 // 可加载的 API（数据契约）版本白名单：**默认读配置文件**（`config.json`，或 `REPORT_VIEWER_CONFIG=dev|test|prod`
 // 对应的 `config-<env>.json` 里的顶层 `compatibleApiVersions`），与查看器 / 扫描器 / 启动校验共用同一口径；
@@ -216,10 +217,9 @@ export function validateDataset(json, opts) {
   if (json.sourceChannelDefs !== undefined && !Array.isArray(json.sourceChannelDefs)) {
     errors.push('sourceChannelDefs 必须是数组（顶层来源渠道声明表）');
   }
-  if (json.usedCtxKeyDefs !== undefined && json.usedCtxKeyDefs !== null
-      && (typeof json.usedCtxKeyDefs !== 'object' || Array.isArray(json.usedCtxKeyDefs))) {
-    errors.push('usedCtxKeyDefs 必须是对象（顶层 ctxKey 声明表：ctxKey -> 定义）');
-  }
+  // ctxKey 声明表同样是「定义只写一次」，但**允许两种形态**（都属 v4 契约，格式版本号不变）：
+  //   旧：{ <ctxKey>: { id, type, rules, def } }     新：[{ name, id, type, rules, def }]
+  // 形态判定 / 缺 id / 重复 id 等结构问题由 public/core.js 的 normalizeCtxKeyDefs() 统一报出（见下文）。
   // 旧键名（channels / sources / ctxKeyDefs）与旧 item 元数据名（platformTradeId / platformDealId）
   // 已移除：出现即报错，避免两套口径共存。
   ['channels', 'sources'].forEach(function (k) {
@@ -311,32 +311,28 @@ export function validateDataset(json, opts) {
       declareSource(s.id, s.name, label);
     });
   }
-  // ctxKey 声明表（ctxKey -> { id, type, rules, def }）：id 数据集内唯一；rules 只能是 fmd / cvt / vdt。
-  const ctxDeclared = {};
-  const ctxDeclaredByKey = {};
-  if (json.usedCtxKeyDefs && typeof json.usedCtxKeyDefs === 'object' && !Array.isArray(json.usedCtxKeyDefs)) {
-    Object.keys(json.usedCtxKeyDefs).forEach(function (key) {
-      const d = json.usedCtxKeyDefs[key] || {};
-      const label = 'usedCtxKeyDefs.' + key;
-      if (typeof d.id !== 'number' || !Number.isInteger(d.id) || d.id <= 0) {
-        errors.push(label + ' 缺少正整数 id');
-      } else if (ctxDeclared[d.id] != null) {
-        errors.push(label + ' 的 id 与 usedCtxKeyDefs.' + ctxDeclared[d.id] + ' 重复：' + d.id);
-      } else {
-        ctxDeclared[d.id] = key;
-      }
-      ctxDeclaredByKey[key] = d.id;
-      if (d.type !== undefined && d.type !== null && d.type !== 'builtin' && d.type !== 'user') {
-        errors.push(label + ' 的 type 只能是 "builtin" 或 "user"');
-      }
-      const rules = d.rules;
-      const okRules = (Array.isArray(rules) && rules.length > 0 && rules.every(function (r) { return CTX_RULES.indexOf(r) >= 0; }))
-        || CTX_RULES.indexOf(rules) >= 0;
-      if (!okRules) errors.push(label + ' 的 rules 必须是 ' + CTX_RULES.join(' / ') + ' 之一或由它们组成的数组');
-      if (d.def !== undefined && d.def !== null && typeof d.def !== 'string') errors.push(label + ' 的 def 必须是字符串或 null');
-      if (d.hits !== undefined) errors.push(label + ' 不应带 hits（命中数与 item 绑定，写在 item.ctxDtls 里）');
-    });
-  }
+  // ctxKey 声明表：旧形态 `<ctxKey> -> { id, type, rules, def }` / 新形态 `[{ name, id, type, rules, def }]`。
+  //   - id 数据集内唯一（name 允许重复：**同名不同 id 是不同 ctxKey**，这正是改用数组形态的原因）；
+  //   - rules 只能是 fmd / cvt / vdt；条目不得带 hits（命中数是 item 级信息）。
+  // 结构类问题（形态非法 / 缺 name / 缺正整数 id / id 或 (name,id) 重复）由 core.js 归一化后直接报出，
+  // 文案沿用 `usedCtxKeyDefs.<name>`（旧形态）与 `usedCtxKeyDefs[<i>]`（新形态）两种 label。
+  const ctxDecl = normalizeCtxKeyDefs(json.usedCtxKeyDefs);
+  ctxDecl.errors.forEach(function (e) { errors.push(e); });
+  const ctxDeclared = {}; // id -> name（metaCtxs / ctxDtls 的 id 引用解析）
+  ctxDecl.list.forEach(function (entry) {
+    const label = entry.label;
+    const d = entry.raw || {};
+    if (entry.id != null && ctxDeclared[entry.id] == null) ctxDeclared[entry.id] = entry.name;
+    if (d.type !== undefined && d.type !== null && d.type !== 'builtin' && d.type !== 'user') {
+      errors.push(label + ' 的 type 只能是 "builtin" 或 "user"');
+    }
+    const rules = d.rules;
+    const okRules = (Array.isArray(rules) && rules.length > 0 && rules.every(function (r) { return CTX_RULES.indexOf(r) >= 0; }))
+      || CTX_RULES.indexOf(rules) >= 0;
+    if (!okRules) errors.push(label + ' 的 rules 必须是 ' + CTX_RULES.join(' / ') + ' 之一或由它们组成的数组');
+    if (d.def !== undefined && d.def !== null && typeof d.def !== 'string') errors.push(label + ' 的 def 必须是字符串或 null');
+    if (d.hits !== undefined) errors.push(label + ' 不应带 hits（命中数与 item 绑定，写在 item.ctxDtls 里）');
+  });
   // 消息段的名称解析：引用 ⊆ 声明（只按名称校验，消息段不带 id）。
   const refOpts = {
     hasChannel: function (name) { return chDeclaredByName[name] != null; },
@@ -382,33 +378,46 @@ export function validateDataset(json, opts) {
       errors.push(label + ' 缺少 channels 数组');
       return;
     }
-    // item.ctxDtls：只写 { hits }（ctxKey 即 id 引用，id 与 type/rules/def 定义在顶层 usedCtxKeyDefs）。
-    const itemCtxKeys = {};
+    // item.ctxDtls：只写 `{ id, hits }`（新形态数组）或 `<ctxKey>: { hits }`（旧形态对象）。
+    //   - 新形态：id 是引用，名称 / 定义全在顶层 usedCtxKeyDefs；
+    //   - 旧形态：名称就是引用（对象键表达不了「同名不同 id」，因此重名数据必须用数组）。
+    // 两种形态**不得混用**：声明表是数组时 item 必须数组，反之亦然（混用 = 写端只改了一半，语义无法唯一确定）。
+    const itemCtx = normalizeCtxDtls(item.ctxDtls, ctxDecl);
+    const itemCtxIds = {}; // metaCtxs 的 id 引用必须同时出现在本 item 的 ctxDtls 里
     if (item.ctxDefs !== undefined) {
-      errors.push(label + ' ctxDefs 已改名（-> ctxDtls，值为 { hits }）');
+      errors.push(label + ' ctxDefs 已改名（-> ctxDtls）');
     }
-    if (item.ctxDtls !== undefined && (typeof item.ctxDtls !== 'object' || item.ctxDtls === null || Array.isArray(item.ctxDtls))) {
-      errors.push(label + ' ctxDtls 必须是对象（ctxKey -> { hits }）');
+    if (item.ctxDtls !== undefined && itemCtx.form === 'invalid') {
+      errors.push(label + ' ctxDtls 必须是对象（旧版：ctxKey -> { hits }）或数组（新版：[{ id, hits }]）');
     } else if (item.ctxDtls) {
-      Object.keys(item.ctxDtls).forEach(function (key) {
-        const def = item.ctxDtls[key];
-        const dlabel = label + ' ctxDtls.' + key;
-        if (!def || typeof def !== 'object' || Array.isArray(def)) { errors.push(dlabel + ' 必须是对象'); return; }
-        if (!Object.prototype.hasOwnProperty.call(ctxDeclaredByKey, key)) {
-          errors.push(dlabel + ' 的 ctxKey 未在顶层 usedCtxKeyDefs 声明表里声明');
-        } else {
-          itemCtxKeys[key] = true;
-        }
-        if (def.hits !== undefined && def.hits !== null && typeof def.hits !== 'string') {
+      if (ctxDecl.form === 'array' && itemCtx.form === 'object') {
+        errors.push(label + ' ctxDtls 与顶层 usedCtxKeyDefs 的形态不一致：声明表是数组（新版），本 item 必须是 [{ id, hits }]');
+      }
+      if (ctxDecl.form === 'object' && itemCtx.form === 'array') {
+        errors.push(label + ' ctxDtls 与顶层 usedCtxKeyDefs 的形态不一致：声明表是对象（旧版），本 item 必须是 { <ctxKey>: { hits } }');
+      }
+      itemCtx.errors.forEach(function (e) { errors.push(label + ' ' + e); });
+      itemCtx.list.forEach(function (entry) {
+        const dlabel = label + ' ' + entry.label;
+        const raw = entry.raw || {};
+        if (entry.id != null) itemCtxIds[entry.id] = true;
+        if (raw.hits !== undefined && raw.hits !== null && typeof raw.hits !== 'string') {
           errors.push(dlabel + ' 的 hits 必须是字符串或 null');
         }
         ['id', 'type', 'rules', 'def'].forEach(function (k) {
-          if (def[k] !== undefined) {
-            errors.push(dlabel + ' 不应带 ' + k + '（' + (k === 'id'
-              ? 'ctxKey 本身就是引用，id 只在 usedCtxKeyDefs 里写'
-              : '定义已移到顶层 usedCtxKeyDefs.' + key) + '）');
+          if (raw[k] === undefined) return;
+          if (k === 'id') {
+            // 数组形态的 id 就是引用本身；对象形态不允许重复写 id（名称已经是引用）。
+            if (itemCtx.form === 'object') {
+              errors.push(dlabel + ' 不应带 id（ctxKey 本身就是引用，id 只在 usedCtxKeyDefs 里写）');
+            }
+            return;
           }
+          errors.push(dlabel + ' 不应带 ' + k + '（定义已移到顶层 usedCtxKeyDefs' + (entry.name ? '.' + entry.name : '') + '）');
         });
+        if (itemCtx.form === 'array' && raw.name !== undefined) {
+          errors.push(dlabel + ' 不应带 name（名称只写在 usedCtxKeyDefs 声明表里，item 只留 id 引用）');
+        }
       });
     }
     // item 元数据改名（无向后兼容）：旧键名出现即报错，避免新旧字段并存导致筛选静默失效。
@@ -553,7 +562,7 @@ export function validateDataset(json, opts) {
               (Array.isArray(r.metaCtxs) ? r.metaCtxs : []).forEach(function (cid) {
                 if (typeof cid !== 'number' || ctxDeclared[cid] == null) {
                   errors.push(flabel + ' ' + rk + '.metaCtxs 引用了未在 usedCtxKeyDefs 声明的 ctx id：' + cid);
-                } else if (!itemCtxKeys[ctxDeclared[cid]]) {
+                } else if (!itemCtxIds[cid]) {
                   errors.push(flabel + ' ' + rk + '.metaCtxs 引用的 ctxKey「' + ctxDeclared[cid] + '」未写在本 item 的 ctxDtls 里');
                 }
               });

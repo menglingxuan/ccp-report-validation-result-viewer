@@ -225,6 +225,7 @@ Java 侧目标：
 | 1 | `srcType` 兼容归一 | `core.js` / `validate.js` | 契约已改 `valueSrcFmt`，且无老数据外流 |
 | 2 | `item.fields` 老形态回退 | `core.js` / `validate.js` | 已迁到 `reportChannelDefs[].fieldDefs` |
 | 3 | `usedCtxKeyDefs` 旧 `scopes`（数字）兼容 | `core.js` / `app.js` | 已改 `rules`（fmd / cvt / vdt 规则名）→ ✅ 已删 |
+| 3.1 | ctxKey 声明表 / `item.ctxDtls` 的对象键形态 | `core.js` / `validate.js` / `app.js` / `sample-data.js` / Java 模型 | 已改**数组 + id 引用**（支持同名不同 id）；旧对象形态**保留读取兼容**（版本号不变），写入方一律写数组。见 `docs/DATA_SCHEMA.md` §3.1 与 `test/ctx-forms-compat.test.js` |
 | 4 | `enabledChannels` 检测分支 | `validate.js` / `core.js` 注释 | 契约早已单点化 |
 | 5 | 根级 `channels` / `sources` 识别 | `validate.js` / `core.js` / `sample-data.js` | 已改名 |
 | 6 | `tools/migrate-legacy-data.js` 及其文档章节 / 测试用例 | `tools/` / `docs/` / `test/` | 迁移窗口结束后无用 → ✅ 已删 |

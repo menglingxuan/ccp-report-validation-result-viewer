@@ -217,8 +217,8 @@ public final class ValidationJsonGenerator {
      * <pre>
      * dataset.reportChannelDefs = [ { id, name, desc, format, fieldDefs: [ {id,name,userTag,type} ] } ]
      * dataset.sourceChannelDefs = [ { id, name, format } ]                 // format: csv / xml
-     * dataset.usedCtxKeyDefs    = { &lt;ctxKey&gt;: { id, type, rules, def } }   // rules: fmd / cvt / vdt
-     * item.ctxDtls              = { &lt;ctxKey&gt;: { hits } }
+     * dataset.usedCtxKeyDefs    = [ { name, id, type, rules, def } ]       // rules: fmd / cvt / vdt
+     * item.ctxDtls              = [ { id, hits } ]
      * rule.ctxRaw               = "&lt;ctxKey&gt; and &lt;ctxKey&gt;" | null     // 命中 ctxKey 的原始表达式
      * rule.metaCtxs             = [ id, … ]                          // 命中 ctxKey 的 id 引用
      * item.channels             = [ { id, enabled?, files, sources: [ { id, fields } ] } ]
@@ -334,16 +334,16 @@ public final class ValidationJsonGenerator {
                 }
             }
         }
-        // ctxKey 命中摘要：item 内只留 { hits }（id / type / rules / def 定义由生成器写在
-        // dataset.usedCtxKeyDefs；ctxKey 本身就是键，不再重复写 id）。
+        // ctxKey 命中摘要：item 内只留 { id, hits }（名称 / type / rules / def 定义由生成器写在
+        // dataset.usedCtxKeyDefs；名称允许重复，因此一律按 id 引用）。
         for (ValidationItem item : dataset.getItems()) {
             if (item.getCtxDtls() != null) {
-                Map<String, CtxDetail> slim = new LinkedHashMap<>();
-                for (Map.Entry<String, CtxDetail> e : item.getCtxDtls().entrySet()) {
-                    slim.put(e.getKey(), CtxDetail.builder()
-                            .hits(e.getValue() == null ? null : e.getValue().getHits())
-                            .build());
+                List<CtxDetail> slim = new ArrayList<>();
+                for (CtxDetail d : item.getCtxDtls()) {
+                    if (d == null) continue;
+                    slim.add(CtxDetail.builder().id(d.getId()).hits(d.getHits()).build());
                 }
+                slim.sort(Comparator.comparing(CtxDetail::getId));
                 item.setCtxDtls(slim);
             }
             // 消息段只保留名称（模型里已无 id 字段；这里无需再清理）。
@@ -416,7 +416,7 @@ public final class ValidationJsonGenerator {
         List<Message> errors = new ArrayList<>();
         List<UncomparedEntry> uncompared = new ArrayList<>();
         List<ChannelBuild> channelBuilds = new ArrayList<>();
-        Map<String, CtxDetail> ctxDtls = buildCtxDefs(i);
+        List<CtxDetail> ctxDtls = buildCtxDefs(i);
         Map<String, Integer> ctxIdByKey = ctxIdByKey(buildUsedCtxKeyDefs());
         // Enable flag: written as channels[].enabled (the single source of truth).
         List<String> enabledNames = switch (i % 3) {
@@ -969,62 +969,60 @@ public final class ValidationJsonGenerator {
     }
 
     /**
-     * Item-level ctx hit summaries: {@code <ctxKey> -> { hits }}.
-     * The definitions themselves (id / type / rules / def) are dataset level and are built once by
+     * Item-level ctx hit summaries: {@code [{ id, hits }]}.
+     * The definitions themselves (name / type / rules / def) are dataset level and are built once by
      * {@link #buildUsedCtxKeyDefs()} - they are not repeated per item.
      */
-    private static Map<String, CtxDetail> buildCtxDefs(int itemIndex) {
+    private static List<CtxDetail> buildCtxDefs(int itemIndex) {
         int seed = itemIndex;
-        Map<String, CtxDetail> defs = new LinkedHashMap<>();
-        for (String chName : CHANNEL_NAMES) {
-            String p = chName.toLowerCase();
-            defs.put(p + ".ctx.default", CtxDetail.builder()
-                    .hits("命中 " + (3 + seed % 3) + " 个映射条目（EO 2 / AO 1）").build());
-            defs.put(p + ".ctx.v2", CtxDetail.builder()
-                    .hits("命中 " + (2 + seed % 2) + " 个映射条目（EO 1 / AO 1）").build());
-            defs.put(p + ".ctx.v3", CtxDetail.builder()
-                    .hits("命中 " + (1 + seed % 2) + " 个映射条目（EO 1 / AO 0）").build());
-            defs.put(p + ".ctx.extended.production.region.east.v2024.latest", CtxDetail.builder()
-                    .hits("命中 " + (4 + seed % 2) + " 个映射条目（EO 2 / AO 2）").build());
-            defs.put(p + ".ctx.conv.default", CtxDetail.builder()
-                    .hits("命中 " + (2 + seed % 2) + " 个转换规则（@trim / @toUpper 等）").build());
-            defs.put(p + ".ctx.conv.v2", CtxDetail.builder()
-                    .hits("命中 " + (1 + seed % 2) + " 个转换规则").build());
-            defs.put(p + ".ctx.val.default", CtxDetail.builder()
-                    .hits("命中 " + (3 + seed % 3) + " 个校验规则（枚举/正则/非空）").build());
-            defs.put(p + ".ctx.val.v2", CtxDetail.builder()
-                    .hits("命中 " + (2 + seed % 2) + " 个校验规则").build());
+        List<CtxDetail> defs = new ArrayList<>();
+        for (CtxKeyDef key : buildUsedCtxKeyDefs()) {
+            defs.add(CtxDetail.builder().id(key.getId()).hits(ctxHitsOf(key.getName(), seed)).build());
         }
         return defs;
     }
 
+    /** Per-item hit summary text per ctxKey name (the item specific part of {@code ctxDtls}). */
+    private static String ctxHitsOf(String name, int seed) {
+        if (name.endsWith(".ctx.default")) return "命中 " + (3 + seed % 3) + " 个映射条目（EO 2 / AO 1）";
+        if (name.endsWith(".ctx.v2")) return "命中 " + (2 + seed % 2) + " 个映射条目（EO 1 / AO 1）";
+        if (name.endsWith(".ctx.v3")) return "命中 " + (1 + seed % 2) + " 个映射条目（EO 1 / AO 0）";
+        if (name.endsWith(".ctx.extended.production.region.east.v2024.latest")) return "命中 " + (4 + seed % 2) + " 个映射条目（EO 2 / AO 2）";
+        if (name.endsWith(".ctx.conv.default")) return "命中 " + (2 + seed % 2) + " 个转换规则（@trim / @toUpper 等）";
+        if (name.endsWith(".ctx.conv.v2")) return "命中 " + (1 + seed % 2) + " 个转换规则";
+        if (name.endsWith(".ctx.val.default")) return "命中 " + (3 + seed % 3) + " 个校验规则（枚举/正则/非空）";
+        if (name.endsWith(".ctx.val.v2")) return "命中 " + (2 + seed % 2) + " 个校验规则";
+        return null;
+    }
+
     /**
      * Dataset-level ctxKey declarations of the ctxKeys actually used by the items
-     * ({@code $root.usedCtxKeyDefs}): {@code <ctxKey> -> { id, type, rules, def }};
+     * ({@code $root.usedCtxKeyDefs}): {@code [{ name, id, type, rules, def }]};
      * {@code rules} uses rule names ({@code fmd} field mapping / {@code cvt} conversion /
-     * {@code vdt} validation).
+     * {@code vdt} validation). Names may repeat (ids are unique) - the array form is what makes
+     * that representable.
      */
-    public static Map<String, CtxKeyDef> buildUsedCtxKeyDefs() {
-        Map<String, CtxKeyDef> defs = new LinkedHashMap<>();
+    public static List<CtxKeyDef> buildUsedCtxKeyDefs() {
+        List<CtxKeyDef> defs = new ArrayList<>();
         int id = 1;
         for (String chName : CHANNEL_NAMES) {
             String p = chName.toLowerCase();
-            defs.put(p + ".ctx.default", CtxKeyDef.builder().id(id++).type("builtin").rules(List.of("fmd"))
+            defs.add(CtxKeyDef.builder().name(p + ".ctx.default").id(id++).type("builtin").rules(List.of("fmd"))
                     .def(chName + " 默认上下文（标准报送场景）").build());
-            defs.put(p + ".ctx.v2", CtxKeyDef.builder().id(id++).type("builtin").rules(List.of("fmd"))
+            defs.add(CtxKeyDef.builder().name(p + ".ctx.v2").id(id++).type("builtin").rules(List.of("fmd"))
                     .def(chName + " v2 上下文（2024 新版映射）").build());
-            defs.put(p + ".ctx.v3", CtxKeyDef.builder().id(id++).type("builtin").rules(List.of("fmd"))
+            defs.add(CtxKeyDef.builder().name(p + ".ctx.v3").id(id++).type("builtin").rules(List.of("fmd"))
                     .def(chName + " v3 上下文（最新版映射）").build());
-            defs.put(p + ".ctx.extended.production.region.east.v2024.latest",
-                    CtxKeyDef.builder().id(id++).type("user").rules(List.of("fmd"))
-                            .def(chName + " 扩展上下文（生产·东部区域·2024 最新）").build());
-            defs.put(p + ".ctx.conv.default", CtxKeyDef.builder().id(id++).type("builtin").rules(List.of("cvt"))
+            defs.add(CtxKeyDef.builder().name(p + ".ctx.extended.production.region.east.v2024.latest")
+                    .id(id++).type("user").rules(List.of("fmd"))
+                    .def(chName + " 扩展上下文（生产·东部区域·2024 最新）").build());
+            defs.add(CtxKeyDef.builder().name(p + ".ctx.conv.default").id(id++).type("builtin").rules(List.of("cvt"))
                     .def(chName + " 值转换默认上下文（EO 归一化）").build());
-            defs.put(p + ".ctx.conv.v2", CtxKeyDef.builder().id(id++).type("builtin").rules(List.of("cvt"))
+            defs.add(CtxKeyDef.builder().name(p + ".ctx.conv.v2").id(id++).type("builtin").rules(List.of("cvt"))
                     .def(chName + " 值转换 v2 上下文").build());
-            defs.put(p + ".ctx.val.default", CtxKeyDef.builder().id(id++).type("builtin").rules(List.of("vdt"))
+            defs.add(CtxKeyDef.builder().name(p + ".ctx.val.default").id(id++).type("builtin").rules(List.of("vdt"))
                     .def(chName + " 终值校验默认上下文").build());
-            defs.put(p + ".ctx.val.v2", CtxKeyDef.builder().id(id++).type("builtin").rules(List.of("vdt"))
+            defs.add(CtxKeyDef.builder().name(p + ".ctx.val.v2").id(id++).type("builtin").rules(List.of("vdt"))
                     .def(chName + " 终值校验 v2 上下文").build());
         }
         return defs;
@@ -1056,9 +1054,12 @@ public final class ValidationJsonGenerator {
         }
     }
 
-    private static Map<String, Integer> ctxIdByKey(Map<String, CtxKeyDef> defs) {
+    private static Map<String, Integer> ctxIdByKey(List<CtxKeyDef> defs) {
         Map<String, Integer> m = new LinkedHashMap<>();
-        defs.forEach((k, v) -> m.put(k, v.getId()));
+        // 名称允许重复（同名不同 id）：按名索引时只保留第一条，生成器的规则引用都用第一条。
+        for (CtxKeyDef d : defs) {
+            m.putIfAbsent(d.getName(), d.getId());
+        }
         return m;
     }
 

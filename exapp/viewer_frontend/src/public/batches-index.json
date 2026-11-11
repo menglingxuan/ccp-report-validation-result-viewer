@@ -1,9 +1,38 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-10-27T18:44:12.478Z",
+  "generatedAt": "2026-11-11T18:01:15.037Z",
   "basedir": "E:/repos/otcc-testing/app/ccp-report-validation-result-viewer/exapp/viewer_frontend/src/public/batches",
-  "count": 24,
+  "count": 25,
   "batches": [
+    {
+      "batchId": "batch-20260818-0900",
+      "batchName": "ctx-dup-20260818-ctxKey同名不同id测试",
+      "date": "2026-08-18",
+      "executedAt": "2026-08-18T09:00:00+08:00",
+      "formatVersion": 4,
+      "dataUrl": "batches/2026-08-18/batch-20260818-0900/report-validation-data.json",
+      "ignoreUrl": "ignore-config-by-platform.json",
+      "path": "E:/repos/otcc-testing/app/ccp-report-validation-result-viewer/exapp/viewer_frontend/src/public/batches/2026-08-18/batch-20260818-0900",
+      "tags": [
+        "ctxKey",
+        "同名不同id",
+        "4items"
+      ],
+      "commandLine": [
+        "java",
+        "-jar",
+        "ccp-report.jar",
+        "--date=2026-08-18"
+      ],
+      "description": "ctxKey 同名不同 id 测试：每个渠道额外有一条**同名但 id 不同**的 ctxKey（<channel>.ctx.default 的第二个注册表），用于验证 usedCtxKeyDefs / item.ctxDtls 的数组形态（旧的对象形态无法表达同名不同 id）。",
+      "metaUrl": "batches/2026-08-18/batch-20260818-0900/batch-meta.json",
+      "summary": {
+        "items": 4,
+        "channels": 3
+      },
+      "reportEnv": "OTCXXX",
+      "creationType": "sample"
+    },
     {
       "batchId": "batch-20260817-1500",
       "batchName": "deleted-20260817-批次软删除测试",
@@ -46,7 +75,6 @@
         "分页测试",
         "28items"
       ],
-      "favorite": false,
       "commandLine": [
         "java",
         "-jar",

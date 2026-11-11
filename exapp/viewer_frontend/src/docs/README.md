@@ -19,8 +19,11 @@
   该块采用**弱化配色 + 虚线边框**的描述性样式（无独立工具条、无强调色、无冗余提示文案），与主题内容拉开层次；
   内容**不进批次索引**（索引只写 `metaUrl`，打开「任务说明」时懒加载 `batch-meta.json`），不显示在批次详情，也不可通过「编辑批次描述」/ `POST /api/batch` 修改；
   开关 `features.descriptionEx`（所有配置文件默认 `true`），契约与扩展步骤见 [`docs/DATA_SCHEMA.md` §6.3](DATA_SCHEMA.md)。
-- **item 只保留 ctx 命中，定义在顶层 `usedCtxKeyDefs`**：`item.ctxDtls[<ctxKey>] = { hits }`（ctxKey 就是引用，`hits` 是本 item 的命中摘要；v4 起不再重复写 `id`），
-  ctxKey 的 `id` / `type` / `rules` / `def` 只在顶层声明表里写一次（见 `docs/DATA_SCHEMA.md` §3.1）。
+- **item 只保留 ctx 命中，定义在顶层 `usedCtxKeyDefs`**：`item.ctxDtls = [ { id, hits } ]`（按 **ctxKey id** 引用，`hits` 是本 item 的命中摘要），
+  ctxKey 的 `name` / `type` / `rules` / `def` 只在顶层声明表 `usedCtxKeyDefs = [ { name, id, … } ]` 里写一次（见 `docs/DATA_SCHEMA.md` §3.1）。
+  - 为什么用数组 + id：同一个 dataset 里可能出现 **ctxKey 名相同、id 不同** 的情况（不同注册表 / 租户带来的同名 ctx），对象键会把后一条整条覆盖掉。
+    **旧的对象形态（`usedCtxKeyDefs = {<ctxKey>:…}`、`item.ctxDtls = {<ctxKey>:{hits}}`）仍然可读**（格式版本号不变），但两种形态不得混用。
+  - 声明表里存在同名多条目时，界面用 `name#id` 区分（`display` 字段，由 `hydrateItem()` 现算）；旧对象形态下则无法表达同名不同 id（校验器会要求改用数组）。
   - `rules` 为**规则名数组**：`fmd` 字段映射 / `cvt` 值转换 / `vdt` 终值校验；同一 ctx 可配置在多种规则中；`type` 为 `builtin`（内置）/ `user`（用户自定义）。旧的数字 `scopes: [1,2,3]` 已废弃（查看器仍能读老数据）。
   - 主列表「命中Ctx」列展示各规则 `metaCtxs` 的 id 并集（解析为 CtxKey），统一使用主题配色标签；字段详情页各规则 section 直接展示各自 `metaCtxs` 的 id 引用（`ctxRaw` 为命中 ctxKey 的原始表达式）。
   - 「命中Ctx」标签单击即弹出定义/命中详情（主列表与详情页均可，弹框跟随标签，长文本/多行可滚动），命中详情内展示该 CtxKey 的**全部 rules** 徽章。
@@ -116,11 +119,11 @@
 - **键盘导航**：字段表与消息表行可聚焦（↑/↓ 移动、`Enter` 打开字段详情、`Space` 切换忽略）。
 - **输入 / 配置文件（含额外输入 EX）**：「输入 / 配置文件」面板按渠道列出 `item.channels[].files`：`eo`（来源 CSV）、`ao`（报送 XML/CSV）、**`other`（额外输入文件，标签 `EX`）**、`excel`（映射配置，标签 `XL`）。`other` 与 `eo` / `ao` 同形（`[{ name, path }]`，可省略；也接受文件名数组），渲染 / 打开链接 / 悬停提示与 EO / AO 完全一致；`lib/validate.js` 会校验 `files` 的形状（`other` 非数组、条目缺 `name` 都会报错）。样例生成器（JS `lib/sample-data.js` 与 Java `ValidationJsonGenerator`）默认写一个 `data/other/*.csv`。`files`（含 `other`）是 **item 级**数据：多文件模式下随 `data/items/*.json` 一起写、**不进清单**，`hydrateItem()` / `hoistRegistries()` / 拆分与合并工具都原样保留（`verify-multi-mode.mjs` 与 `test/files-other.test.js` 均有断言）。
 - **声明表（定义与引用分离，三张表）**：报告渠道、来源渠道、ctxKey 与字段定义的**定义只在顶层写一次** ——
-  `$root.reportChannelDefs = [{id,name,desc,format,fieldDefs}]`、`$root.sourceChannelDefs = [{id,name,format}]`、`$root.usedCtxKeyDefs = {<ctxKey>:{id,type,rules,def}}`（与 `items` / `skippedItems` 同级）；
-  item 里只保留 id 引用（`item.channels[] = {id, enabled?, files, sources:[{id, fields}]}`、`item.ctxDtls[<ctxKey>] = {hits}`），不再重复写定义。
+  `$root.reportChannelDefs = [{id,name,desc,format,fieldDefs}]`、`$root.sourceChannelDefs = [{id,name,format}]`、`$root.usedCtxKeyDefs = [{name,id,type,rules,def}]`（与 `items` / `skippedItems` 同级）；
+  item 里只保留 id 引用（`item.channels[] = {id, enabled?, files, sources:[{id, fields}]}`、`item.ctxDtls = [{id, hits}]`），不再重复写定义。
   （旧的根键 `channels` / `sources` 已改名为 `reportChannelDefs` / `sourceChannelDefs`；旧的 item 级 `fields` 已迁到 `reportChannelDefs[].fieldDefs`。**无向后兼容**：校验器对旧键名直接报错；本项目不提供数据迁移工具，旧数据需自行改写。）
   查看器加载时用 `core.js` 的 `hydrateDataset()`（多文件模式逐 item 用清单的声明表 `hydrateItem()`）把定义补回内存中的 item，因此**渲染 / 搜索 / 忽略配置 / 深链接仍全部按名称工作**；生成器（JS `hoistRegistries()` / Java `ValidationJsonGenerator.hoistRegistries()`）做反向变换，两者互为逆操作（`hoist(hydrate(x)) === x`，有测试断言）。`files` 与 `sources[].fields`（本 item 的比较结果）有意留在 item 内：文件名含 tradeId，字段集也逐 item 可变。
-- **数据契约：引用 ⊆ 声明**：`item.channels[].id` 与 `item.channels[].sources[].id` **必须**能在 `reportChannelDefs` / `sourceChannelDefs` 里解析；`item.ctxDtls` 的 key 必须在 `usedCtxKeyDefs` 里声明；`sources[].fields[].id` 必须在**父报告渠道的** `fieldDefs` 里声明；`skippedItems` 引用的渠道 / 来源渠道同样必须已声明（`hoistRegistries()` 会把它们一起补进声明表）。item 里不再接受新定义（写 `name` / `desc` / `format` / `fieldDefs` / ctxKey 的 `type`·`def`·`rules` 都会被报错）；三张声明表**只有在该数据集没有任何引用时**才可以省略。声明表内部冲突（同 id 不同名称 / 同名不同 id / `fieldDefs[].id` 重复）在生成与迁移时**直接报错**，不静默取第一个。这条契约让「id 指向哪个渠道 / ctxKey / 字段」各只有一处答案，是「引用只留 id」的前提。
+- **数据契约：引用 ⊆ 声明**：`item.channels[].id` 与 `item.channels[].sources[].id` **必须**能在 `reportChannelDefs` / `sourceChannelDefs` 里解析；`item.ctxDtls[].id` 必须在 `usedCtxKeyDefs` 里声明（旧对象形态则是 ctxKey 名必须已声明）；`sources[].fields[].id` 必须在**父报告渠道的** `fieldDefs` 里声明；`skippedItems` 引用的渠道 / 来源渠道同样必须已声明（`hoistRegistries()` 会把它们一起补进声明表）。item 里不再接受新定义（写 `name` / `desc` / `format` / `fieldDefs` / ctxKey 的 `type`·`def`·`rules` 都会被报错）；三张声明表**只有在该数据集没有任何引用时**才可以省略。声明表内部冲突（同 id 不同名称 / ctxKey `id` 重复 / `fieldDefs[].id` 重复）在生成与迁移时**直接报错**，不静默取第一个；ctxKey **名称允许重复**（同名不同 id 是不同 ctxKey），只是此时 item 必须用数组形态。这条契约让「id 指向哪个渠道 / ctxKey / 字段」各只有一处答案，是「引用只留 id」的前提。
 - **渠道 / 来源渠道 / ctxKey / 字段稳定标识（id）**：`reportChannelDefs[].id`、`sourceChannelDefs[].id`、`usedCtxKeyDefs[].id` 与 `fieldDefs[].id`（数字字符串，**数据集内唯一**：HKTR 从 1 起 / JSFA 从 21 起 / CFTC 从 41 起）都是必填；**id 的取值由数据文件自己的声明表决定**（任意正整数；样例生成器习惯用 `HKTR=1` / `JSFA=2` / `CFTC=3`、`来源渠道 A=1` / `B=2`，校验器不套用任何代码内预设）；声明表是**数据集级**的，因此来源渠道的 id 与名称同样数据集内唯一（不再只按渠道内唯一）。
   引用写法：`logs` 与 `skippedItems` **保留 id**（名字 + id 双写），`warnings` / `errors` / `uncompared` **只写名称**（消息量小、以人读为主，双写 id 纯冗余）。加载时 `hydrateItem()` 按 `channelId` / `sourceId` 从声明表把名称补回（只补缺的、不覆盖已有的），因此**展示 / 筛选 / 深链接仍全部按名称工作**。
   id 的职责是**稳定标识**：日志锚点、内部 locator（`data-log-key` 等）、跨 item 关联；**URL / 深链接、忽略配置、界面展示仍用名称** —— 忽略配置是跨 item / 跨批次按平台共享的，深链接也要能跨批次通用，改成 id 会让已有配置与老链接失效。
@@ -129,7 +132,7 @@
 - **启用口径单点化（`channels[].enabled`）**：渠道是否参与本次比较**只有一处**——`channels[].enabled`（**省略 = 启用**，只在禁用时写 `false`）；历史上的 `item.enabledChannels` 名单**已彻底移除**（出现即校验报错，不允许两份口径共存）。`public/core.js` 的 `enabledChannelsOf` / `isChannelEnabled` 是唯一入口，字段表展开、侧栏卡片、统计卡、图表、对比、全局搜索、健康总览与多文件清单的 `summary` 全部经它取渠道集合。此前**只有部分消费方尊重启用名单**（选项卡与顶部卡片按启用口径、侧栏卡片按全部渠道直接算），同一个 item 会出现「卡片 48 个字段 / 字段表 72 条」这种自相矛盾的显示；现在所有数字都由 `itemStatsPure` 与 `flatFields` 两个同源函数算出，不可能再对不上。
 - **完整日志的字段定位（日志锚点）**：`item.logs[]` 的 `field`（字段 id，**仅 `scope: "field"` 的日志行有值，且此时 `channelId` / `sourceId` 必须非空**；渠道 / 来源名称不再是日志行的必填项，查看器加载时按 id 补回）；字段级日志行即原 `field.prints` 的日志化版本，**只在 `item.logs` 里存一份**（`fields[]` 不新增任何字段，字段上只有 `prints` 保留待用）。查看器渲染「完整日志」时给这些行打**id 锚点**：`data-log-key="<渠道id>|<来源id>|<字段id>"`（例 `1|1|2`）+ `id="log-<渠道id>-<来源id>-f<字段id>.<同键序号>"`（例 `log-1-1-f2.1`，不超过 18 字符）。用 id 而非名称是刻意的：**数字天然无歧义**，不需要再把名称 slug 化 / 哈希（旧实现的 36 进制短哈希与碰撞兜底已删除），因此改渠道显示名不会让锚点漂移，**跨 item 也能用同一个合成键关联**同一实体；同键序号按 `item.logs` 顺序编号，与当前搜索 / 作用域筛选无关，因此同一行 id 稳定。跳转时用 `getElementById(logAnchorId(...,1))` 直取并**用 `data-log-key` 复核一致**，不一致或未命中再按 `data-log-key` 扫描兜底（同时覆盖「首个日志行被筛选掉」的情况）。于是可以**从字段侧跳回日志**：字段比较的「报告字段」链接**单击即打开比较详情**；警告 / 错误选项卡的「关联字段」链接**单击即跳到主列表该字段行**（两个链接都是单击即时响应，不做双击判定、无 300ms 延迟）；要跳某字段的关联日志行，统一走**字段详情页**标题后的 ▸（详情页自带日志入口，因此不需要双击手势）。详情页刚弹出的 350 ms 内忽略「点遮罩关闭」，避免对『报告字段』链接习惯性双击时，第二次点击落在遮罩上把刚打开的详情页瞬间关掉。跳转前清空文本搜索、并把会遮住目标行的渠道 / 来源作用域放宽到 `ALL` 后重绘定位，落到目标行时以 `.flash-log` 高亮 1.8s 后**淡到 50% 并保留**（`color-mix` 把 `--mark-bg` 降到 50% 透明度；跳另一行或单击任意日志行时清除），而不是完全消失——让用户仍能看出“刚跳到的是哪一行”。此外，在「完整日志」里**单击**任意一条字段级日志行（行带 `tabindex="-1"`，可聚焦但不进 Tab 顺序），会把**同一字段（id 合成键相同）的所有日志行一起整行高亮**（`.log-hi`，通栏底色带左右外扩到日志框内边距、文字位置不变；底色用专色 `--log-hi-bg`，比 `--accent-bg` 再深一档，9 套主题各自定义），便于一眼看清该字段这次的完整打印；**焦点消失即取消**（点击别处 / 切到别的选项卡 / 窗口失焦都会触发 `focusout` 清掉高亮，单击另一条字段日志行则自动切到那一组）。单击高亮与跳转闪烁可并存（`.flash-log` 动画结束后归位到整行高亮）。
 - **字段详情页的「相关打印信息」改为读取关联日志行**：由 `field.prints` 改为从**完整日志**（`item.logs`）中取 `channelId` + `sourceId` + `field` 三者匹配的行（按 id 匹配，不依赖名称是否存在），按原始顺序渲染（字段对象不存日志，没有命中就是「无关联日志行」）；旧 `prints` 字段保留待用（不再读取）。标题标签后新增三角图标（`data-log-jump`）可关闭详情页并跳回「完整日志」中该字段的首个关联日志行——有可定位的日志行时才显示，否则只展示「该字段暂无关联日志行」占位。
-- **数据校验**：`lib/validate.js` 校验数据文件结构（**先过版本闸门**：版本号不兼容时只报一条「版本不兼容」并跳过全部字段级校验，避免不兼容变更产生大量误导性错误；版本取自同目录 `batch-meta.json` 的 `formatVersion`，扫描器也会显式传入；顶层三张声明表 `reportChannelDefs` / `sourceChannelDefs` / `usedCtxKeyDefs`（旧键名 `channels` / `sources` / `ctxKeyDefs`、以及旧 item 元数据 `platformTradeId` / `platformDealId` 都直接报错）/ `reportEnv` / `creationType`（`sample`|`user`）/ `skippedItems` 数组与条目字段 / item 只写引用的 `ctxDtls`（`{hits}`，v4 起不带 `id`）/ 声明表的 `fieldDefs`（数字字符串 id、数据集内唯一）/ 比较字段的 `valueSrcFmt`（`csv`|`xml`，旧 `srcType` 报错）/ 规则对象 `ctxRaw`·`metaCtxs`（旧 `ctx`·`ctxs` 报错）；可选规则对象 `cvtLeft`·`cvtRight`·`vdt` 允许为 `null`；`item.logs[]` 的日志行契约：`scope` ∈ `item`/`channel`/`source`/`field`（`source` = 来源渠道级，与 `field` 一样要求 `sourceId` 非空）、`text` 必为字符串、`field` 仅 `scope="field"` 时有值且要求 `channelId` / `sourceId` 非空（名称可省，由查看器按 id 解析；**`text` 不参与任何逻辑**）；`warnings` / `errors` / `uncompared` 只写名称（不得再写 id），`skippedItems` 的名字 + id 双写必须与声明表一致（悬空 id 会在扫描时被指出——这类历史数据问题就是引入 id 后第一次被发现），服务启动时对默认数据文件告警。
+- **数据校验**：`lib/validate.js` 校验数据文件结构（**先过版本闸门**：版本号不兼容时只报一条「版本不兼容」并跳过全部字段级校验，避免不兼容变更产生大量误导性错误；版本取自同目录 `batch-meta.json` 的 `formatVersion`，扫描器也会显式传入；顶层三张声明表 `reportChannelDefs` / `sourceChannelDefs` / `usedCtxKeyDefs`（旧键名 `channels` / `sources` / `ctxKeyDefs`、以及旧 item 元数据 `platformTradeId` / `platformDealId` 都直接报错）/ `reportEnv` / `creationType`（`sample`|`user`）/ `skippedItems` 数组与条目字段 / item 只写引用的 `ctxDtls`（`[{id,hits}]`；旧对象形态 `{<ctxKey>:{hits}}` 仍可，但两者不得混用）/ 声明表的 `fieldDefs`（数字字符串 id、数据集内唯一）/ 比较字段的 `valueSrcFmt`（`csv`|`xml`，旧 `srcType` 报错）/ 规则对象 `ctxRaw`·`metaCtxs`（旧 `ctx`·`ctxs` 报错）；可选规则对象 `cvtLeft`·`cvtRight`·`vdt` 允许为 `null`；`item.logs[]` 的日志行契约：`scope` ∈ `item`/`channel`/`source`/`field`（`source` = 来源渠道级，与 `field` 一样要求 `sourceId` 非空）、`text` 必为字符串、`field` 仅 `scope="field"` 时有值且要求 `channelId` / `sourceId` 非空（名称可省，由查看器按 id 解析；**`text` 不参与任何逻辑**）；`warnings` / `errors` / `uncompared` 只写名称（不得再写 id），`skippedItems` 的名字 + id 双写必须与声明表一致（悬空 id 会在扫描时被指出——这类历史数据问题就是引入 id 后第一次被发现），服务启动时对默认数据文件告警。
 - **item 元数据改名**：`item.platformTradeId` / `item.platformDealId` 改名为 `platformOriTradeId` / `platformOriTradeDealId`（旧键名会被校验器直接报错，避免筛选静默失效；侧栏「平台 Trade ID」筛选与 item 属性浮层已同步改为新键，**界面文案不变**）。
 - **独立打包部署**：`npm pack` / `npx report-viewer` 即可运行。
 
@@ -306,11 +309,12 @@ src/
 - **两种模式的顶层字段一致**：`reportEnv` / `creationType`（`sample`|`user`）/ `skippedItems` 在单文件数据集与多文件清单中都存在（`creationType` 决定 Sample 徽标与「示例数据」提示，缺省按 `sample` 处理）。
 - 多文件模式：清单中的每个 item 带 `file` 与预计算 `summary`，查看器动态加载 item 文件；搜索/筛选/统计仍作用于全部 item 的合并数据。
 - 多文件模式下 item 文件路径**相对清单文件所在目录**解析（根目录与批次目录清单都适用）；主数据 / 默认模板数据 / 批次数据在两种模式下的文件形态一致（`multi` 时均为清单）。
-- 每个 item 内联 `ctxDtls`，但只写 `{ hits }`（定义在顶层 `usedCtxKeyDefs`，`id` / `type` / `rules` / `def`）。
+- 每个 item 内联 `ctxDtls`，数组里只写 `{ id, hits }`（`name` / `type` / `rules` / `def` 在顶层 `usedCtxKeyDefs = [ { name, id, … } ]`）；旧对象形态 `{ <ctxKey>: { hits } }` 仍可读，但不与新形态混用。
 - 字段定义声明表在每个报告渠道里（`reportChannelDefs[].fieldDefs`，`id` / `name` / `userTag` / `type`），item 只写字段 id 引用。
 - **模式转换**：`node tools/merge-batch.mjs --batch <id>` 可把多文件批次合并为单文件（清单 `mode` 改为 `single`、item 内联；
   除 `mode` / `items` 外的清单顶层字段与 item 顺序原样保留；合并前自动备份原清单为 `<清单名>.multi.bak`，**item 文件不删除**，
   因此可用 `splitToFiles` 再拆回去）；命令默认会刷新 `batches-index.json`，使 `summary.items` 与 `mode` 立即生效（`--no-scan` 可跳过）。
+  合并 / 解耦都是**原样搬运**：新数组形态与旧对象形态都会被逐字节保留（不会静默升级旧形态，回归测试：`test/ctx-forms-compat.test.js`）。
 
 ## 生成样例数据
 
@@ -318,7 +322,7 @@ src/
 node tools/generate-sample-data.js            # 单文件模式
 node tools/generate-sample-data.js --split    # 多文件模式（主清单 + data/items/*.json）
 node tools/generate-sample-data.js --batch    # 更新全部样例批次（通用切片 + 多文件批次 + 特殊用途批次）
-node tools/generate-sample-data.js --special  # 仅更新特殊用途批次（单来源渠道 / 批次分页 / 批次软删除）
+node tools/generate-sample-data.js --special  # 仅更新特殊用途批次（单来源渠道 / 批次分页 / 批次软删除 / ctxKey 同名不同 id）
 node tools/generate-sample-data.js --pretty   # 输出缩进版 JSON（仅供人工排查；默认紧凑，体积约为一半）
 node tools/merge-batch.mjs --list              # 列出批次及其当前模式（单文件 / 多文件）
 node tools/merge-batch.mjs --batch <batchId>   # 把该多文件批次合并为单文件（原地覆盖清单 + 自动备份 + 刷新索引）
@@ -330,7 +334,7 @@ node tools/verify-multi-mode.mjs --keep       # 同上，但保留临时 web 根
 
 `verify-multi-mode.mjs` 会在临时目录造一份 multi 数据（主清单 + 默认模板清单 + `data/items/*.json` + 一个单文件批次 + 一个多文件批次），
 以 `REPORT_VIEWER_WEBROOT` 指向它启动 `server.js`，然后断言：清单结构 / 每个 item 文件可按「相对清单目录」加载 /
-默认模板清单存在 / 批次清单相对路径解析 / 索引不含 `dataMode` / `cwd` / 单文件与多文件批次共存（共 17 项，全部通过则退出码 0）。
+默认模板清单存在 / 批次清单相对路径解析 / 索引不含 `dataMode` / `cwd` / 单文件与多文件批次共存（共 29 项，全部通过则退出码 0）。
 
 生成批次后需触发一次扫描（`GET /scan` 或界面「刷新批次」）以更新 `batches-index.json`。
 
@@ -341,15 +345,29 @@ node tools/verify-multi-mode.mjs --keep       # 同上，但保留临时 web 根
 
 ### 特殊用途样例批次
 
-除通用切片批次（每批 2 / 4 个 item）外，`--batch` / `--special` 还会生成三个固定用途的样例批次：
+除通用切片批次（每批 2 / 4 个 item）外，`--batch` / `--special` 还会生成下面固定用途的样例批次：
 
 | 批次目录 | items | 批次名 / 用途 |
 | --- | --- | --- |
 | `batches/2026-08-17/batch-20260817-0900` | 18 | `single-source-20260817-单一来源渠道测试`：全部 item 仅含 1 个来源渠道（`sourceCount=1`）；标签 `单一来源` / `渠道测试` |
 | `batches/2026-08-17/batch-20260817-1200` | 28 | `paging-20260817-批次分页测试-28items`：验证 item 列表分页（8/页 → 4 页）与字段 / 消息表分页（20/页）；标签 `分页测试` / `28items` |
 | `batches/2026-08-17/batch-20260817-1500` | 1 | `deleted-20260817-批次软删除测试`：`batch-meta.json` 默认带 `deleted` 标记，默认范围不可见，需切到「全部批次(含已删除)」范围查看（仅供查看，不可加载）；标签 `软删除` / `分页测试` |
+| `batches/2026-08-18/batch-20260818-0900` | 4 | `ctx-dup-20260818-ctxKey同名不同id测试`：每个渠道额外带一条**同名但 id 不同**的 ctxKey（`<channel>.ctx.default` 的第二个注册表），用于验证数组形态的声明表 / item.ctxDtls；标签 `ctxKey` / `同名不同id` |
 
-这三类批次自带 `batch-meta.json`，且**不参与通用切片**（否则每次 `--batch` 都会被覆盖成 2 / 4 个 item）。
+这几类批次自带 `batch-meta.json`，且**不参与通用切片**（否则每次 `--batch` 都会被覆盖成 2 / 4 个 item）。
+
+### ctxKey 数据形态兼容样例（旧形态仍保留两个）
+
+ctxKey 声明表 / `item.ctxDtls` 的**新形态是数组**（`usedCtxKeyDefs = [{name,id,…}]`、`item.ctxDtls = [{id,hits}]`），
+但**旧的对象形态仍然可读**（格式版本号不变，仍为 v4）。为了把这条兼容性定住，`--batch` 会故意保留两个旧形态样例：
+
+| 批次 | 模式 | 形态 |
+| --- | --- | --- |
+| `batches/2026-08-10/batch-20260810-0800` | 单文件 | 旧（对象）—— `usedCtxKeyDefs = {<ctxKey>:…}`、`item.ctxDtls = {<ctxKey>:{hits}}` |
+| `batches/2026-08-16/batch-20260816-1700` | 多文件 | 旧（对象）—— 清单与 item 文件都是对象形态 |
+| 其余全部批次 + 主数据文件 | 单 / 多 | 新（数组） |
+
+对应的回归测试：`test/ctx-forms-compat.test.js`（旧 / 新形态加载与校验、合并与解耦逐字节往返、同名不同 id、形态混用报错）。
 
 其中 `batch-20260817-1200` 与多文件批次 `batch-20260816-1700` 还带 `descriptionEx`（`contentType: "markDownTable"`，18 行表格）示例，
 用于验证「任务说明」末尾的只读 Markdown 表格：表头 `⚲` 字段筛选 / 列排序（升序 → 降序 → 原序）/ 分页（默认 5 行/页，共 4 页 → 工具与页码均展示）。

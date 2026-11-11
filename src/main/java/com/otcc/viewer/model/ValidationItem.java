@@ -1,7 +1,6 @@
 package com.otcc.viewer.model;
 
 import java.util.List;
-import java.util.Map;
 
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -27,8 +26,8 @@ public class ValidationItem {
     private String platformOriTradeId;
     /** Original platform trade deal id ({@code platformOriTradeDealId}). */
     private String platformOriTradeDealId;
-    /** Per-item hit summaries ({@code item.ctxDtls}): {@code <ctxKey> -> { hits }}. */
-    private Map<String, CtxDetail> ctxDtls;
+    /** Per-item hit summaries ({@code item.ctxDtls}): {@code [{ id, hits }]} (id = ctxKey declaration id). */
+    private List<CtxDetail> ctxDtls;
     /**
      * Channels taking part in the comparison: a channel is enabled unless it carries
      * {@code enabled = false} ({@code Channel#getEnabled()}). The former

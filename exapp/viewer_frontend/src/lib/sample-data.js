@@ -3,7 +3,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { writeJSON } from './json-write.js';
-import { CHANNEL_ID_PRESET, SOURCE_ID_PRESET, itemStatsPure, hoistRegistries } from '../public/core.js';
+import { CHANNEL_ID_PRESET, SOURCE_ID_PRESET, itemStatsPure, hoistRegistries,
+  normalizeCtxKeyDefs, normalizeCtxDtls } from '../public/core.js';
 
     const TYPE_META = {
       platformAssertion: { label: '平台断言', cls: 'tp-platform' },
@@ -427,7 +428,8 @@ import { CHANNEL_ID_PRESET, SOURCE_ID_PRESET, itemStatsPure, hoistRegistries } f
 
     // enabled：该渠道是否参与本次比较（唯一口径 channels[].enabled）。
     // 仅在被禁用时输出 `enabled: false`（缺省 = 启用），避免无意义的 `enabled: true` 噪声。
-    function buildChannelData(ch, tradeId, reportDate, rng, failRate, fieldsDef, sourceCount, idByKey, enabled) {
+    // dupMapCtxId：该渠道「同名不同 id」的 ctxKey（仅 dupCtxNames 样例有），会额外引用到字段映射规则里。
+    function buildChannelData(ch, tradeId, reportDate, rng, failRate, fieldsDef, sourceCount, idByKey, enabled, dupMapCtxId) {
       const fr = buildChannelFieldRegistry(ch.name);
       const base = ch.name.toLowerCase();
       const mapPool = [
@@ -503,6 +505,8 @@ import { CHANNEL_ID_PRESET, SOURCE_ID_PRESET, itemStatsPure, hoistRegistries } f
 
           // ctx 引用写入各规则的 metaCtxs（usedCtxKeyDefs 的 id 数组）；field 级 ctxs 已删除（由规则 metaCtxs 取合集）。
           const mapCtxIds = toIds(mapCtxs);
+          // 「同名不同 id」样例：部分字段额外引用该渠道的第二条同名 ctxKey（id 不同、名称相同）。
+          if (dupMapCtxId != null && idx % 3 === 0) mapCtxIds.push(dupMapCtxId);
           const convCtxIds = toIds(convCtxs);
           const aoConvCtxIds = toIds(aoConvCtxs);
           const valCtxIds = toIds(valCtxs);
@@ -619,18 +623,25 @@ import { CHANNEL_ID_PRESET, SOURCE_ID_PRESET, itemStatsPure, hoistRegistries } f
       return lines;
     }
 
-    // 每个 item 的 ctxKey 命中摘要：**定义只写一次**（hoistRegistries 会把 id / type / rules / def 提到
-    // 顶层 `usedCtxKeyDefs`，item 内只留 `{ hits }`），hits（命中数）与 item 绑定。
+    // 每个 item 的 ctxKey 命中摘要：**定义只写一次**（hoistRegistries 会把 name / id / type / rules / def 提到
+    // 顶层 `usedCtxKeyDefs`，item 内只留 `{ id, hits }`），hits（命中数）与 item 绑定。
     // rules 为规则名数组：fmd 字段映射规则 / cvt 值转换规则 / vdt 终值校验规则。
-    function buildCtxDefs(itemIndex) {
+    //
+    // opts.dupCtxNames：额外为每个渠道再造一条**同名不同 id** 的 ctxKey（type=user），
+    // 用来覆盖「同一个 dataset 里 ctxKey 名重复、id 不同」的场景（旧对象形态根本表达不了）。
+    function buildCtxDefs(itemIndex, opts) {
       const seed = itemIndex || 0;
-      const defs = {};
+      const dup = !!(opts && opts.dupCtxNames);
+      const defs = [];
       const idByKey = {};
+      const dupIds = [];
       let nextId = 1;
-      const add = function (key, rules, type, defText, hitsText) {
-        defs[key] = { id: nextId, rules: rules, type: type, def: defText, hits: hitsText };
-        idByKey[key] = nextId;
-        nextId++;
+      const add = function (name, rules, type, defText, hitsText) {
+        const id = nextId++;
+        defs.push({ name: name, id: id, type: type, rules: rules, def: defText, hits: hitsText });
+        // idByKey 只记第一条（生成规则引用用；同名第二条靠 dupIds 单独引用）。
+        if (idByKey[name] === undefined) idByKey[name] = id;
+        return id;
       };
       CHANNELS.forEach(function (ch) {
         const p = ch.name.toLowerCase();
@@ -646,15 +657,26 @@ import { CHANNEL_ID_PRESET, SOURCE_ID_PRESET, itemStatsPure, hoistRegistries } f
         add(p + '.ctx.val.default', ['vdt'], 'builtin', ch.name + ' 终值校验默认上下文', '命中 ' + (3 + seed % 3) + ' 个校验规则（枚举/正则/非空）');
         add(p + '.ctx.val.v2', ['vdt'], 'builtin', ch.name + ' 终值校验 v2 上下文', '命中 ' + (2 + seed % 2) + ' 个校验规则');
       });
-      return { defs: defs, idByKey: idByKey };
+      if (dup) {
+        CHANNELS.forEach(function (ch) {
+          const p = ch.name.toLowerCase();
+          // 同名（.ctx.default）不同 id：第二个注册表 / 租户带来的同名 ctxKey。
+          dupIds.push(add(p + '.ctx.default', ['fmd'], 'user',
+            ch.name + ' 同名 ctxKey 的第二个注册（与第一条同名不同 id）',
+            '命中 ' + (1 + seed % 2) + ' 个映射条目（同名 ctxKey 的第二个注册表）'));
+        });
+      }
+      return { defs: defs, idByKey: idByKey, dupIds: dupIds };
     }
 
     // opts：
     //   itemCount    生成的 item 数量（默认 18）
     //   singleSource true 时全部 item 仅含 1 个来源渠道（默认仅最后一个 item 为单来源）
+    //   dupCtxNames  true 时额外写入「同名不同 id」的 ctxKey（旧对象形态无法表达的样例）
     function buildDataset(opts) {
       const rng = mulberry32(20240814);
       const singleSource = !!(opts && opts.singleSource);
+      const dupCtxNames = !!(opts && opts.dupCtxNames);
       const itemCount = (opts && opts.itemCount > 0) ? Math.floor(opts.itemCount) : 18;
       const items = [];
       const platforms = ['OTC-PLATFORM-A', 'OTC-PLATFORM-B', 'OTC-PLATFORM-C'];
@@ -680,13 +702,14 @@ import { CHANNEL_ID_PRESET, SOURCE_ID_PRESET, itemStatsPure, hoistRegistries } f
         const errors = [];
         const uncompared = [];
         const channelLogGroups = [];
-        const ctxDefsRes = buildCtxDefs(i);
+        const ctxDefsRes = buildCtxDefs(i, { dupCtxNames: dupCtxNames });
         const idByKey = ctxDefsRes.idByKey;
-        CHANNELS.forEach(function (ch) {
+        CHANNELS.forEach(function (ch, ci) {
           const fieldsDef = fieldDefsForItem(i, ch);
           // 启用口径：只写 channels[].enabled（历史上的 item.enabledChannels 名单已彻底移除）。
           const enabled = enabledNames.indexOf(ch.name) !== -1;
-          const built = buildChannelData(ch, tradeId, reportDate, rng, failRate, fieldsDef, sourceCount, idByKey, enabled);
+          const built = buildChannelData(ch, tradeId, reportDate, rng, failRate, fieldsDef, sourceCount, idByKey, enabled,
+            ctxDefsRes.dupIds[ci]);
           channels.push(built.channel);
           warnings.push.apply(warnings, built.warnings);
           errors.push.apply(errors, built.errors);
@@ -779,4 +802,67 @@ import { CHANNEL_ID_PRESET, SOURCE_ID_PRESET, itemStatsPure, hoistRegistries } f
       return manifest;
     }
 
-    export { buildDataset, splitToFiles };
+    // 把**数组形态**的 ctx 声明表 / `item.ctxDtls` 降级成 v4 旧的对象形态（仅给兼容性样例与测试用）：
+    //   旧：usedCtxKeyDefs = { <ctxKey>: { id, type, rules, def } }、item.ctxDtls = { <ctxKey>: { hits } }
+    // 目的：证明「同一份查看器 / 校验器 / 合并解耦工具」对旧形态数据仍然完全可用（**格式版本号不变**）。
+    // 限制（对象键的固有问题）：同名不同 id 无法表达 —— 同名只保留第一条，被丢弃条目的引用
+    // （规则的 metaCtxs）也一并过滤掉，保证降级结果仍然是一份**合法**的旧形态数据集。
+    // 生产数据请一律用数组形态（这是本次迁移的目的）。
+    function toLegacyCtxForms(dataset) {
+      if (!dataset || typeof dataset !== 'object') return dataset;
+      const reg = normalizeCtxKeyDefs(dataset.usedCtxKeyDefs);
+      const out = {};
+      Object.keys(dataset).forEach(function (k) { out[k] = dataset[k]; });
+      const decl = {};
+      const keptIds = {};
+      reg.list.forEach(function (e) {
+        if (e.id == null || decl[e.name] !== undefined) return;
+        decl[e.name] = { id: e.id, type: e.type, rules: e.rules, def: e.def };
+        keptIds[e.id] = true;
+      });
+      out.usedCtxKeyDefs = decl;
+      const slimRules = function (r) {
+        if (!r || typeof r !== 'object' || !Array.isArray(r.metaCtxs)) return r;
+        const copy = Object.assign({}, r);
+        copy.metaCtxs = r.metaCtxs.filter(function (id) { return keptIds[id]; });
+        return copy;
+      };
+      const RULE_KEYS = ['cmpLeft', 'cmpRight', 'cvtLeft', 'cvtRight', 'vdt'];
+      if (Array.isArray(dataset.items)) {
+        out.items = dataset.items.map(function (it) {
+          const copy = Object.assign({}, it);
+          const ents = normalizeCtxDtls(it && it.ctxDtls, reg).list;
+          if (ents.length) {
+            const dtls = {};
+            ents.forEach(function (e) {
+              if (e.id == null || dtls[e.name] !== undefined) return;
+              dtls[e.name] = e.hits !== undefined ? { hits: e.hits } : {};
+            });
+            copy.ctxDtls = dtls;
+          }
+          if (Array.isArray(it && it.channels)) {
+            copy.channels = it.channels.map(function (ch) {
+              const c = Object.assign({}, ch);
+              if (Array.isArray(ch.sources)) {
+                c.sources = ch.sources.map(function (s) {
+                  const so = Object.assign({}, s);
+                  if (Array.isArray(s.fields)) {
+                    so.fields = s.fields.map(function (f) {
+                      const fo = Object.assign({}, f);
+                      RULE_KEYS.forEach(function (rk) { if (fo[rk]) fo[rk] = slimRules(fo[rk]); });
+                      return fo;
+                    });
+                  }
+                  return so;
+                });
+              }
+              return c;
+            });
+          }
+          return copy;
+        });
+      }
+      return out;
+    }
+
+    export { buildDataset, splitToFiles, toLegacyCtxForms };

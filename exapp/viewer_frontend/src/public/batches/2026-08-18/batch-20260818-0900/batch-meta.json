@@ -1,0 +1,26 @@
+{
+  "batchId": "batch-20260818-0900",
+  "batchName": "ctx-dup-20260818-ctxKey同名不同id测试",
+  "date": "2026-08-18",
+  "executedAt": "2026-08-18T09:00:00+08:00",
+  "formatVersion": 4,
+  "creationType": "sample",
+  "dataUrl": "report-validation-data.json",
+  "ignoreUrl": "ignore-config-by-platform.json",
+  "commandLine": [
+    "java",
+    "-jar",
+    "ccp-report.jar",
+    "--date=2026-08-18"
+  ],
+  "summary": {
+    "items": 4,
+    "channels": 3
+  },
+  "description": "ctxKey 同名不同 id 测试：每个渠道额外有一条**同名但 id 不同**的 ctxKey（<channel>.ctx.default 的第二个注册表），用于验证 usedCtxKeyDefs / item.ctxDtls 的数组形态（旧的对象形态无法表达同名不同 id）。",
+  "tags": [
+    "ctxKey",
+    "同名不同id",
+    "4items"
+  ]
+}

@@ -232,10 +232,11 @@ test('v4 契约：多文件 -> 单文件往返后 ctx 相关结构逐字节不�
     assert.deepEqual(merged.reportChannelDefs, made.dataset.reportChannelDefs, '报告渠道声明表原样保留');
     assert.deepEqual(merged.sourceChannelDefs, made.dataset.sourceChannelDefs, '来源渠道声明表原样保留');
 
-    // item 内 ctxDtls 只留 { hits }
+    // item 内 ctxDtls 只留 { id, hits }（新形态数组；名称 / 定义全在顶层 usedCtxKeyDefs）
     merged.items.forEach((it) => {
-      Object.keys(it.ctxDtls || {}).forEach((k) => {
-        assert.deepEqual(Object.keys(it.ctxDtls[k]), ['hits'], 'ctxDtls.' + k + ' 只应保留 hits');
+      assert.ok(Array.isArray(it.ctxDtls), it.tradeId + ' ctxDtls 应为数组（v4 新形态）');
+      it.ctxDtls.forEach((d) => {
+        assert.deepEqual(Object.keys(d), ['id', 'hits'], it.tradeId + ' ctxDtls 条目只应保留 id / hits');
       });
     });
 

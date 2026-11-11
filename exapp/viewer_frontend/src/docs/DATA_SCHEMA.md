@@ -22,9 +22,9 @@
   "creationType": "sample",
   "reportChannelDefs": [ { "id": 1, "name": "HKTR", "desc": "香港交易资料储存库", "format": "xml", "fieldDefs": [ { "id": "1", "name": "tradeId", "userTag": "contextAssertion", "type": "id" } ] } ],
   "sourceChannelDefs": [ { "id": 1, "name": "来源渠道 A", "format": "csv" } ],
-  "usedCtxKeyDefs": { "hktr.ctx.default": { "id": 1, "type": "builtin", "rules": ["fmd"], "def": "HKTR 默认上下文（标准报送场景）" } },
+  "usedCtxKeyDefs": [ { "name": "hktr.ctx.default", "id": 1, "type": "builtin", "rules": ["fmd"], "def": "HKTR 默认上下文（标准报送场景）" } ],
   "skippedItems": [ { "itemId": "...", "channel": "HKTR", "channelId": 1, "source": "来源渠道 A", "sourceId": 1, "reason": "..." } ],
-  "items": [ { "tradeId": "...", "ctxDtls": { "hktr.ctx.default": { "hits": "..." } }, "channels": [ { "id": 1, "files": {}, "sources": [ { "id": 1, "fields": [] } ] } ] } ]
+  "items": [ { "tradeId": "...", "ctxDtls": [ { "id": 1, "hits": "..." } ], "channels": [ { "id": 1, "files": {}, "sources": [ { "id": 1, "fields": [] } ] } ] } ]
 }
 ```
 
@@ -35,7 +35,7 @@
 | `creationType` | 字符串 | 数据来源：`"sample"`（内置样例）/ `"user"`（真实用户数据） |
 | `reportChannelDefs` | 数组 | **报告渠道声明表**：`{ id, name, desc, format, fieldDefs }`（定义只写一次，见 §3.1） |
 | `sourceChannelDefs` | 数组 | **来源渠道声明表**：`{ id, name, format }`（数据集级，id 全局唯一） |
-| `usedCtxKeyDefs` | 对象 | **被用到的 ctxKey 声明表**：`<ctxKey> -> { id, type, rules, def }`（`rules` 为规则名数组，见 §3.1） |
+| `usedCtxKeyDefs` | 数组 | **被用到的 ctxKey 声明表**：`{ name, id, type, rules, def }`（`rules` 为规则名数组；`name` 允许重复、`id` 唯一，见 §3.1） |
 | `skippedItems` | 数组 | 未能参与比较的 item 记录（顶层，`channel`/`source` 可为 null） |
 | `items` | 数组 | 完整 item 列表（每个 item 内联 `ctxDtls`；渠道 / 来源渠道 / 字段定义只写 id 引用） |
 
@@ -51,10 +51,22 @@
 > | 根级 `ctxKeyDefs` | `usedCtxKeyDefs` |
 > | `item.platformTradeId` | `item.platformOriTradeId` |
 > | `item.platformDealId` | `item.platformOriTradeDealId` |
-> | `item.ctxDefs`（`{ id, hits }`） | `item.ctxDtls`（`{ hits }`，v4 起去掉冗余 id） |
+> | `item.ctxDefs`（`{ id, hits }`） | `item.ctxDtls`（数组 `[{ id, hits }]`，v4 起） |
 > | 规则对象 `ctx` | 规则对象 `ctxRaw`（v4） |
 > | 规则对象 `ctxs` | 规则对象 `metaCtxs`（v4） |
 > | `usedCtxKeyDefs[].rules` 旧值 `fdm` | `fmd`（v4：旧写法是笔误，现在会被 `lib/validate.js` 报错） |
+
+> **ctxKey 声明的两种形态（都在 v4 契约内，格式版本号不变）**
+> —— 因为同一个 dataset 内可能出现 **ctxKey 名相同、id 不同** 的情况（不同注册表 / 租户带来的同名 ctx），
+> 对象键会把后一条整条覆盖掉，所以改用数组 + id 引用。旧形态**仍然可读**（不升版本号即可兼容旧文件）：
+>
+> | 键 | 新形态（写端默认） | 旧形态（仍可读） |
+> |---|---|---|
+> | `usedCtxKeyDefs` | `[ { name, id, type, rules, def } ]` | `{ <ctxKey>: { id, type, rules, def } }` |
+> | `item.ctxDtls` | `[ { id, hits } ]` | `{ <ctxKey>: { hits } }` |
+>
+> 两种形态**不得混用**（声明表是数组时 item 必须数组，反之亦然，否则 `lib/validate.js` 报「形态不一致」）。
+> 旧对象形态无法表达同名不同 id（同名只能保留一条），因此新数据一律写数组形态。
 
 ## 2. 多文件模式（`mode: "multi"`）
 
@@ -67,7 +79,7 @@
   "creationType": "sample",
   "reportChannelDefs": [ { "id": 1, "name": "HKTR", "desc": "香港交易资料储存库", "format": "xml", "fieldDefs": [ … ] } ],
   "sourceChannelDefs": [ { "id": 1, "name": "来源渠道 A", "format": "csv" } ],
-  "usedCtxKeyDefs": { "hktr.ctx.default": { "id": 1, "type": "builtin", "rules": ["fmd"], "def": "…" } },
+  "usedCtxKeyDefs": [ { "name": "hktr.ctx.default", "id": 1, "type": "builtin", "rules": ["fmd"], "def": "…" } ],
   "skippedItems": [ { "itemId": "...", "channel": null, "source": null, "reason": "..." } ],
   "items": [
     {
@@ -98,7 +110,7 @@
 | `reportEnv` | 字符串 | 运行环境标识（可选） |
 | `creationType` | 字符串 | 数据来源：`"sample"`（内置样例）/ `"user"`（真实用户数据）；查看器据此决定是否展示 Sample 徽标与「示例数据」提示，缺省按 `"sample"` 处理 |
 | `skippedItems` | 数组 | 未能参与比较的 item 记录（结构见 §3 的 `skippedItems`） |
-| `reportChannelDefs` / `sourceChannelDefs` / `usedCtxKeyDefs` | 数组 / 数组 / 对象 | 三张声明表（与单文件模式同一套定义）；**清单必须携带**，否则 item 文件里的 id 引用无从解析 |
+| `reportChannelDefs` / `sourceChannelDefs` / `usedCtxKeyDefs` | 数组 / 数组 / 数组 | 三张声明表（与单文件模式同一套定义）；**清单必须携带**，否则 item 文件里的 id 引用无从解析 |
 | `items` | 数组 | 轻量清单条目（下表） |
 
 | 清单 item 键 | 类型 | 说明 |
@@ -150,7 +162,8 @@ node tools/merge-batch.mjs --batch <id> --tenant[=id] | --no-tenant # 租户 / �
 
 - 清单定位：`--manifest <name>` > `batch-meta.json` 的 `dataUrl`（相对批次目录）> `report-validation-data.json`；批次目录可由 `batches-index.json`（batchId）或目录名解析。
 - 合并规则：输出 `mode: "single"`，item 内容取各 item 文件原文、顺序与清单一致；清单里除 `mode` / `items` 之外的顶层字段（`reportEnv` / `creationType` / `skippedItems` / 自定义字段）原样保留，item 上的 `file` / `summary` 不会写入。
-  **v4 契约同样原样搬运**：三张声明表（`reportChannelDefs` / `sourceChannelDefs` / `usedCtxKeyDefs`）、item 的 `ctxDtls`（只留 `{ hits }`）、规则对象的 `ctxRaw` / `metaCtxs` 均逐字节保留（回归测试：`test/merge-batch.test.js` 的「v4 契约：多文件 -> 单文件往返」）。
+  **v4 契约同样原样搬运**：三张声明表（`reportChannelDefs` / `sourceChannelDefs` / `usedCtxKeyDefs`）、item 的 `ctxDtls`（`[{ id, hits }]`）、规则对象的 `ctxRaw` / `metaCtxs` 均逐字节保留（回归测试：`test/merge-batch.test.js` 与 `test/ctx-forms-compat.test.js`）。
+  **两种 ctx 形态都原样搬运**：旧对象形态的多文件批次合并后仍是对象形态（不会被静默升级），新数组形态同理。
 - 安全措施：写入前按 `lib/validate.js` 校验（失败则拒绝写入，可用 `--force` 覆盖）；默认把原清单备份为 `<清单名>.multi.bak`（`--no-backup` 关闭）；**不删除** `data/items/*.json`，因此随时可用 `splitToFiles()` 再拆回多文件。
   > 转换工具只做**结构校验**（不套用版本闸门）：不兼容版本的数据也能合并 / 拆分，便于迁移；版本闸门只作用于「扫描 / 加载查看」（见 §2 的校验说明）。
 - 合并后默认刷新 `batches-index.json`（`--no-scan` 跳过），使查看器立即看到单文件模式与 `summary.items`。
@@ -167,7 +180,7 @@ node tools/merge-batch.mjs --batch <id> --tenant[=id] | --no-tenant # 租户 / �
 | `generatedAt` | 字符串 | 生成时间 |
 | `platform` / `product` / `productCategory` | 字符串 | 平台 / 产品 / 产品类别 |
 | `counterpartyItemId` / `platformOriTradeId` / `platformOriTradeDealId` | 字符串\|空 | 对手方 / 原始平台标识（旧键 `platformTradeId` / `platformDealId` 已改名） |
-| `ctxDtls` | 对象 | **本 item 命中的 ctxKey**：`<ctxKey> -> { hits }`（id / 定义在顶层 `usedCtxKeyDefs`，见 §3.1；ctxKey 本身就是引用，不再重复写 `id`） |
+| `ctxDtls` | 数组 | **本 item 命中的 ctxKey**：`[ { id, hits } ]`（名称 / 定义在顶层 `usedCtxKeyDefs`，见 §3.1；**按 id 引用**，因此同名不同 id 不会混淆） |
 | `channels` | 数组 | 各渠道比较结果：**只写 id 引用**（渠道定义在顶层 `reportChannelDefs`；启用标记为 `channels[].enabled`），见 §3.1 |
 | `warnings` / `errors` | 数组 | item 级警告 / 错误（**只写名称**：scope / source / channel / type / level / text / field；source 可能为空） |
 | `uncompared` | 数组 | item 级未比较条目（合并 XPath 与 CSV，**只写名称**：type / channel / source / value / note；channel、source 可为 null，source 非空时 channel 不可为空） |
@@ -184,11 +197,12 @@ node tools/merge-batch.mjs --batch <id> --tenant[=id] | --no-tenant # 租户 / �
     "fieldDefs": [ { "id": "1", "name": "tradeId", "userTag": "contextAssertion", "type": "id" } ] }
 ],
 "sourceChannelDefs": [ { "id": 1, "name": "来源渠道 A", "format": "csv" } ],
-"usedCtxKeyDefs": {
-  "hktr.ctx.default": { "id": 1, "type": "builtin", "rules": ["fmd"], "def": "HKTR 默认上下文（标准报送场景）" }
-},
+"usedCtxKeyDefs": [
+  { "name": "hktr.ctx.default", "id": 1, "type": "builtin", "rules": ["fmd"], "def": "HKTR 默认上下文（标准报送场景）" }
+],
 
-// item 里的引用（本 item 自身的数据：files / sources[].fields）
+// item 里的引用（本 item 自身的数据：files / sources[].fields，以及命中的 ctxKey id）
+"ctxDtls": [ { "id": 1, "hits": "命中 3 个映射条目（EO 2 / AO 1）" } ],
 "channels": [
   { "id": 1, "files": { … }, "sources": [ { "id": 1, "fields": [ { "id": "1", … } ] } ] },
   { "id": 2, "enabled": false, "files": { … }, "sources": [ … ] }   // 不参与本次比较
@@ -202,10 +216,12 @@ node tools/merge-batch.mjs --batch <id> --tenant[=id] | --no-tenant # 租户 / �
 | `reportChannelDefs[].fieldDefs` | 数组 | **该报告渠道的字段定义**：`{ id, name, userTag, type }`（结构见「`fieldDefs` 字段定义声明表」） |
 | `sourceChannelDefs[].id` / `.name` | 正整数 / 字符串 | 来源渠道定义，**id 与名称都数据集内唯一**；id 同样由本文件自己声明（样例生成器习惯用 `来源渠道 A=1` / `来源渠道 B=2`） |
 | `sourceChannelDefs[].format` | 字符串 | 来源渠道数据格式：`csv`（默认）或 `xml` —— 由生成器从该来源比对值侧的 `cmpLeft.valueSrcFmt` 推导 |
-| `usedCtxKeyDefs[<ctxKey>].id` | 正整数 | ctxKey 稳定标识，引用方为字段各规则的 `metaCtxs`（id 数组）；item 侧直接用 ctxKey 作键引用，不再重复写 `id` |
-| `usedCtxKeyDefs[<ctxKey>].type` / `.def` | 字符串 | 上下文来源类型（`builtin` / `user`）与定义文本 |
-| `usedCtxKeyDefs[<ctxKey>].rules` | 字符串数组 | **规则名数组**：`fmd`（字段映射）/ `cvt`（值转换）/ `vdt`（终值校验）；同一个 ctxKey 可参与多种规则，故为数组 |
-| `item.ctxDtls[<ctxKey>]` | 对象 | **只写** `{ hits }`：`hits` 是本 item 的命中摘要（item 级信息，不能提到顶层）；`id` 与 `type`/`rules`/`def` 均不得写在 item 里 |
+| `usedCtxKeyDefs[].name` | 字符串 | ctxKey 名（如 `hktr.ctx.default`）——**允许重复**（同名不同 id 是不同 ctxKey），所以它不是 id |
+| `usedCtxKeyDefs[].id` | 正整数 | ctxKey 稳定标识，**数据集内唯一**；引用方为字段各规则的 `metaCtxs`（id 数组）与 item 的 `ctxDtls[].id` |
+| `usedCtxKeyDefs[].type` / `.def` | 字符串 | 上下文来源类型（`builtin` / `user`）与定义文本 |
+| `usedCtxKeyDefs[].rules` | 字符串数组 | **规则名数组**：`fmd`（字段映射）/ `cvt`（值转换）/ `vdt`（终值校验）；同一个 ctxKey 可参与多种规则，故为数组 |
+| `item.ctxDtls[].id` | 正整数 | **引用 `usedCtxKeyDefs[].id`**（必填）：同名不同 id 才是不同的 ctxKey |
+| `item.ctxDtls[].hits` | 字符串 | 本 item 的命中摘要（item 级信息，不能提到顶层）；`name` / `type` / `rules` / `def` 均不得写在 item 里 |
 | `item.channels[].id` | 正整数 | 引用 `reportChannelDefs`；必须在声明表里存在 |
 | `item.channels[].enabled` | 布尔（可省略） | 是否参与本次比较；**省略 = 启用**，只需在被禁用时写 `false` |
 | `item.channels[].sources[].id` | 正整数 | 引用 `sourceChannelDefs` 声明表 |
@@ -227,7 +243,8 @@ node tools/merge-batch.mjs --batch <id> --tenant[=id] | --no-tenant # 租户 / �
 **契约：引用 ⊆ 声明**（`lib/validate.js` 强制）：
 
 - `item.channels[].id` 与 `item.channels[].sources[].id` **必须**能在 `reportChannelDefs` / `sourceChannelDefs` 里解析。
-- `item.ctxDtls` 的 key **必须**在 `usedCtxKeyDefs` 里声明（ctxKey 是唯一防线）；`sources[].fields[].id` **必须**在父报告渠道的 `fieldDefs` 里声明；规则 `metaCtxs` 里的 id 也必须已声明，且对应 ctxKey 必须出现在本 item 的 `ctxDtls` 里。
+- `item.ctxDtls[].id` **必须**在 `usedCtxKeyDefs[].id` 里声明（数组形态的引用防线）；旧对象形态下则是 `item.ctxDtls` 的 key 必须在声明表里有同名条目；`sources[].fields[].id` **必须**在父报告渠道的 `fieldDefs` 里声明；规则 `metaCtxs` 里的 id 也必须已声明，且必须出现在本 item 的 `ctxDtls` 里。
+- `item.ctxDtls` 与顶层 `usedCtxKeyDefs` 的**形态必须一致**（都数组或都对象）；不一致会被报错。
 - item 里不再接受新定义：写 `channels[].name` / `desc` / `format` / `fieldDefs`、来源 `name` / `format`、ctxKey 的 `type` / `def` / `rules` 都会被校验器报错。
 - `skippedItems` 引用的渠道 / 来源渠道**同样必须已声明**（被跳过的 item 不在 `items` 里，而引用要在声明表里解析）；
   `hoistRegistries()` 会把 `skippedItems` 的引用一起补进声明表，保证生成的数据天然满足该契约。
@@ -278,12 +295,15 @@ node tools/merge-batch.mjs --batch <id> --tenant[=id] | --no-tenant # 租户 / �
 
 1. 顶层出现旧键名 `channels` / `sources` / `ctxKeyDefs`（分别改名为 `reportChannelDefs` / `sourceChannelDefs` / `usedCtxKeyDefs`），
    或 item 出现旧键名 `platformTradeId` / `platformDealId`（改名为 `platformOriTradeId` / `platformOriTradeDealId`）；
-2. 三张声明表内部冲突：同 id 不同名称 / 同名不同 id / ctxKey `id` 重复 / 同一渠道内 `fieldDefs[].id` 重复
+2. 三张声明表内部冲突：同 id 不同名称 / 同名不同 id（**仅限渠道与来源渠道**；ctxKey 的**名称允许重复**、只有 `id` 必须唯一）/ ctxKey `id` 重复 / 同一渠道内 `fieldDefs[].id` 重复
    （`fieldDefs[].id` 必须**数据集内唯一**，即不同报告渠道的同名字段也不能同 id）；
 3. 声明表字段非法：`reportChannelDefs[].format` / `sourceChannelDefs[].format` ∉ `csv`·`xml`、`usedCtxKeyDefs[].rules` ∉ `fmd`·`cvt`·`vdt`、
-   `fieldDefs[].id` 不是数字字符串、`usedCtxKeyDefs[].hits` 出现（hits 是 item 级信息）、声明里写 `scopes`（旧键名，已改为 `rules`）；
-4. item 里的悬空引用：`channels[].id` / `sources[].id` 未在声明表里声明；`ctxDtls` 的 key 未在 `usedCtxKeyDefs` 里声明；
-   `sources[].fields[].id` 不在**父报告渠道的 `fieldDefs`** 里；
+   `fieldDefs[].id` 不是数字字符串、`usedCtxKeyDefs[].hits` 出现（hits 是 item 级信息）、声明里写 `scopes`（旧键名，已改为 `rules`）、
+   `usedCtxKeyDefs[]` 缺 `name` / 缺正整数 `id` / `id` 重复；
+4. item 里的悬空引用：`channels[].id` / `sources[].id` 未在声明表里声明；`ctxDtls[].id` 未在 `usedCtxKeyDefs` 里声明
+   （旧对象形态则是 ctxKey 名未声明）；`sources[].fields[].id` 不在**父报告渠道的 `fieldDefs`** 里；
+4.1 **形态混用**：声明表是数组但 `item.ctxDtls` 是对象（或反之）—— 写端只改了一半；
+4.2 旧对象形态遇到**同名不同 id**：声明表里有两条同名 ctxKey 时，item 必须用数组形态（对象键无法确定指向哪一条）；
 5. item 里重复写定义：渠道 `name` / `desc` / `format` / `fieldDefs`、来源 `name` / `format`、ctxKey 的 `type` / `def` / `rules`，
    或 item 级 `fields`（已迁到 `reportChannelDefs[].fieldDefs`）；
 6. 字段三元组 `valueSrcFmt` 不是 `csv` / `xml`，或出现旧键 `srcType`（int，已改名 `valueSrcFmt`）；
@@ -345,37 +365,42 @@ node tools/merge-batch.mjs --batch <id> --tenant[=id] | --no-tenant # 租户 / �
 
 ### `item.ctxDtls`
 
-item 里只保留**命中摘要**（ctxKey 就是引用，`id` / `type` / `rules` / `def` 全在顶层 `usedCtxKeyDefs`）：
+item 里只保留**命中摘要**与 ctxKey 的 id 引用（名称 / `type` / `rules` / `def` 全在顶层 `usedCtxKeyDefs`）：
 
 ```json
-"ctxDtls": {
-  "hktr.ctx.default":      { "hits": "命中 3 个映射条目（EO 2 / AO 1）" },
-  "hktr.ctx.conv.default": { "hits": "…" },
-  "hktr.ctx.val.default":  { "hits": "…" }
-}
+"ctxDtls": [
+  { "id": 1, "hits": "命中 3 个映射条目（EO 2 / AO 1）" },
+  { "id": 5, "hits": "…" },
+  { "id": 7, "hits": "…" }
+]
 ```
 
 | 键 | 类型 | 说明 |
 |---|---|---|
+| `id` | 正整数 | 引用 `usedCtxKeyDefs[].id`（**必填**） |
 | `hits` | 字符串 | 命中说明（**item 级**信息，故留在 item 里） |
 
-> 为什么不再写 `id`：ctxKey 本身就是引用，而 `id` 在顶层 `usedCtxKeyDefs` 里已经写过一次；
-> item 里再写一遍只是纯冗余（每条目约 16 B）。查看器加载时由 `hydrateItem()` 按 key 把 `id` 补回内存对象。
+> 为什么写 `id` 而不写 ctxKey 名：同一个 dataset 里 ctxKey **名称可能重复**（不同注册表 / 租户带来的同名 ctx），
+> 只有 `id` 能唯一定位；而名称与定义在顶层 `usedCtxKeyDefs` 里已经写过一次，item 里再写一遍只是纯冗余。
+> 查看器加载时由 `hydrateItem()` 按 id 把 `name` / `type` / `rules` / `def` 补回内存条目（内存里是
+> `[{ id, name, display, type, rules, def, hits }]`；`display` 在重名时带 `#id`）。
+> 旧数据（`{ <ctxKey>: { hits } }`）仍然可读，加载时同样会被归一成数组。
 
 ### `usedCtxKeyDefs`（被用到的 ctxKey 定义声明表，顶层）
 
 ```json
-"usedCtxKeyDefs": {
-  "hktr.ctx.default":      { "id": 1, "type": "builtin", "rules": ["fmd"],         "def": "HKTR 默认上下文（标准报送场景）" },
-  "hktr.ctx.conv.default": { "id": 5, "type": "builtin", "rules": ["cvt"],         "def": "…" },
-  "hktr.ctx.val.default":  { "id": 7, "type": "user",    "rules": ["fmd", "vdt"], "def": "…" }
-}
+"usedCtxKeyDefs": [
+  { "name": "hktr.ctx.default",      "id": 1, "type": "builtin", "rules": ["fmd"],         "def": "HKTR 默认上下文（标准报送场景）" },
+  { "name": "hktr.ctx.conv.default", "id": 5, "type": "builtin", "rules": ["cvt"],         "def": "…" },
+  { "name": "hktr.ctx.val.default",  "id": 7, "type": "user",    "rules": ["fmd", "vdt"], "def": "…" },
+  { "name": "hktr.ctx.default",      "id": 9, "type": "user",    "rules": ["fmd"],         "def": "同名 ctxKey 的第二个注册（id 不同）" }
+]
 ```
 
 | 键 | 类型 | 说明 |
 |---|---|---|
-| （对象 key） | 字符串 | ctxKey 名（如 `hktr.ctx.default`），item 的 `ctxDtls` 用同一 key 引用 |
-| `id` | 正整数 | 数据集内唯一；字段各规则的 `metaCtxs`（id 数组）引用它 |
+| `name` | 字符串 | ctxKey 名（如 `hktr.ctx.default`）；**允许重复**（与不同 `id` 组合表示不同的 ctxKey） |
+| `id` | 正整数 | 数据集内唯一；字段各规则的 `metaCtxs`（id 数组）与 item 的 `ctxDtls[].id` 引用它 |
 | `type` | 字符串 | `builtin`（内置）/ `user`（用户自定义） |
 | `rules` | 字符串数组 | **规则名**：`fmd`（字段映射）/ `cvt`（值转换）/ `vdt`（终值校验）；同一个 ctxKey 可参与多种规则，故为数组 |
 | `def` | 字符串 | 上下文定义 |

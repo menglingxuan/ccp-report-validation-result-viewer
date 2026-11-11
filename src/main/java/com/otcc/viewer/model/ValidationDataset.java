@@ -1,7 +1,6 @@
 package com.otcc.viewer.model;
 
 import java.util.List;
-import java.util.Map;
 
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -11,7 +10,7 @@ import lombok.NoArgsConstructor;
 /**
  * Top level of the validation data file (single-file mode):
  * {@code { "mode": "single", "reportEnv": "...", "creationType": "...",
- * "reportChannelDefs": [...], "sourceChannelDefs": [...], "usedCtxKeyDefs": {...},
+ * "reportChannelDefs": [...], "sourceChannelDefs": [...], "usedCtxKeyDefs": [...],
  * "skippedItems": [...], "items": [...] }}.
  *
  * <p>{@code reportChannelDefs} / {@code sourceChannelDefs} / {@code usedCtxKeyDefs} are the dataset-level
@@ -47,11 +46,11 @@ public class ValidationDataset {
     /** Source channel declarations: {@code id} / {@code name} / {@code format} (csv / xml). */
     private List<Source> sourceChannelDefs;
     /**
-     * ctxKey declarations of the ctxKeys actually used by the items:
-     * ctxKey -> {@code { id, type, rules, def }} (rules: fmd / cvt / vdt).
-     * Items only keep {@code ctxDtls[<ctxKey>] = { hits }}.
+     * ctxKey declarations of the ctxKeys actually used by the items (array form):
+     * {@code [{ name, id, type, rules, def }]} (rules: fmd / cvt / vdt).
+     * Items only keep {@code ctxDtls[] = { id, hits }}; names may repeat (ids are unique).
      */
-    private Map<String, CtxKeyDef> usedCtxKeyDefs;
+    private List<CtxKeyDef> usedCtxKeyDefs;
     /**
      * Items skipped during comparison; each entry has {@code channel}/{@code source} which may be {@code null}.
      * Declared after the declaration tables (and before {@code items}) so raw files read

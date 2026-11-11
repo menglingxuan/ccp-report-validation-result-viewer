@@ -6,7 +6,9 @@
      *     -> 字段比较结果 { id, ctxs, cmpLeft, cmpRight, cvtLeft, cvtRight, vdt, result, remarks, resultText, resultDetails, prints, logs }
      *        （prints 保留待用；logs 为该字段关联的日志行，与 item.logs 中 scope="field" 的行同构）
      * item 级别: ctxDtls / warnings[] / errors[] / uncompared[] / logs[]
-     *        （ctxDtls 为 { <ctxKey>: { hits } }，id 与定义在顶层 $root.usedCtxKeyDefs，加载时 hydrate 补回；
+     *        （ctxDtls 盘上为 [{ id, hits }]（v4 新形态）或 { <ctxKey>: { hits } }（旧形态，仍可读），
+     *         名称 / 定义在顶层 $root.usedCtxKeyDefs，加载时 hydrate 补回并统一为**数组**；
+     *         同一个 dataset 里 ctxKey 名允许重复（id 不同），因此一律按 **id** 引用 / 解析；
      *         规则对象用 ctxRaw（命中 ctxKey 原始表达式）+ metaCtxs（ctxKey id 引用））；
      *        （logs 行 { scope, channelId, sourceId, field, text }：渠道 / 来源渠道只存 id，
      *         名称由加载时的 hydrateItem() 按 id 从顶层声明表补回（展示与筛选仍按名称）；
@@ -37,6 +39,8 @@
       dockBadgeOf,
       // 顶层登记表（channels / sources）：加载时把定义补回 item，渲染 / 搜索 / 忽略配置仍按名称工作。
       registriesOf, hydrateDataset, hydrateItem,
+      // item.ctxDtls 的形状归一（数组 / 旧对象两种形态）——ctxKey 一律按 id 解析。
+      ctxEntriesOf,
     } from './core.js';
 
     const TYPE_META = {
@@ -5235,35 +5239,38 @@
     }
     function ctxDtlsOf() {
       const it = currentItem();
-      return (it && it.ctxDtls) || {};
+      return ctxEntriesCached(it);
     }
-    // ctx id -> ctxKey 反查表：字段详情页 / 「命中Ctx」列一轮渲染会调用 ctxDefById 上百次，
-    // 每次都线性扫 item.ctxDtls（每个 item 24 条）是纯浪费。按 item 实例记忆（切 item 即失效）。
-    let CTX_KEY_BY_ID = { item: null, map: null };
-    function ctxKeyMapOf(item) {
-      if (!item) return {};
-      if (CTX_KEY_BY_ID.item === item && CTX_KEY_BY_ID.map) return CTX_KEY_BY_ID.map;
-      const map = {};
-      const defs = item.ctxDtls || {};
-      for (const k in defs) map[Number(defs[k].id)] = k;
-      CTX_KEY_BY_ID = { item: item, map: map };
-      return map;
+    // ctx id -> ctxKey 条目：字段详情页 / 「命中Ctx」列一轮渲染会调用 ctxDefById 上百次，
+    // 每次都线性扫 item.ctxDtls 是纯浪费。按 item 实例记忆（切 item 即失效）。
+    // item.ctxDtls 在内存里可能是两种形态（hydrate 后是**数组**；只有名称的老数据仍是对象），
+    // 统一经 core.js 的 ctxEntriesOf() 归一（名称 / display 已由 hydrate 按 id 补回）。
+    let CTX_ENTRY_CACHE = { item: null, list: null, byId: null };
+    function ctxEntriesCached(item) {
+      if (!item) return [];
+      if (CTX_ENTRY_CACHE.item === item && CTX_ENTRY_CACHE.list) return CTX_ENTRY_CACHE.list;
+      const list = ctxEntriesOf(item);
+      const byId = {};
+      list.forEach(function (e) { if (e.id != null) byId[e.id] = e; });
+      CTX_ENTRY_CACHE = { item: item, list: list, byId: byId };
+      return list;
     }
+    // ctx 条目（按 id）。`key` = ctxKey 名（同名不同 id 时仍相同），
+    // `display` = 展示名（声明表里有重名时带 `#id`，否则同 `key`）。
     function ctxDefById(id) {
-      const it = currentItem();
-      const defs = (it && it.ctxDtls) || {};
+      ctxEntriesCached(currentItem());
       // hydrate 已把 id 从顶层声明表补回；data-ctx 属性为字符串，统一按数值匹配。
-      const key = ctxKeyMapOf(it)[Number(id)];
-      if (key !== undefined) return { key: key, def: defs[key] };
-      return { key: String(id), def: {} };
+      const e = CTX_ENTRY_CACHE.byId[Number(id)];
+      if (e) return { key: e.name || String(id), display: e.display || e.name || String(id), def: e };
+      return { key: String(id), display: String(id), def: {} };
     }
     function ctxRules(id) {
       return ctxRulesOf(ctxDefById(id).def);
     }
     function ctxTagsHTML(ctxArr) {
       return (ctxArr || []).map(function (id) {
-        const key = ctxDefById(id).key;
-        return '<span class="ctx-tag" data-ctx="' + esc(id) + '">' + esc(key) + '</span>';
+        const d = ctxDefById(id);
+        return '<span class="ctx-tag" data-ctx="' + esc(id) + '">' + esc(d.display) + '</span>';
       }).join('');
     }
 
@@ -5297,7 +5304,7 @@
       const pop = document.createElement('div');
       pop.className = 'ctx-def-popup';
       pop.innerHTML =
-        '<div class="ctx-def-key">' + esc(found.key) + '</div>' +
+        '<div class="ctx-def-key">' + esc(found.display) + '</div>' +
         '<div class="ctx-def-type">' + originBadge + (typeBadges ? ' ' + typeBadges : '') + '</div>' +
         '<div class="ctx-def-row"><span class="ctx-def-label">' + t('ctxDefLabel') + '</span><span class="ctx-def-value">' + esc(def.def || '—') + '</span></div>' +
         '<div class="ctx-def-row"><span class="ctx-def-label">' + t('ctxHitLabel') + '</span><span class="ctx-def-value">' + esc(def.hits || '—') + '</span></div>';
@@ -5343,7 +5350,7 @@
       // ctx 头文本：优先显示规则对象的 ctx（命中 ctxKey 的原始字符串表达式，如 "hktr.ctx.default and hktr.ctx.v2"），
       // 其每个元 ctxKey 的 id 引用在同级别 ctxs 数组中；缺失时回退为标签 key 列表。下方再渲染可点击标签。
       const arr = ctxArr || [];
-      const keys = arr.map(function (id) { return ctxDefById(id).key; });
+      const keys = arr.map(function (id) { return ctxDefById(id).display; });
       const data = (ctxText != null && ctxText !== '') ? ctxText : keys.join(' ');
       const tags = ctxTagsHTML(arr);
       return '<div class="rc-row rc-ctx">' +

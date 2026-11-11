@@ -122,13 +122,16 @@ class ValidationJsonEngineTest {
         for (Source s : ds.getSourceChannelDefs() == null ? List.<Source>of() : ds.getSourceChannelDefs()) {
             srcReg.put(s.getId(), s);
         }
-        Map<String, CtxKeyDef> ctxReg = ds.getUsedCtxKeyDefs() == null ? Map.of() : ds.getUsedCtxKeyDefs();
+        Map<Integer, CtxKeyDef> ctxReg = new HashMap<>();
+        for (CtxKeyDef k : ds.getUsedCtxKeyDefs() == null ? List.<CtxKeyDef>of() : ds.getUsedCtxKeyDefs()) {
+            ctxReg.putIfAbsent(k.getId(), k);
+        }
         for (ValidationItem item : ds.getItems()) {
             if (item.getCtxDtls() != null) {
-                for (Map.Entry<String, CtxDetail> e : item.getCtxDtls().entrySet()) {
-                    CtxKeyDef kdef = ctxReg.get(e.getKey());
+                for (CtxDetail d : item.getCtxDtls()) {
+                    CtxKeyDef kdef = d == null ? null : ctxReg.get(d.getId());
                     if (kdef == null) {
-                        throw new IllegalStateException("item ctxDtls 的 ctxKey 未在 usedCtxKeyDefs 声明：" + e.getKey());
+                        throw new IllegalStateException("item ctxDtls 的 id 未在 usedCtxKeyDefs 声明：" + (d == null ? null : d.getId()));
                     }
                 }
             }
@@ -223,11 +226,13 @@ class ValidationJsonEngineTest {
         }
 
         JsonNode ctxDefs = root.path("usedCtxKeyDefs");
-        c.check(ctxDefs.isObject() && !ctxDefs.isEmpty(), "顶层 usedCtxKeyDefs 登记表应存在：" + ctxDefs);
+        c.check(ctxDefs.isArray() && !ctxDefs.isEmpty(), "顶层 usedCtxKeyDefs 登记表应为数组且非空：" + ctxDefs);
         Set<Integer> ctxIds = new HashSet<>();
-        ctxDefs.fields().forEachRemaining(e -> {
-            JsonNode d = e.getValue();
-            c.check(nonBlank(e.getKey()), "usedCtxKeyDefs 的 key 非空");
+        Set<String> ctxNames = new HashSet<>();
+        for (JsonNode d : ctxDefs) {
+            c.check(nonBlank(d.path("name").asText()), "usedCtxKeyDefs[].name 非空：" + d);
+            // 名称允许重复（同名不同 id），因此只记录不强制唯一。
+            ctxNames.add(d.path("name").asText());
             c.check(d.path("id").asInt() > 0, "usedCtxKeyDefs[].id 正整数：" + d);
             c.check(ctxIds.add(d.path("id").asInt()), "usedCtxKeyDefs[].id 唯一：" + d.path("id"));
             c.check("builtin".equals(d.path("type").asText()) || "user".equals(d.path("type").asText()),
@@ -241,15 +246,19 @@ class ValidationJsonEngineTest {
             }
             c.check(!d.has("scopes"), "usedCtxKeyDefs[] 里不应出现旧的 scopes：" + d);
             c.check(!d.has("hits"), "hits 是 item 级信息，不应写在 usedCtxKeyDefs 里：" + d);
-        });
+        }
 
         // item 里不得重复写定义，且引用必须落在登记表里。
         for (JsonNode item : root.path("items")) {
             String it = item.path("tradeId").asText();
-            for (JsonNode ctx : item.path("ctxDtls")) {
-                c.check(ctx.has("hits"), it + " 的 ctxDtls 只保留 hits：" + ctx);
-                c.check(!ctx.has("id") && !ctx.has("type") && !ctx.has("def") && !ctx.has("scopes") && !ctx.has("rules"),
-                        it + " 的 ctxDtls 不应写 id/type/def/rules：" + ctx);
+            JsonNode itemCtx = item.path("ctxDtls");
+            c.check(itemCtx.isArray(), it + " 的 ctxDtls 应为数组（[{ id, hits }]）：" + itemCtx);
+            for (JsonNode ctx : itemCtx) {
+                c.check(ctx.path("id").asInt() > 0, it + " 的 ctxDtls[].id 正整数：" + ctx);
+                c.check(ctxIds.contains(ctx.path("id").asInt()), it + " 的 ctxDtls[].id 必须已声明：" + ctx);
+                c.check(ctx.has("hits"), it + " 的 ctxDtls 保留 hits：" + ctx);
+                c.check(!ctx.has("name") && !ctx.has("type") && !ctx.has("def") && !ctx.has("scopes") && !ctx.has("rules"),
+                        it + " 的 ctxDtls 不应写 name/type/def/rules（名称与定义全在 usedCtxKeyDefs）：" + ctx);
             }
             for (JsonNode ch : item.path("channels")) {
                 c.check(!ch.has("name") && !ch.has("desc") && !ch.has("format"),
@@ -552,8 +561,8 @@ class ValidationJsonEngineTest {
                 "manifest.reportChannelDefs 声明表存在");
         c.check(manifest.path("sourceChannelDefs").isArray() && manifest.path("sourceChannelDefs").size() >= 2,
                 "manifest.sourceChannelDefs 声明表存在");
-        c.check(manifest.path("usedCtxKeyDefs").isObject() && !manifest.path("usedCtxKeyDefs").isEmpty(),
-                "manifest.usedCtxKeyDefs 声明表存在");
+        c.check(manifest.path("usedCtxKeyDefs").isArray() && !manifest.path("usedCtxKeyDefs").isEmpty(),
+                "manifest.usedCtxKeyDefs 声明表存在（数组形态）");
         // 键顺序固定（docs/DATA_SCHEMA.md §1）：声明表 → usedCtxKeyDefs → skippedItems → items。
         List<String> manifestKeys = new ArrayList<>();
         manifest.fieldNames().forEachRemaining(manifestKeys::add);
@@ -669,21 +678,24 @@ class ValidationJsonEngineTest {
     }
 
     /**
-     * {@code item.ctxDtls[<ctxKey>] = { hits }}：id 与定义全在 {@code usedCtxKeyDefs} 里，
-     * item 只保留命中摘要（ctxKey 本身就是引用）。
+     * {@code item.ctxDtls = [{ id, hits }]}：名称与定义全在 {@code usedCtxKeyDefs} 里，
+     * item 只保留 ctxKey id 引用 + 命中摘要。
      */
     private static void validateCtxDefs(Check c, ValidationItem item, String it, ValidationDataset ds) {
         c.check(item.getCtxDtls() != null && !item.getCtxDtls().isEmpty(), it + ".ctxDtls non-empty");
         if (item.getCtxDtls() == null) {
             return;
         }
-        Map<String, CtxKeyDef> defs = ds.getUsedCtxKeyDefs() == null ? Map.of() : ds.getUsedCtxKeyDefs();
-        for (Map.Entry<String, CtxDetail> e : item.getCtxDtls().entrySet()) {
-            CtxDetail def = e.getValue();
-            String label = it + ".ctxDtls[" + e.getKey() + "]";
-            c.check(nonBlank(e.getKey()), it + ".ctxDtls key non-blank");
-            c.check(defs.get(e.getKey()) != null, label + " 的 ctxKey 必须在 usedCtxKeyDefs 里声明");
-            c.check(nonBlank(def.getHits()), label + ".hits non-blank");
+        Map<Integer, CtxKeyDef> defs = new HashMap<>();
+        for (CtxKeyDef k : ds.getUsedCtxKeyDefs() == null ? List.<CtxKeyDef>of() : ds.getUsedCtxKeyDefs()) {
+            defs.putIfAbsent(k.getId(), k);
+        }
+        for (CtxDetail d : item.getCtxDtls()) {
+            String label = it + ".ctxDtls[id=" + (d == null ? null : d.getId()) + "]";
+            c.check(d != null && d.getId() != null && d.getId() > 0, it + ".ctxDtls[].id 正整数");
+            if (d == null) continue;
+            c.check(defs.get(d.getId()) != null, label + " 的 id 必须在 usedCtxKeyDefs 里声明");
+            c.check(nonBlank(d.getHits()), label + ".hits non-blank");
         }
     }
 

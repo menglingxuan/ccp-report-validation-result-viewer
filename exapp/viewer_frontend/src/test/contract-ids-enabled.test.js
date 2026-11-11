@@ -250,7 +250,7 @@ test('声明表形态：定义只在顶层写一次（含 fieldDefs / format / u
   const json = JSON.parse(read(path.join(PUBLIC_DIR, 'report-validation-data.json')));
   assert.ok(Array.isArray(json.reportChannelDefs) && json.reportChannelDefs.length >= 3, '顶层 reportChannelDefs 声明表应存在');
   assert.ok(Array.isArray(json.sourceChannelDefs) && json.sourceChannelDefs.length >= 2, '顶层 sourceChannelDefs 声明表应存在');
-  assert.ok(json.usedCtxKeyDefs && Object.keys(json.usedCtxKeyDefs).length > 0, '顶层 usedCtxKeyDefs 声明表应存在');
+  assert.ok(Array.isArray(json.usedCtxKeyDefs) && json.usedCtxKeyDefs.length > 0, '顶层 usedCtxKeyDefs 声明表应存在（数组形态）');
   // 声明表字段齐全；id 由本文件自己声明（样例生成器沿用 HKTR=1 / JSFA=2 / CFTC=3 这类约定，
   // 但校验器不做任何预设约束）。
   json.reportChannelDefs.forEach((c) => {
@@ -273,13 +273,18 @@ test('声明表形态：定义只在顶层写一次（含 fieldDefs / format / u
     assert.ok(['xml', 'csv'].includes(s.format), '声明表来源渠道必须有 format（csv / xml）');
     assert.equal('fields' in s, false, '声明表的来源渠道不应带 fields（fields 属于 item 内的比较结果）');
   });
-  Object.entries(json.usedCtxKeyDefs).forEach(([key, d]) => {
-    assert.equal(Number.isInteger(d.id) && d.id > 0, true, key + ' 必须有正整数 id');
-    assert.ok(Array.isArray(d.rules) && d.rules.length > 0, key + ' 必须有 rules');
-    d.rules.forEach((r) => assert.ok(['fmd', 'cvt', 'vdt'].includes(r), key + ' 的 rules 只能是 fmd / cvt / vdt'));
-    assert.ok(['builtin', 'user'].includes(d.type), key + ' 的 type 只能是 builtin / user');
+  json.usedCtxKeyDefs.forEach((d) => {
+    const label = 'usedCtxKeyDefs[' + d.name + '#' + d.id + ']';
+    assert.ok(typeof d.name === 'string' && d.name, label + ' 必须有 name');
+    assert.equal(Number.isInteger(d.id) && d.id > 0, true, label + ' 必须有正整数 id');
+    assert.ok(Array.isArray(d.rules) && d.rules.length > 0, label + ' 必须有 rules');
+    d.rules.forEach((r) => assert.ok(['fmd', 'cvt', 'vdt'].includes(r), label + ' 的 rules 只能是 fmd / cvt / vdt'));
+    assert.ok(['builtin', 'user'].includes(d.type), label + ' 的 type 只能是 builtin / user');
     assert.equal('hits' in d, false, 'hits 与 item 绑定，不写在顶层');
   });
+  // 声明表 id 唯一（name 允许重复：同名不同 id 是合法场景，用不同 id 区分）。
+  const declCtxIds = json.usedCtxKeyDefs.map((d) => d.id);
+  assert.equal(new Set(declCtxIds).size, declCtxIds.length, 'ctxKey 声明 id 必须唯一（同名才能共存）');
   // item 里只应有 id 引用：定义不得重复出现（否则就是两份定义）。
   json.items.forEach((it) => {
     it.channels.forEach((ch) => {
@@ -292,8 +297,10 @@ test('声明表形态：定义只在顶层写一次（含 fieldDefs / format / u
         assert.ok(Array.isArray(s.fields), 'item 来源渠道必须保留 fields（比较结果）');
       });
     });
-    Object.entries(it.ctxDtls || {}).forEach(([key, d]) => {
-      assert.equal('id' in d, false, it.tradeId + ' ctxDtls.' + key + ' 不应再写 id（ctxKey 即引用）');
+    assert.ok(Array.isArray(it.ctxDtls), it.tradeId + ' ctxDtls 应为数组（[{ id, hits }]）');
+    it.ctxDtls.forEach((d) => {
+      assert.equal(Number.isInteger(d.id) && d.id > 0, true, it.tradeId + ' ctxDtls[].id 应为正整数');
+      assert.equal('name' in d, false, it.tradeId + ' ctxDtls[] 不应写 name（名称只在 usedCtxKeyDefs）');
       assert.ok(typeof d.hits === 'string' || d.hits === undefined, 'hits 与 item 绑定');
       assert.equal('rules' in d || 'type' in d || 'def' in d, false, 'item 内不写 ctxKey 定义');
     });

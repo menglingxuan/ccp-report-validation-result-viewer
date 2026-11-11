@@ -2,13 +2,18 @@
 //
 //   node tools/generate-sample-data.js                 # 生成单文件模式
 //   node tools/generate-sample-data.js --split         # 生成多文件模式（清单 + 每 item 一个文件）
-//   node tools/generate-sample-data.js --special       # 仅生成三个特殊用途样例批次（单来源 / 分页 / 软删除）
+//   node tools/generate-sample-data.js --special       # 仅生成特殊用途样例批次（含 ctxKey 同名不同 id 样例）
 //   node tools/generate-sample-data.js --batch         # 一并更新批次样例数据（通用切片批次 + 多文件批次 + 特殊用途批次）
 //   node tools/generate-sample-data.js --pretty        # 输出缩进版（仅供人工排查；默认紧凑，体积约为一半）
+//
+// ctxKey 声明表 / item.ctxDtls 的**新形态是数组**（旧对象形态仍可读，格式版本号不变）：
+//   usedCtxKeyDefs = [ { name, id, type, rules, def } ]、item.ctxDtls = [ { id, hits } ]
+// 本工具默认写新形态；LEGACY_CTX_FORM_BATCHES 里的批次继续写旧对象形态，
+// 用于验证「旧版本数据仍然可加载 / 可校验 / 可合并解耦」。
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildDataset, splitToFiles } from '../lib/sample-data.js';
+import { buildDataset, splitToFiles, toLegacyCtxForms } from '../lib/sample-data.js';
 import { writeJSON as writeJSONFile } from '../lib/json-write.js';
 import { DEFAULT_API_VERSION } from '../public/core.js';
 
@@ -27,6 +32,13 @@ const OUT_OPTS = { pretty: argv.includes('--pretty') };
 
 // 批次目录根（每个批次目录拥有自己独立的 report-validation-data.json）。
 const BATCHES_DIR = path.join(PUBLIC_DIR, 'batches');
+
+// 兼容性样例：这些批次**继续写 v4 旧的对象形态**（usedCtxKeyDefs = { <ctxKey>: {...} }、
+// item.ctxDtls = { <ctxKey>: { hits } }），用于验证查看器 / 校验器 / 合并解耦工具对旧版本数据
+// 仍然完全可用（**格式版本号不变**）。其余批次一律写新的数组形态。
+//   - batch-20260810-0800：单文件模式的旧形态样例；
+//   - batch-20260816-1700：多文件模式（清单 + item 文件）的旧形态样例。
+const LEGACY_CTX_FORM_BATCHES = new Set(['batch-20260810-0800', 'batch-20260816-1700']);
 
 function writeDataset(file, obj) {
   return writeJSONFile(file, obj, OUT_OPTS);
@@ -69,8 +81,10 @@ function collectBatchDirs(root) {
 
 // 写一个多文件模式批次：batch-meta.json + 清单 report-validation-data.json（mode=multi）+ data/items/*.json。
 function writeMultiBatch(dir, dataset) {
+  // 旧形态样例：先降级 ctx 声明表 / item.ctxDtls，再拆分（清单与 item 文件都保持旧形态）。
+  const data = LEGACY_CTX_FORM_BATCHES.has(path.basename(dir)) ? toLegacyCtxForms(dataset) : dataset;
   writeBatchMeta(path.join(dir, 'batch-meta.json'), {
-    reportEnv: dataset.reportEnv,
+    reportEnv: data.reportEnv,
     creationType: 'sample',
     batchId: path.basename(dir),
     batchName: 'split-20260816',
@@ -79,11 +93,11 @@ function writeMultiBatch(dir, dataset) {
     formatVersion: API_VERSION,
     dataUrl: 'report-validation-data.json',
     ignoreUrl: 'ignore-config-by-platform.json',
-    summary: { items: dataset.items.length, channels: 3 },
+    summary: { items: data.items.length, channels: 3 },
     description: '多文件模式演示批次：清单 + 每 item 一个独立文件',
     descriptionEx: { contentType: 'markDownTable', plainContent: descExSampleTable() },
   });
-  splitToFiles(dataset, dir, undefined, OUT_OPTS);
+  splitToFiles(data, dir, undefined, OUT_OPTS);
 }
 
 // 同步批次的 batch-meta.json 与写入的数据文件一致（summary.items = 实际 item 数量）。
@@ -163,6 +177,16 @@ const SPECIAL_BATCHES = [
     deleted: true,
     build: function () { return buildDataset(); },
   },
+  {
+    day: '2026-08-18',
+    batchId: 'batch-20260818-0900',
+    executedAt: '2026-08-18T09:00:00+08:00',
+    batchName: 'ctx-dup-20260818-ctxKey同名不同id测试',
+    tags: ['ctxKey', '同名不同id', '4items'],
+    description: 'ctxKey 同名不同 id 测试：每个渠道额外有一条**同名但 id 不同**的 ctxKey（<channel>.ctx.default 的第二个注册表），用于验证 usedCtxKeyDefs / item.ctxDtls 的数组形态（旧的对象形态无法表达同名不同 id）。',
+    itemCount: 4,
+    build: function () { return buildDataset({ itemCount: 4, dupCtxNames: true }); },
+  },
 ];
 const SPECIAL_BATCH_IDS = SPECIAL_BATCHES.map(function (b) { return b.batchId; });
 
@@ -230,7 +254,9 @@ function main() {
       const items = [];
       for (let k = 0; k < n; k++) items.push(dataset.items[(start + k) % dataset.items.length]);
       const file = path.join(dir, 'report-validation-data.json');
-      writeDataset(file, batchDataset(dataset, items));
+      // 旧形态样例批次降级 ctx 形式；其余写新数组形态。
+      const sliced = batchDataset(dataset, items);
+      writeDataset(file, LEGACY_CTX_FORM_BATCHES.has(path.basename(dir)) ? toLegacyCtxForms(sliced) : sliced);
       syncBatchMetaSummary(dir, items.length);
       console.log('批次数据 -> ' + path.relative(PUBLIC_DIR, file) + '（' + items.length + ' items，已同步 batch-meta.json summary.items）');
     });

@@ -198,19 +198,25 @@ export function refSourceId(item, m) {
  *
  *   $root.reportChannelDefs = [ { id, name, desc, format, fieldDefs: [ {id,name,userTag,type} ] } ]
  *   $root.sourceChannelDefs = [ { id, name, format } ]                       // format: csv / xml
- *   $root.usedCtxKeyDefs    = { <ctxKey>: { id, type, rules, def } }         // rules: fmd / cvt / vdt
- *   item.ctxDtls            = { <ctxKey>: { hits } }                        // 只留命中摘要（`id` / 定义全在顶层）
+ *   $root.usedCtxKeyDefs    = [ { name, id, type, rules, def } ]             // rules: fmd / cvt / vdt
+ *   item.ctxDtls            = [ { id, hits } ]                              // 只留 id 引用 + 命中摘要
  *   rule.ctxRaw / metaCtxs  = "<ctxKey> and <ctxKey>" / [ id, … ]           // 规则命中的 ctxKey 表达式与 id 引用
  *   item.channels           = [ { id, enabled?, files, sources: [ { id, fields: [ …比较结果… ] } ] } ]
+ *
+ * ctxKey 声明表 / item.ctxDtls 是**数组**形态（v4 起，格式版本号不变）：
+ * 同一个 dataset 内可能出现 **ctxKey 名相同、id 不同** 的情况（不同注册表 / 租户带来的同名 ctx），
+ * 对象键（`<ctxKey>: …`）会把后一条整条覆盖掉，因此改用数组 + id 引用。
+ * **旧的对象形态仍然可读**（不写版本号也能加载老数据），见 normalizeCtxKeyDefs / normalizeCtxDtls。
  *
  * 三个纯函数构成一组可逆变换（都返回新对象，不改动入参）：
  *   - `registriesOf()`：读出 id -> 定义 的映射（没声明表时返回空表）；
  *   - `hydrateDataset()` / `hydrateItem()`：把定义**整套**补回 item，使查看器其余代码继续按
  *     「item 里什么都有」的旧口径工作：渠道 name/desc/format、渠道 fieldDefs -> ch.fields、
- *     usedCtxKeyDefs 的 id/type/rules/def -> item.ctxDtls、消息与日志行缺失的名称按 id 补回。
+ *     usedCtxKeyDefs 的 name/type/rules/def -> item.ctxDtls（内存里统一为**数组**）、
+ *     消息与日志行缺失的名称按 id 补回。
  *     **绝不解析日志文本**（text 只是展示内容）；只有名称的老形态数据原样通过。
- *   - `hoistRegistries()`：反向，把定义提到顶层、item 只留 id（生成器 / 迁移工具用）。
- * 定义冲突（同一 id 指向不同名称、同一名称使用不同 id、同一字段 id 定义不一致、同一 ctxKey 定义不一致）
+ *   - `hoistRegistries()`：反向，把定义提到顶层、item 只留 `{ id, hits }`（生成器 / 迁移工具用）。
+ * 定义冲突（同一 id 指向不同名称、同一字段 id 定义不一致、同一 ctxKey id 定义不一致）
  * 在 `hoistRegistries()` 里直接抛错：静默取第一个会把「数据自相矛盾」变成看不见的数据丢失。
  * ------------------------------------------------------------------ */
 
@@ -247,24 +253,22 @@ export function sourceRegistryMap(root) {
   return map;
 }
 
-/** 顶层 ctxKey 声明表：{ byId, byKey }（byKey[key] = { id, key, type, rules, def }）。无声明表时返回空表。 */
+/**
+ * 顶层 ctxKey 声明表（两种形态统一归一见 normalizeCtxKeyDefs 的说明）：
+ *   `{ form, list, byId, byKey, byName, duplicateNames, errors }`
+ *   - `byId[id]`：条目（**id 是唯一标识**，`rule.metaCtxs` 与 `item.ctxDtls[].id` 都引用它）；
+ *   - `byName[name]`：该名称的条目**数组**（同一个 ctxKey 名允许不同 id，因此不是 1:1）；
+ *   - `byKey[name]`：仅为兼容老调用方保留的「取第一条」视图（重名时请用 byId / byName）。
+ * 无声明表时返回空表。
+ */
 export function ctxKeyRegistry(root) {
-  const byId = {};
+  const norm = normalizeCtxKeyDefs(root && root.usedCtxKeyDefs);
   const byKey = {};
-  const defs = (root && root.usedCtxKeyDefs) || {};
-  Object.keys(defs).forEach(function (k) {
-    const d = defs[k] || {};
-    const entry = {
-      id: typeof d.id === 'number' ? d.id : null,
-      key: k,
-      type: d.type === 'user' ? 'user' : 'builtin',
-      rules: normalizeCtxRules(d),
-      def: d.def == null ? '' : d.def,
-    };
-    byKey[k] = entry;
-    if (entry.id != null) byId[entry.id] = entry;
-  });
-  return { byId: byId, byKey: byKey };
+  norm.list.forEach(function (e) { if (byKey[e.name] === undefined) byKey[e.name] = e; });
+  return {
+    form: norm.form, list: norm.list, byId: norm.byId, byKey: byKey,
+    byName: norm.byName, duplicateNames: norm.duplicateNames, errors: norm.errors,
+  };
 }
 
 /** 三张声明表一起读（hydrate 用）。 */
@@ -303,7 +307,7 @@ function fillRefNames(entry, chReg, srcReg) {
 export function hydrateItem(item, registries) {
   const chReg = (registries && registries.channels) || {};
   const srcReg = (registries && registries.sources) || {};
-  const ctxReg = (registries && registries.ctxKeys) || { byId: {}, byKey: {} };
+  const ctxReg = (registries && registries.ctxKeys) || { byId: {}, byName: {} };
   const out = Object.assign({}, item);
   out.channels = ((item && item.channels) || []).map(function (ch) {
     const def = chReg[ch.id] || {};
@@ -324,21 +328,19 @@ export function hydrateItem(item, registries) {
     });
     return merged;
   });
-  // item.ctxDtls：文件里只有 { hits }，id / type / rules / def 从顶层 usedCtxKeyDefs 补回
-  //（ctxKey 本身就是键，`id` 只在声明表里写一次）。
-  if (item.ctxDtls && typeof item.ctxDtls === 'object' && !Array.isArray(item.ctxDtls)) {
-    const mergedDefs = {};
-    Object.keys(item.ctxDtls).forEach(function (key) {
-      const local = item.ctxDtls[key] || {};
-      const decl = ctxReg.byKey[key] || {};
-      const m = Object.assign({}, local);
-      if (m.id == null && decl.id != null) m.id = decl.id;
-      if (m.type == null) m.type = decl.type || 'builtin';
-      if (!Array.isArray(m.rules)) m.rules = Array.isArray(decl.rules) ? decl.rules.slice() : [];
-      if (m.def == null || m.def === '') m.def = decl.def || '';
-      mergedDefs[key] = m;
+  // item.ctxDtls：文件里只有 id + hits（新形态 `[{ id, hits }]`）或 ctxKey 名 + hits（旧形态
+  // `{ <ctxKey>: { hits } }`），名称 / type / rules / def 从顶层 usedCtxKeyDefs 按 **id** 补回。
+  // 内存里统一成**数组**（`[{ id, name, display, hits, type, rules, def }]`）：
+  // 同名不同 id 的 ctxKey 只有这样才不会被对象键覆盖。
+  // 注意：Worker 只拿到 `DATA.items`（拿不到根声明表），所以名称必须在这里补进 item。
+  const ctxNorm = normalizeCtxDtls(item.ctxDtls, ctxReg);
+  if (ctxNorm.form !== 'none') {
+    out.ctxDtls = ctxNorm.list.map(function (e) {
+      return {
+        id: e.id, name: e.name, display: e.display, hits: e.hits,
+        type: e.type, rules: e.rules.slice(), def: e.def,
+      };
     });
-    out.ctxDtls = mergedDefs;
   }
   // 消息 / 日志行的渠道与来源渠道名称：同样按 id 从声明表解析（只在名称缺失时补）。
   REF_SECTIONS.forEach(function (k) {
@@ -454,49 +456,302 @@ function ctxEntryOf(d) {
   };
 }
 
-/**
- * 收集 ctxKey 定义（hoist 用）：<ctxKey> -> { id, type, rules, def }；定义冲突时报错。
- * item 内已去掉定义（只剩 `{ hits }`）时，`declared`（顶层 usedCtxKeyDefs）是 id / type / rules / def 的基线与唯一来源。
+/* ---------- ctxKey 声明表 / 命中摘要的形状归一化 ----------
+ * 背景：`usedCtxKeyDefs` 与 `item.ctxDtls` 正从「对象键 = ctxKey 名」改为数组形态 ——
+ * 同一 dataset 内可能出现 **ctxKey 名相同、id 不同** 的情况，而对象键会把后者整条覆盖掉。
+ *
+ *   旧（对象）：usedCtxKeyDefs = { <ctxKey>: { id, type, rules, def } }
+ *              item.ctxDtls    = { <ctxKey>: { hits } }
+ *   新（数组）：usedCtxKeyDefs = [ { name, id, type, rules, def } ]
+ *              item.ctxDtls    = [ { id, hits } ]          // 名称只存在于声明表，item 只留 id 引用
+ *
+ * 约定：
+ *   - `id` 一律是 **number**；读端容忍 `"1"` 这类数字字符串（手工编辑的 JSON 常见），写端只写 number。
+ *   - `name` 允许重复（id 必须唯一）；`byName` 因此是 `name -> [entry, ...]`，不要假设 1:1。
+ *   - 下面两个函数只做**结构归一化**（不抛异常）：结构问题进 `errors`；
+ *     业务策略（`rules` / `type` 取值、声明表是否带 `hits` 等）仍由 lib/validate.js 判断。
+ *   - 解析 ctxKey **只按 name / id 查表**，绝不解析 `ctxRaw`（那是展示用的原始表达式）。
  */
-export function collectCtxDefs(items, declared) {
-  const byKey = {};
-  const conflicts = [];
-  Object.keys(declared || {}).forEach(function (k) { byKey[k] = ctxEntryOf(declared[k]); });
-  (items || []).forEach(function (it, ii) {
-    const label = (it && it.tradeId) || ('items[' + ii + ']');
-    const defs = (it && it.ctxDtls) || {};
-    Object.keys(defs).forEach(function (key) {
-      const local = defs[key] || {};
-      const prev = byKey[key];
-      const id = typeof local.id === 'number' ? local.id : null;
-      if (prev == null) {
-        byKey[key] = ctxEntryOf(local);
-        return;
-      }
-      if (id != null) {
-        if (prev.id == null) prev.id = id;
-        else if (prev.id !== id) {
-          conflicts.push(label + ' ctxKey「' + key + '」在不同 item 里使用不同 id：' + prev.id + ' / ' + id);
+
+// id 归一化：正整数直接用；纯数字字符串容忍；其余视为非法（返回 null）。
+function ctxIdOf(v) {
+  if (typeof v === 'number' && Number.isInteger(v) && v > 0) return v;
+  if (typeof v === 'string' && /^\d+$/.test(v)) {
+    const n = Number(v);
+    if (Number.isInteger(n) && n > 0) return n;
+  }
+  return null;
+}
+
+/**
+ * 归一化顶层 ctxKey 声明表（兼容对象形态）。
+ * @param {object|Array|undefined|null} raw `$root.usedCtxKeyDefs`
+ * @returns {{form:'none'|'object'|'array'|'invalid', list:Array, byId:object,
+ *            byName:object, duplicateNames:string[], errors:string[]}}
+ *   list 条目：`{ name, id, type, rules, def, label, raw }`
+ *   - `label` 用于校验文案：对象形态 `usedCtxKeyDefs.<name>`、数组形态 `usedCtxKeyDefs[<i>]`
+ *   - `raw` 为原始条目（供 validator 检查 `hits` 等策略项）
+ */
+export function normalizeCtxKeyDefs(raw) {
+  const out = { form: 'none', list: [], byId: {}, byName: {}, duplicateNames: [], errors: [] };
+  if (raw === undefined || raw === null) return out;
+  const isArray = Array.isArray(raw);
+  if (!isArray && typeof raw !== 'object') {
+    out.form = 'invalid';
+    out.errors.push('usedCtxKeyDefs 必须是对象（旧版：<ctxKey> -> 定义）或数组（新版：[{ name, id, type, rules, def }]）');
+    return out;
+  }
+  out.form = isArray ? 'array' : 'object';
+  const idLabel = {};   // id -> 首次出现的 label（重复 id 检测）
+  const pairLabel = {}; // name\u0001id -> 首次出现的 label（重复 (name,id) 检测）
+
+  const push = function (name, src, label) {
+    const entry = ctxEntryOf(src);
+    entry.id = ctxIdOf(src && src.id);
+    entry.name = name;
+    entry.label = label;
+    entry.raw = src;
+    if (entry.id == null) {
+      out.errors.push(label + ' 缺少正整数 id');
+    } else if (idLabel[entry.id] != null) {
+      out.errors.push(label + ' 的 id 与 ' + idLabel[entry.id] + ' 重复：' + entry.id);
+    } else {
+      idLabel[entry.id] = label;
+      out.byId[entry.id] = entry;
+    }
+    const pairKey = name + '\u0001' + entry.id;
+    if (pairLabel[pairKey] != null) {
+      out.errors.push(label + ' 与 ' + pairLabel[pairKey] + ' 的 (name, id) 重复：' + name + '/' + entry.id);
+    } else {
+      pairLabel[pairKey] = label;
+    }
+    if (!out.byName[name]) out.byName[name] = [];
+    out.byName[name].push(entry);
+    out.list.push(entry);
+  };
+
+  if (isArray) {
+    raw.forEach(function (e, i) {
+      const label = 'usedCtxKeyDefs[' + i + ']';
+      if (!e || typeof e !== 'object' || Array.isArray(e)) { out.errors.push(label + ' 必须是对象'); return; }
+      const name = typeof e.name === 'string' ? e.name : '';
+      if (!name) { out.errors.push(label + ' 缺少 name'); }
+      push(name, e, label);
+    });
+  } else {
+    Object.keys(raw).forEach(function (k) {
+      const e = raw[k];
+      const label = 'usedCtxKeyDefs.' + k;
+      if (!e || typeof e !== 'object' || Array.isArray(e)) { out.errors.push(label + ' 必须是对象'); return; }
+      push(k, e, label);
+    });
+  }
+  // 重名（id 不同）在新形态里是**合法**的；这里只把它标出来，供调用方决定策略
+  // （例如：存在重名时，item.ctxDtls 必须用数组形态，否则无法按名字解析）。
+  Object.keys(out.byName).forEach(function (k) {
+    if (out.byName[k].length > 1) out.duplicateNames.push(k);
+  });
+  // 展示名：重名时补 `#id` 以便区分（否则界面上两个标签长得一模一样）。
+  out.list.forEach(function (e) {
+    e.display = out.duplicateNames.indexOf(e.name) >= 0 && e.id != null ? e.name + '#' + e.id : e.name;
+  });
+  return out;
+}
+
+/**
+ * 归一化 item 的 ctxKey 命中摘要（兼容对象形态）。
+ * @param {object|Array|undefined|null} raw `item.ctxDtls`
+ * @param {{byId:object, byName:object}|null} registry `normalizeCtxKeyDefs()` 的结果（可省 → 不校验声明）
+ * @returns {{form:'none'|'object'|'array'|'invalid', list:Array, errors:string[]}}
+ *   list 条目：`{ id, name, hits, type, rules, def, label, raw }`
+ *   - 数组形态（`[{ id, hits }]`）按 **id** 从声明表补 name/type/rules/def；
+ *   - 对象形态（`{ <ctxKey>: { hits } }`）按 **name** 解析（同名多条时取第一条并报错提示改用数组）；
+ *   - 条目自带的 `id` / `type` / `rules` / `def` 优先（hoist 之前的旧形态），缺失才从声明表补。
+ */
+export function normalizeCtxDtls(raw, registry) {
+  const out = { form: 'none', list: [], errors: [] };
+  if (raw === undefined || raw === null) return out;
+  const reg = registry || null;
+  const byId = (reg && reg.byId) || null;
+  const byName = (reg && reg.byName) || null;
+  const isArray = Array.isArray(raw);
+  if (!isArray && typeof raw !== 'object') {
+    out.form = 'invalid';
+    out.errors.push('ctxDtls 必须是对象（旧版：<ctxKey> -> { hits }）或数组（新版：[{ id, hits }]）');
+    return out;
+  }
+  out.form = isArray ? 'array' : 'object';
+
+  const merge = function (name, id, local, decl) {
+    const entry = ctxEntryOf(Object.assign({}, decl || {}, local || {}));
+    entry.id = id;
+    entry.name = name;
+    entry.hits = local && local.hits !== undefined ? local.hits : undefined;
+    // 展示名沿用声明表的（重名时带 #id）；声明缺失时退回名称 / id。
+    entry.display = (decl && decl.display) || name || (id != null ? '#' + id : '');
+    return entry;
+  };
+
+  if (isArray) {
+    raw.forEach(function (e, i) {
+      const label = 'ctxDtls[' + i + ']';
+      if (!e || typeof e !== 'object' || Array.isArray(e)) { out.errors.push(label + ' 必须是对象'); return; }
+      const id = ctxIdOf(e.id);
+      if (id == null) { out.errors.push(label + ' 缺少正整数 id'); return; }
+      const decl = byId ? byId[id] : null;
+      if (byId && !decl) { out.errors.push(label + ' 的 id 未在 usedCtxKeyDefs 声明表里声明：' + id); }
+      // 声明表里查得到就用声明表的名称；查不到时用条目自带的 name
+      //（生成器 / hoist 之前的内部形态：`[{ name, id, type, rules, def, hits }]`）。
+      const ownName = typeof e.name === 'string' ? e.name : '';
+      const entry = merge(decl ? decl.name : ownName, id, e, decl);
+      entry.label = label;
+      entry.raw = e;
+      out.list.push(entry);
+    });
+    return out;
+  }
+
+  Object.keys(raw).forEach(function (name) {
+    const local = raw[name];
+    const label = 'ctxDtls.' + name;
+    if (!local || typeof local !== 'object' || Array.isArray(local)) { out.errors.push(label + ' 必须是对象'); return; }
+    let decl = null;
+    if (byName) {
+      const hits = byName[name] || [];
+      if (!hits.length) out.errors.push(label + ' 的 ctxKey 未在顶层 usedCtxKeyDefs 声明表里声明');
+      else {
+        decl = hits[0];
+        // 对象形态用名字做键 → 同名不同 id 根本无法表达：必须改用数组形态。
+        if (hits.length > 1) {
+          out.errors.push(label + ' 无法确定 ctxKey：声明表里存在同名（' + name + '）但 id 不同的多条，item.ctxDtls 必须改用数组形态');
         }
       }
-      // 只有 item 里仍带定义（hoist 之前）时才做定义一致性校验。
-      if (local.type !== undefined || local.def !== undefined) {
-        const type = local.type === 'user' ? 'user' : 'builtin';
-        const def = local.def == null ? '' : local.def;
-        if (prev.def === '' && prev.type === 'builtin') {
-          prev.type = type;
-          prev.def = def;
-        } else if (prev.def !== def || prev.type !== type) {
-          conflicts.push(label + ' ctxKey「' + key + '」的定义在不同 item 里不一致');
-        }
-      }
-      normalizeCtxRules(local).forEach(function (r) { if (prev.rules.indexOf(r) === -1) prev.rules.push(r); });
+    }
+    const localId = ctxIdOf(local.id);
+    const id = localId != null ? localId : (decl ? decl.id : null);
+    const entry = merge(name, id, local, decl);
+    entry.label = label;
+    entry.raw = local;
+    out.list.push(entry);
+  });
+  return out;
+}
+
+/**
+ * 把 `item.ctxDtls` 读成**数组**（不校验声明，纯形状读取）：界面上「这个 item 命中了哪些 ctx」一律走它。
+ *
+ *   - 数组（新形态 / hydrate 后的内存形态）：`[{ id, name, display, hits, type, rules, def }]`
+ *   - 对象（旧形态 `{ <ctxKey>: { hits } }`，没有声明表可 hydrate 时原样保留）：按名称补成同形条目
+ *
+ * 条目字段：`{ id, name, display, hits, type, rules, def }`（缺失项为 null / '' / []）。
+ * 显示用 `display`（重名时带 `#id`），搜索 / 显示回退用 `name`。
+ */
+export function ctxEntriesOf(item) {
+  const raw = item && item.ctxDtls;
+  if (!raw || typeof raw !== 'object') return [];
+  const out = [];
+  if (Array.isArray(raw)) {
+    raw.forEach(function (e) {
+      if (!e || typeof e !== 'object' || Array.isArray(e)) return;
+      const id = ctxIdOf(e.id);
+      const name = typeof e.name === 'string' ? e.name : '';
+      out.push({
+        id: id, name: name,
+        display: e.display || name || (id != null ? '#' + id : ''),
+        hits: e.hits, type: e.type, rules: e.rules, def: e.def, raw: e,
+      });
+    });
+    return out;
+  }
+  Object.keys(raw).forEach(function (k) {
+    const e = raw[k];
+    if (!e || typeof e !== 'object' || Array.isArray(e)) return;
+    out.push({
+      id: ctxIdOf(e.id), name: k, display: k,
+      hits: e.hits, type: e.type, rules: e.rules, def: e.def, raw: e,
     });
   });
-  Object.keys(byKey).forEach(function (k) {
-    byKey[k].rules = CTX_RULES.filter(function (r) { return byKey[k].rules.indexOf(r) >= 0; });
+  return out;
+}
+
+/**
+ * 收集 ctxKey 定义（hoist 用）：**按 id 归并**，返回规范化条目列表（按 id 升序）。
+ * 定义冲突时报错。item 内已去掉定义（只剩 `{ id, hits }`）时，`declared`（顶层 usedCtxKeyDefs）
+ * 是 name / type / rules / def 的基线与唯一来源。
+ *
+ * 归并键是 **id**（不是名称）：同一个 ctxKey 名允许不同 id（新旧注册表 / 租户差异），
+ * 用名称归并会把后者整条丢掉。
+ *
+ * 旧形态的 item.ctxDtls（只有 ctxKey 名、没有 id，且顶层没有声明表）会补一个**确定的**自增 id：
+ * 同一名称永远得到同一个 id（按首次出现顺序，从已有最大 id + 1 开始），
+ * 因此老数据仍可 hoist 成新形态，且输出稳定可复现。
+ *
+ * @returns {{form:string, list:Array, byId:object, byName:object, conflicts:string[]}}
+ */
+export function collectCtxDefs(items, declared) {
+  const norm = normalizeCtxKeyDefs(declared);
+  const byId = {};
+  const list = [];
+  const conflicts = norm.errors.slice();
+  const take = function (e) {
+    const copy = { name: e.name, id: e.id, type: e.type, rules: (e.rules || []).slice(), def: e.def };
+    byId[copy.id] = copy;
+    list.push(copy);
+    return copy;
+  };
+  norm.list.forEach(function (e) {
+    // 缺 id / id 重复已在 norm.errors 里报过（作为 conflicts 抛出）；这里只收合法条目。
+    if (e.id == null || byId[e.id]) return;
+    take(e);
   });
-  return { byKey: byKey, conflicts: conflicts };
+  // 合成 id 的起点：已有最大 id + 1（保证不与已声明的 id 撞车）。
+  let nextSynthetic = 1;
+  list.forEach(function (e) { if (e.id >= nextSynthetic) nextSynthetic = e.id + 1; });
+  const syntheticByName = {};
+  (items || []).forEach(function (it, ii) {
+    const label = (it && it.tradeId) || ('items[' + ii + ']');
+    normalizeCtxDtls(it && it.ctxDtls, norm).list.forEach(function (e) {
+      let id = e.id;
+      if (id == null) {
+        if (!e.name) {
+          conflicts.push(label + ' ctxKey 缺少 id，且没有名称可用，无法提到顶层声明表');
+          return;
+        }
+        if (syntheticByName[e.name] == null) syntheticByName[e.name] = nextSynthetic++;
+        id = syntheticByName[e.name];
+      }
+      const prev = byId[id];
+      if (!prev) {
+        take({ name: e.name, id: id, type: e.type, rules: e.rules, def: e.def });
+        return;
+      }
+      if (e.name && prev.name && e.name !== prev.name) {
+        conflicts.push(label + ' ctxKey id=' + id + ' 在不同 item 里指向不同名称：「' + prev.name + '」/「' + e.name + '」');
+      } else if (!prev.name && e.name) {
+        prev.name = e.name;
+      }
+      // 只有 item 里仍带定义（hoist 之前）时才做定义一致性校验。
+      const prevUnset = prev.def === '' && prev.type === 'builtin';
+      const localUnset = e.def === '' && e.type === 'builtin';
+      if (prevUnset && !localUnset) {
+        prev.type = e.type;
+        prev.def = e.def;
+      } else if (!prevUnset && !localUnset && (prev.def !== e.def || prev.type !== e.type)) {
+        conflicts.push(label + ' ctxKey「' + (e.name || prev.name) + '」的定义在不同 item 里不一致');
+      }
+      (e.rules || []).forEach(function (r) { if (prev.rules.indexOf(r) === -1) prev.rules.push(r); });
+    });
+  });
+  list.forEach(function (e) {
+    e.rules = CTX_RULES.filter(function (r) { return e.rules.indexOf(r) >= 0; });
+  });
+  list.sort(function (a, b) { return a.id - b.id; });
+  const byName = {};
+  list.forEach(function (e) {
+    if (!byName[e.name]) byName[e.name] = [];
+    byName[e.name].push(e);
+  });
+  return { form: norm.form, list: list, byId: byId, byName: byName, conflicts: conflicts };
 }
 
 /**
@@ -550,16 +805,15 @@ export function hoistRegistries(dataset) {
         return copy;
       });
     });
-    // ctxDtls：定义提到顶层，item 只留 { hits }（ctxKey 是键，`id` 不在 item 里重复）。
-    if (it.ctxDtls && typeof it.ctxDtls === 'object' && !Array.isArray(it.ctxDtls)) {
-      const slim = {};
-      Object.keys(it.ctxDtls).forEach(function (key) {
-        const local = it.ctxDtls[key] || {};
-        const entry = {};
-        if (local.hits !== undefined) entry.hits = local.hits;
-        slim[key] = entry;
-      });
-      out.ctxDtls = slim;
+    // ctxDtls：定义提到顶层，item 只留 `{ id, hits }`（新形态）。
+    // 名称只在声明表里写一次（存储节省）；引用靠 id，因此同名不同 id 也不会混淆。
+    const ctxNorm = normalizeCtxDtls(it.ctxDtls, { byId: ctxDefs.byId, byName: ctxDefs.byName });
+    if (ctxNorm.form !== 'none') {
+      out.ctxDtls = ctxNorm.list.map(function (e) {
+        const entry = { id: e.id };
+        if (e.hits !== undefined) entry.hits = e.hits;
+        return entry;
+      }).sort(function (a, b) { return a.id - b.id; });
     }
     delete out.ctxDefs; // 旧键名：已改名（-> ctxDtls），不做兼容
     delete out.fields; // 老形态的 item 级字段注册表：已提到顶层 fieldDefs
@@ -587,7 +841,11 @@ export function hoistRegistries(dataset) {
   // （声明表读在数据前、skippedItems 紧跟声明表之后，便于人读；JSON 键顺序不影响解析）。
   out.reportChannelDefs = defs.channels;
   out.sourceChannelDefs = defs.sources;
-  out.usedCtxKeyDefs = ctxDefs.byKey;
+  // 声明表写**数组**形态（按 id 升序）：同名不同 id 的 ctxKey 只有数组才表达得了，
+  // 且排序固定 → 输出稳定可 diff。
+  out.usedCtxKeyDefs = ctxDefs.list.map(function (e) {
+    return { name: e.name, id: e.id, type: e.type, rules: e.rules, def: e.def };
+  });
   if (dataset.skippedItems !== undefined) out.skippedItems = dataset.skippedItems;
   out.items = items;
   return out;
@@ -693,11 +951,12 @@ export function sortValue(r, key) {
 
 export function flatFields(item, tagLabels) {
   const rows = [];
-  // ctxDtls id → key 反向映射（用于搜索 / 显示 / 排序时把 id 解析为可读 key）。
-  // hydrate 已把 id 从顶层声明表补回；未 hydrate 的数据这里拿不到 id（→ 显示原始 id）。
+  // ctxDtls id → 名称反查表（用于搜索 / 显示 / 排序时把 id 解析为可读 ctxKey）。
+  // 两种形态都认（hydrate 后是数组；只有名称的老数据可能是对象），见 ctxEntriesOf()。
   const keyById = {};
-  const ctxDtls = item.ctxDtls || {};
-  Object.keys(ctxDtls).forEach(function (k) { keyById[ctxDtls[k].id] = k; });
+  ctxEntriesOf(item).forEach(function (e) {
+    if (e.id != null) keyById[e.id] = e.display || e.name;
+  });
   // 「启用渠道」唯一口径：只展开参与本次比较的渠道（channels[].enabled，缺省启用）。
   // 未启用渠道的字段行不属于本次比较结果，任何地方都不应展示 / 统计（历史上统计卡与字段表就因此各算一套）。
   enabledChannelsOf(item).forEach(function (entry) {

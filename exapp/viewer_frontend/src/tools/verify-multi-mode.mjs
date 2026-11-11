@@ -206,12 +206,21 @@ async function main() {
     check('主清单带顶层 reportChannelDefs / sourceChannelDefs / usedCtxKeyDefs 声明表',
       !!manifest.json && Array.isArray(manifest.json.reportChannelDefs) && manifest.json.reportChannelDefs.length > 0
       && Array.isArray(manifest.json.sourceChannelDefs) && manifest.json.sourceChannelDefs.length > 0
-      && !!manifest.json.usedCtxKeyDefs && Object.keys(manifest.json.usedCtxKeyDefs).length > 0,
+      && Array.isArray(manifest.json.usedCtxKeyDefs) && manifest.json.usedCtxKeyDefs.length > 0,
       JSON.stringify(manifest.json && {
         c: (manifest.json.reportChannelDefs || []).length,
         s: (manifest.json.sourceChannelDefs || []).length,
-        k: Object.keys(manifest.json.usedCtxKeyDefs || {}).length,
+        k: (manifest.json.usedCtxKeyDefs || []).length,
       }));
+    // ctxKey 声明表必须是数组形态（同名不同 id 才表达得了），且 id 唯一、name 非空。
+    const ctxDeclIds = new Set();
+    const ctxDeclBad = (manifest.json && Array.isArray(manifest.json.usedCtxKeyDefs) ? manifest.json.usedCtxKeyDefs : [])
+      .filter((d) => {
+        const ok = d && typeof d.name === 'string' && d.name && Number.isInteger(d.id) && d.id > 0 && !ctxDeclIds.has(d.id);
+        if (ok) ctxDeclIds.add(d.id);
+        return !ok;
+      });
+    check('主清单 usedCtxKeyDefs 为数组且 (name, 唯一 id) 成立', ctxDeclBad.length === 0, JSON.stringify(ctxDeclBad.slice(0, 3)));
     // 键顺序：三张声明表 → skippedItems → items（人读时定义在数据前）。
     check('主清单顶层键顺序为 …声明表 → usedCtxKeyDefs → skippedItems → items',
       JSON.stringify(Object.keys(manifest.json)) === JSON.stringify(
@@ -222,6 +231,7 @@ async function main() {
     const badItems = [];
     const withDefinitions = [];
     const missingOther = [];
+    const declCtxIds = new Set((manifest.json.usedCtxKeyDefs || []).map((d) => d.id));
     for (const it of mItems) {
       const r = await getJSON(new URL(it.file, manifestUrl).href);
       if (r.status !== 200 || !r.json || r.json.tradeId !== it.tradeId
@@ -239,9 +249,11 @@ async function main() {
             missingOther.push(it.tradeId + '/' + ch.id);
           }
         });
-        Object.keys(r.json.ctxDtls || {}).forEach((k) => {
-          const d = r.json.ctxDtls[k] || {};
-          if ('id' in d || 'type' in d || 'rules' in d || 'def' in d) withDefinitions.push(it.tradeId + '/ctxDtls.' + k);
+        // item.ctxDtls 必须是数组（[{ id, hits }]），且 id 能在声明的 ctxKey 里解析。
+        if (!Array.isArray(r.json.ctxDtls)) withDefinitions.push(it.tradeId + '/ctxDtls(非数组)');
+        else r.json.ctxDtls.forEach((d) => {
+          if (!d || !Number.isInteger(d.id) || !declCtxIds.has(d.id)) withDefinitions.push(it.tradeId + '/ctxDtls.id=' + (d && d.id));
+          if (d && ('name' in d || 'type' in d || 'rules' in d || 'def' in d)) withDefinitions.push(it.tradeId + '/ctxDtls.id=' + d.id + '(含定义)');
         });
       }
     }

@@ -309,10 +309,12 @@ test('声明表：旧键 ctxKeyDefs 已改名为 usedCtxKeyDefs（出现即报�
   assert.equal(legacyKey.ok, false, '旧键 ctxKeyDefs 应报错');
   assert.ok(legacyKey.errors.some((e) => e.includes('ctxKeyDefs 已改名（-> usedCtxKeyDefs）')), JSON.stringify(legacyKey.errors));
 
-  // 新键合法：声明表可省略（无引用时），但不能是数组。
-  assert.equal(validateDataset(oneDataset(undefined, { usedCtxKeyDefs: {} })).ok, true);
-  const notObject = validateDataset(oneDataset(undefined, { usedCtxKeyDefs: [] }));
-  assert.equal(notObject.ok, false, 'usedCtxKeyDefs 必须是对象');
+  // 声明表两种形态都合法（v4 不升版本号）：旧对象形态 {}、新数组形态 []。
+  assert.equal(validateDataset(oneDataset(undefined, { usedCtxKeyDefs: {} })).ok, true, '旧形态（对象）合法');
+  assert.equal(validateDataset(oneDataset(undefined, { usedCtxKeyDefs: [] })).ok, true, '新形态（数组）合法');
+  // 既不是对象也不是数组 → 报错。
+  const notObject = validateDataset(oneDataset(undefined, { usedCtxKeyDefs: 'x' }));
+  assert.equal(notObject.ok, false, 'usedCtxKeyDefs 必须是对象或数组');
   assert.ok(notObject.errors.some((e) => e.includes('usedCtxKeyDefs 必须是对象')), JSON.stringify(notObject.errors));
 });
 
