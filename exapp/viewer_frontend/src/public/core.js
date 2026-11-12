@@ -1331,6 +1331,46 @@ export function itemStatsPure(item, ignoreConfig) {
   };
 }
 
+/* ---------- 侧栏「复制结果集」：取某个标识字段的可粘贴值 ---------- */
+// 只允许 item 上真实存在的稳定标识列（白名单，避免误复制派生的统计字段）。
+export const COPYABLE_ITEM_FIELDS = ['tradeId', 'platformOriTradeId'];
+
+/**
+ * 从一批 item 里取出某个标识字段的值，供「复制当前结果集的 itemId / platformOriTradeId」使用。
+ *
+ *   - 顺序 = 入参顺序（即侧栏列表顺序：报告日期降序，同日期保持原序）；
+ *   - 空值 / 非字符串 / 纯空白 → **跳过**并计入 `skipped`（不产出空行，避免粘贴出脏数据）；
+ *   - `dedupe`（默认 **true**）按**首次出现顺序**去重：同一个 `platformOriTradeId` 可能对应多条 item；
+ *   - 非白名单字段直接返回空结果（`field` 非法时不复制任何东西，而不是复制 `undefined`）。
+ *
+ * @param {Array} items 结果集（可为空数组 / null）
+ * @param {string} field `tradeId` / `platformOriTradeId`
+ * @param {{dedupe?: boolean}} [opts]
+ * @returns {{values: string[], field: string, total: number, skipped: number, duplicates: number}}
+ *   `total` = 入参条数；`duplicates` = 被去重掉的条数（不含被跳过的空值）。
+ */
+export function itemFieldValues(items, field, opts) {
+  const key = String(field || '');
+  const out = { values: [], field: key, total: 0, skipped: 0, duplicates: 0 };
+  if (COPYABLE_ITEM_FIELDS.indexOf(key) === -1) return out;
+  const list = Array.isArray(items) ? items : [];
+  out.total = list.length;
+  const dedupe = !(opts && opts.dedupe === false);
+  const seen = new Set();
+  list.forEach(function (it) {
+    const raw = it && typeof it === 'object' ? it[key] : null;
+    if (typeof raw !== 'string') { out.skipped++; return; }
+    const v = raw.trim();
+    if (!v) { out.skipped++; return; }
+    if (dedupe) {
+      if (seen.has(v)) { out.duplicates++; return; }
+      seen.add(v);
+    }
+    out.values.push(v);
+  });
+  return out;
+}
+
 /* ---------- 全局搜索（跨 item） ---------- */
 // opts.tagLabels：用户标签「原始值 → 当前语言显示标签」映射（可选）；传入后可用显示标签搜索。
 // 口径：flatFields 已经只展开**启用渠道**（channels[].enabled），因此这里无需再做渠道过滤。

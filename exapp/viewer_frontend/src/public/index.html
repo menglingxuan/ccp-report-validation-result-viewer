@@ -1093,6 +1093,16 @@
     }
     .side-multi:hover, .side-multi.active { color: var(--accent); border-color: var(--accent); }
     .side-multi.has-filter { color: var(--accent); border-color: var(--accent); background: var(--accent-bg); }
+    .side-multi:disabled { opacity: .45; cursor: not-allowed; }
+    /* 侧栏「复制结果集」：菜单项（每行一个标识列）+ 底部提示 */
+    .item-copy-opt {
+      display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px;
+      border: none; background: none; font-size: 13px; color: var(--text);
+      text-align: left; cursor: pointer; border-radius: 6px;
+    }
+    .item-copy-opt:hover { background: var(--hover); }
+    .item-copy-opt .ico { color: var(--muted); }
+    .item-copy-hint { font-size: 11px; color: var(--muted); margin: 4px 0 0; }
 
     /* 侧栏过滤 chips */
     .sidebar-chips { padding: 8px 12px; border-bottom: 1px solid var(--border); display: flex; flex-wrap: wrap; gap: 6px; }
@@ -1608,6 +1618,7 @@
           <button class="side-multi" id="platformFilterBtn" data-field="itemPlatforms">平台 ▾</button>
           <button class="side-multi" id="productFilterBtn" data-field="itemProducts">产品 ▾</button>
           <button class="side-multi" id="tradeIdFilterBtn" data-field="itemTradeIds">Trade ID ▾</button>
+          <button class="side-multi side-copy" id="itemCopyBtn" type="button" aria-haspopup="menu">复制 ▾</button>
         </div>
         <div class="sidebar-chips" id="sidebarChips"></div>
         <div class="chip-count" id="sidebarMatchCount"></div>

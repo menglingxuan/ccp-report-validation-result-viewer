@@ -139,7 +139,8 @@
           "主列表行数很少时，侧栏会跟着变矮（与主列表齐平），可视 item 可能只剩 1~2 行，鼠标滚动不方",
           "详情标题栏右侧（「统计图表」图标左侧）有常驻的 ‹ N / M ›：N = 当前 item 在（筛选后）列表中的位置，M = 列表总数（当前 item 被筛掉时显示 – / M）；仅当列表只有 0~1 个 item 时隐藏",
           "鼠标悬停侧栏标题处也会浮出同款的 ‹ › 箭头（不占空间）",
-          "快捷键 J / K = 下一个 / 上一个 item，与常驻导航等价"
+          "快捷键 J / K = 下一个 / 上一个 item，与常驻导航等价",
+          "侧栏筛选区最后的「复制 ▾」按钮：把**当前结果集**（已应用的搜索 / 日期 / 状态 / 平台 / 产品 / Trade ID 过滤之后）的 itemId（tradeId）或 platformOriTradeId 一键复制，每行一个值、自动去重，与侧栏滚动 / 分页无关；空结果集时按钮置灰"
         ]
       }
     ]
@@ -284,7 +285,8 @@
           "主列表行數很少時，側欄會跟著變矮（與主列表齊平），可視 item 可能只剩 1~2 行，滑鼠滾動不方便",
           "詳情標題欄右側（「統計圖表」圖示左側）有常駐的 ‹ N / M ›：N = 當前 item 在（篩選後）列表中的位置，M = 列表總數（當前 item 被篩掉時顯示 – / M）；僅當列表只有 0~1 個 item 時隱藏",
           "滑鼠懸停側欄標題處也會浮出同款的 ‹ › 箭頭（不佔空間）",
-          "快捷鍵 J / K = 下一個 / 上一個 item，與常駐導航等價"
+          "快捷鍵 J / K = 下一個 / 上一個 item，與常駐導航等價",
+          "側欄篩選區最後的「複製 ▾」按鈕：把**目前結果集**（已套用的搜尋 / 日期 / 狀態 / 平台 / 產品 / Trade ID 過濾之後）的 itemId（tradeId）或 platformOriTradeId 一鍵複製，每行一個值、自動去重，與側欄滾動 / 分頁無關；空結果集時按鈕置灰"
         ]
       }
     ]
@@ -429,7 +431,8 @@
           "When the main list has very few rows the sidebar shrinks with it, so only 1–2 items may be visible and scrolling gets awkward",
           "The detail header (left of the Charts icon) has a permanent ‹ N / M › control: N is the position of the current item in the (filtered) list and M the total (shows – / M when the current item is filtered out); it hides only when the list has 0–1 items",
           "Hovering the sidebar title also reveals the same ‹ › arrows (they take no space)",
-          "Shortcuts J / K = next / previous item, equivalent to the permanent control"
+          "Shortcuts J / K = next / previous item, equivalent to the permanent control",
+          "The “Copy ▾” button at the end of the sidebar filter row copies itemId (tradeId) or platformOriTradeId of the **current result set** (after the applied search / date / status / platform / product / Trade ID filters): one value per line, automatically deduplicated, independent of sidebar scrolling and paging; the button is disabled when the result set is empty"
         ]
       }
     ]

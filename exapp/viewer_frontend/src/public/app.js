@@ -27,6 +27,8 @@
       filterRowsByRules, FILTER_EMPTY,
       descExToolsVisible, pageItems, fitColWidths,
       normalizeItemSummary,
+      // 侧栏「复制结果集」：取 itemId（tradeId）/ platformOriTradeId 的可粘贴值（去重 + 跳过空值）。
+      itemFieldValues,
       logFieldKey, logAnchorId, isFieldLogLine,
       // 启用口径（channels[].enabled）与 id 引用解析统一由 core.js 提供，app.js 内不再自行判定。
       enabledChannelsOf, itemStatsPure, refChannelId, refSourceId,
@@ -737,6 +739,8 @@
       document.getElementById('platformFilterBtn').textContent = t('sidebarPlatform') + ' ▾';
       document.getElementById('productFilterBtn').textContent = t('sidebarProduct') + ' ▾';
       document.getElementById('tradeIdFilterBtn').textContent = t('sidebarTradeId') + ' ▾';
+      const copyBtnEl = document.getElementById('itemCopyBtn');
+      if (copyBtnEl) copyBtnEl.textContent = t('sidebarCopy') + ' ▾';
       document.querySelectorAll('.report-cat').forEach(function (b) {
         const k = b.getAttribute('data-cat');
         const key = k === 'charts' ? 'reportCatCharts' : (k === 'files' ? 'reportCatFiles' : 'reportCatNote');
@@ -3073,6 +3077,12 @@
       itemCountEl.title = t('passed') + ' ' + passedItems + ' / ' + t('failed') + ' ' + failedItems + ' / ' + t('passRate') + ' ' + pct + '%';
       const itemNavEl = document.getElementById('itemNav');
       if (itemNavEl) itemNavEl.innerHTML = itemNavHTML();
+      // 「复制结果集」按钮：结果集为空时置灰（没有可复制的值）；提示里带上当前条数。
+      const copyBtn = document.getElementById('itemCopyBtn');
+      if (copyBtn) {
+        copyBtn.disabled = all.length === 0;
+        copyBtn.title = t('sidebarCopyTitle') + ' · ' + all.length;
+      }
       updateReportDateHint();
       syncHash();
       if (SIDEBAR_MODE === 'combined') {
@@ -4148,6 +4158,47 @@
         });
       };
       bind();
+    }
+
+    /* ---- 侧栏「复制结果集」 ----
+     * 把**当前侧栏结果集**（已应用的搜索 / 日期 / 状态 / 平台 / 产品 / Trade ID 过滤之后）
+     * 的某个标识列复制到剪贴板：itemId（item.tradeId）或 platformOriTradeId。
+     *   - 范围恒为 state._sidebarAll（renderSidebar() 写入的完整筛选结果），与滚动位置、
+     *     侧栏分页 / 懒加载都无关 —— 没筛选时就是全部 item，顺序与侧栏列表一致；
+     *   - 每行一个值，自动去重（同一个 platformOriTradeId 可能对应多条 item）；
+     *   - 空值跳过并在提示里给出条数（不产出空行）；
+     *   - 多文件清单条目自带 platformOriTradeId，无需懒加载 item 文件。
+     * ------------------------------------------------------------------ */
+    function copyScopeItems() {
+      return Array.isArray(state._sidebarAll) ? state._sidebarAll : filteredItems();
+    }
+    function copyItemFieldValues(field) {
+      const res = itemFieldValues(copyScopeItems(), field);
+      if (!res.values.length) { showToast(t('sidebarCopyEmpty')); return; }
+      copyText(res.values.join('\n'));
+      const notes = [];
+      if (res.duplicates) notes.push(t('sidebarCopyDedup').replace('{M}', res.duplicates));
+      if (res.skipped) notes.push(t('sidebarCopySkipped').replace('{M}', res.skipped));
+      showToast(t('sidebarCopyDone').replace('{N}', res.values.length)
+        + (notes.length ? ' (' + notes.join('; ') + ')' : ''));
+    }
+    function openItemCopyMenu(btn) {
+      if (btn.classList.contains('active')) { closePopover(); return; }
+      const items = copyScopeItems();
+      const opt = function (field, label) {
+        return '<button class="item-copy-opt" type="button" data-copy-field="' + esc(field) + '">' +
+          '<span class="ico">⧉</span><span>' + esc(label) + '</span></button>';
+      };
+      const html = opt('tradeId', t('sidebarCopyItemId')) +
+        opt('platformOriTradeId', t('sidebarCopyPlatformId')) +
+        '<p class="item-copy-hint">' + esc(t('sidebarCopyHint').replace('{N}', items.length)) + '</p>';
+      const pop = openPopover(btn, html, t('sidebarCopyTitle'), 240);
+      pop.addEventListener('click', function (e) {
+        const o = e.target.closest('[data-copy-field]');
+        if (!o) return;
+        copyItemFieldValues(o.getAttribute('data-copy-field'));
+        closePopover();
+      });
     }
 
     /* ---- 字段比较列表 ---- */
@@ -6869,6 +6920,10 @@ export function parseHash(raw) {
 
       document.getElementById('tradeIdFilterBtn').addEventListener('click', function () {
         openSideMulti(this);
+      });
+
+      document.getElementById('itemCopyBtn').addEventListener('click', function () {
+        openItemCopyMenu(this);
       });
 
       document.getElementById('reportCats').addEventListener('click', function (e) {
