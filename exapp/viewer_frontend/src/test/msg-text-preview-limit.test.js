@@ -42,8 +42,9 @@ test('preview()：新增可选长度参数，默认仍为 32（字段表等旧�
   assert.match(bySig('function valueCellHTML(v) {', 400), /esc\(preview\(s\)\)/, '字段表仍用默认长度');
 });
 
-test('样式：折叠预览宽度跟单元格走，不再固定 240px', () => {
+test('样式：折叠预览宽度跟单元格走（消息表），字段详情页固定 480px', () => {
   assert.match(HTML, /#mTbody \.val-expand \{ display: block; width: 0; min-width: 100%; max-width: none; \}/,
-    '宽度 = 单元格宽度（width:0 避免参与列宽计算）');
+    '消息表：宽度 = 单元格宽度（width:0 避免参与列宽计算）');
+  assert.match(HTML, /\.kv \.v \.val-expand \{ max-width: 480px; \}/, '字段详情页：上限 480px（只影响弹窗）');
   assert.match(HTML, /\.val-expand \{[^}]*max-width: 240px;[^}]*white-space: nowrap;[^}]*text-overflow: ellipsis;/, '全局仍是 240px（字段表不变）');
 });

@@ -871,6 +871,9 @@
     .kv { display: grid; grid-template-columns: auto 1fr; gap: 6px 10px; margin-bottom: 14px; font-size: 13px; }
     .kv .k { color: var(--muted); white-space: nowrap; }
     .kv .v { font-family: var(--mono); font-size: 12px; word-break: break-all; white-space: pre-wrap; }
+    /* 字段详情页的「结果说明」（resultText）折叠预览：最多占 480px，超出仍是单行省略号；
+       只影响详情弹窗，字段比较表里的 .val-expand 仍为 240px。 */
+    .kv .v .val-expand { max-width: 480px; }
     .ri-label { font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 6px; }
     .ri-value { font-family: var(--mono); font-size: 12px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; white-space: pre-wrap; word-break: break-word; color: var(--print-fg); max-height: 280px; overflow: auto; }
     .result-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
