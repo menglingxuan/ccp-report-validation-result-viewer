@@ -671,6 +671,14 @@ public final class ValidationJsonGenerator {
             note += "\n详情：期望值与实际值存在差异，可能由来源数据更新或报送数据延迟导致。\n建议核对上游系统该字段的最新取值，确认差异是否为业务允许范围。";
         }
         String resultNote = failed ? ("比对未通过：" + note) : "比对通过";
+        // resultAlert（告警补充说明，与 resultText 同级）：只为部分失败字段生成，其余为 null（序列化时省略）。
+        // 注意：不额外消耗 rng，保证与 JS 生成器 / 既有样例数据的随机序列一致。
+        String resultAlert = null;
+        if (failed && "multi".equals(k)) {
+            resultAlert = "该字段为多行文本，已按原样比较。\n请确认换行符（CRLF/LF）与特殊字符（< > & \" '）在报送侧未被转义。";
+        } else if (failed && note.contains("详情：")) {
+            resultAlert = "上游系统该字段可能在批次执行后才更新，建议复核数据口径后再确认差异。";
+        }
 
         boolean eoConverted = rng.nextDouble() < convProb(k);
         String eoUnconverted = eoConverted ? genUnconverted(eo, k) : null;
@@ -740,6 +748,7 @@ public final class ValidationJsonGenerator {
                 .result(result)
                 .remarks(note)
                 .resultText(resultNote)
+                .resultAlert(resultAlert)
                 .resultDetails(resultDetails)
                 .prints(prints)
                 .build();

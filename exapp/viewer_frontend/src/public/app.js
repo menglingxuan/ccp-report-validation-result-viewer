@@ -3,7 +3,7 @@
      * 数据模型说明
      * item (tradeId) -> 报告渠道 (HKTR/JSFA/CFTC)
      *   -> 来源渠道 (A/B, 各有一套字段映射)
-     *     -> 字段比较结果 { id, ctxs, cmpLeft, cmpRight, cvtLeft, cvtRight, vdt, result, remarks, resultText, resultDetails, prints, logs }
+     *     -> 字段比较结果 { id, ctxs, cmpLeft, cmpRight, cvtLeft, cvtRight, vdt, result, remarks, resultText, resultAlert, resultDetails, prints, logs }
      *        （prints 保留待用；logs 为该字段关联的日志行，与 item.logs 中 scope="field" 的行同构）
      * item 级别: ctxDtls / warnings[] / errors[] / uncompared[] / logs[]
      *        （ctxDtls 盘上为 [{ id, hits }]（v4 新形态）或 { <ctxKey>: { hits } }（旧形态，仍可读），
@@ -4399,6 +4399,11 @@
         ' title="' + esc(tip) + '" aria-label="' + esc(tip) + '"></button>';
     }
 
+    // resultAlert（告警补充说明，与 resultText 同级）：null / 省略 / 纯空白都视为「无告警」。
+    function fieldAlertText(v) {
+      return typeof v === 'string' && v.trim() !== '' ? v : '';
+    }
+
     function fieldCellHTML(r, key) {
       switch (key) {
         case 'channel': return '<td><span class="chip channel-chip">' + esc(r.channel) + '</span></td>';
@@ -4409,7 +4414,12 @@
           let icos = '';
           if (warnN > 0) icos += fieldMsgIconHTML('warnings', warnN, r);
           if (errN > 0) icos += fieldMsgIconHTML('errors', errN, r);
-          return '<td class="mono"><a class="val-link" data-detail="' + esc(fieldLocKey(r.channel, r.source, r.id)) + '" title="' + esc(t('viewCompareDetailTip')) + '">' + esc(r.field) + '</a>' + icos + '</td>';
+          // 告警标记（data-detail 与字段名链接一致 → 点图标 = 点字段，打开同一份字段详情）。
+          const alertIco = fieldAlertText(r.resultAlert)
+            ? '<button class="field-alert-ico" type="button" data-detail="' + esc(fieldLocKey(r.channel, r.source, r.id)) + '"' +
+              ' title="' + esc(t('fieldAlertTip')) + '" aria-label="' + esc(t('fieldAlertTip')) + '"></button>'
+            : '';
+          return '<td class="mono">' + alertIco + '<a class="val-link" data-detail="' + esc(fieldLocKey(r.channel, r.source, r.id)) + '" title="' + esc(t('viewCompareDetailTip')) + '">' + esc(r.field) + '</a>' + icos + '</td>';
         }
         case 'userTag': return '<td>' + userTagHTML(r.userTag) + '</td>';
         case 'aoEl': {
@@ -5617,6 +5627,14 @@
         const eoBox = '<div class="result-cell"><div class="ri-label">' + t('modalEO') + '</div><div class="ri-value">' + (pass ? esc(left.value) : diffPairHTML(left.value, right.value).eo) + '</div></div>';
         const aoBox = '<div class="result-cell"><div class="ri-label">' + t('modalAO') + '</div><div class="ri-value">' + (pass ? esc(right.value) : diffPairHTML(left.value, right.value).ao) + '</div></div>';
         const extraHtml = extraResultsHTML(f);
+        // 「结果」下方的告警框：完整显示（不截断）、保留换行；图标在正文前面，与首行首字对齐。
+        const alertText = fieldAlertText(f.resultAlert);
+        const resultAlertHtml = alertText
+          ? '<div class="result-alert">' +
+            '<span class="field-alert-ico is-static" aria-hidden="true"></span>' +
+            '<div class="result-alert-body">' + esc(alertText) + '</div>' +
+            '</div>'
+          : '';
 
         RULE_POPUPS.mappingEO = { title: t('modalMappingRuleEO'), raw: left.elRaw };
         RULE_POPUPS.mappingAO = { title: t('modalMappingRuleAO'), raw: right.elRaw };
@@ -5680,6 +5698,7 @@
           '<span class="k">' + t('modalResult') + '</span><span class="v"><span class="badge ' + (pass ? 'pass' : 'fail') + '">' + f.result + '</span>' +
           (f.resultText ? '　' + hoverCellHTML(f.resultText) : '') + '</span>' +
           '</div>' +
+          resultAlertHtml +
           '<div class="modal-part">' +
           '<div class="result-pair">' + eoBox + aoBox + '</div>' +
           extraHtml +

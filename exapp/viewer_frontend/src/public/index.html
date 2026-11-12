@@ -841,6 +841,20 @@
     /* 「显示警告错误标记」开启时：显式显示所有关联标记 */
     .show-field-msg .field-msg-ico { display: inline-block; }
 
+    /* 「报告字段」列的 alert 标记（resultAlert 有内容时）：字段名前的黄色告警圆角方块，
+       点击行为与点击字段名一致（同样的 data-detail → 打开同一份字段详情）。 */
+    .field-alert-ico {
+      display: inline-flex; align-items: center; justify-content: center;
+      width: 14px; height: 14px; margin-right: 5px; padding: 0;
+      border: none; border-radius: 3px; background: #f59e0b; color: #1f2937;
+      font-size: 10px; font-weight: 700; line-height: 1;
+      cursor: pointer; vertical-align: middle;
+    }
+    .field-alert-ico::before { content: '!'; }
+    .field-alert-ico:hover { filter: brightness(1.12); }
+    .field-alert-ico.is-static { cursor: default; }
+    .field-alert-ico.is-static:hover { filter: none; }
+
     /* 详情弹窗 */
     .modal-backdrop {
       position: fixed; inset: 0; background: var(--modal-backdrop);
@@ -871,6 +885,21 @@
     .kv { display: grid; grid-template-columns: auto 1fr; gap: 6px 10px; margin-bottom: 14px; font-size: 13px; }
     .kv .k { color: var(--muted); white-space: nowrap; }
     .kv .v { font-family: var(--mono); font-size: 12px; word-break: break-all; white-space: pre-wrap; }
+    /* 字段详情「结果」下方的告警框（resultAlert）：简约样式 —— 主题告警底色 + 一圈普通描边（不做左侧色条，
+       避免看起来像阴影）；不带标题，图标在正文前面并与**首行首字**垂直对齐。
+       正文完整显示、不截断、保留换行（pre-wrap），宽度跟随弹窗正文。 */
+    .result-alert {
+      display: flex; align-items: flex-start; gap: 8px;
+      margin: -6px 0 16px; padding: 10px 12px;
+      border: 1px solid var(--border); border-radius: 8px;
+      background: var(--warn-bg);
+    }
+    .result-alert .field-alert-ico { align-self: flex-start; margin: 2px 0 0; }
+    .result-alert-body {
+      flex: 1 1 auto; min-width: 0;
+      font-family: var(--mono); font-size: 12px; line-height: 1.55;
+      color: var(--text); white-space: pre-wrap; word-break: break-word;
+    }
     /* 字段详情页的「结果说明」（resultText）折叠预览：最多占 480px，超出仍是单行省略号；
        只影响详情弹窗，字段比较表里的 .val-expand 仍为 240px。 */
     .kv .v .val-expand { max-width: 480px; }

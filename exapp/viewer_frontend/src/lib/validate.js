@@ -537,6 +537,10 @@ export function validateDataset(json, opts) {
                 errors.push(flabel + ' ' + rk + ' 必须为对象或 null');
               }
             });
+            // resultAlert（告警补充说明，与 resultText 同级）：可选，允许为 null 或省略（均按 null 处理）。
+            if (f.resultAlert !== undefined && f.resultAlert !== null && typeof f.resultAlert !== 'string') {
+              errors.push(flabel + ' resultAlert 必须是字符串或 null（可省略）');
+            }
             // 各规则对象：ctx 引用（id）、值来源格式（valueSrcFmt）。
             ['cmpLeft', 'cmpRight', 'cvtLeft', 'cvtRight', 'vdt'].forEach(function (rk) {
               const r = f[rk];

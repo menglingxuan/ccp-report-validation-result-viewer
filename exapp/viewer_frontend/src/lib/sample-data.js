@@ -477,6 +477,14 @@ import { CHANNEL_ID_PRESET, SOURCE_ID_PRESET, itemStatsPure, hoistRegistries,
           let note = failed ? noteFor(k) : '';
           if (note && rng() < 0.3) note += '\n详情：期望值与实际值存在差异，可能由来源数据更新或报送数据延迟导致。\n建议核对上游系统该字段的最新取值，确认差异是否为业务允许范围。';
           const resultNote = failed ? ('比对未通过：' + note) : '比对通过';
+          // resultAlert（告警补充说明，与 resultText 同级）：只为部分失败字段生成，其余省略该键。
+          // 注：这里**不额外消耗 rng()**，保证原有样例数据的随机序列不变（重生成只多出 resultAlert 键）。
+          let resultAlert = null;
+          if (failed && k === 'multi') {
+            resultAlert = '该字段为多行文本，已按原样比较。\n请确认换行符（CRLF/LF）与特殊字符（< > & " \'）在报送侧未被转义。';
+          } else if (failed && note.indexOf('详情：') !== -1) {
+            resultAlert = '上游系统该字段可能在批次执行后才更新，建议复核数据口径后再确认差异。';
+          }
           // EO 转换信息（Excel 转换规则）与 AO 终值校验规则
           const convProb = { num: 0.6, date: 0.5, code: 0.5, text: 0.45, product: 0.3, id: 0.2, multi: 0.15 }[k] || 0.3;
           const eoConverted = rng() < convProb;
@@ -525,6 +533,8 @@ import { CHANNEL_ID_PRESET, SOURCE_ID_PRESET, itemStatsPure, hoistRegistries,
             result: result,
             remarks: note,
             resultText: resultNote,
+            // 告警补充说明：无内容时**省略该键**（契约允许 null / 省略，两者都按 null 处理）。
+            ...(resultAlert ? { resultAlert: resultAlert } : {}),
             resultDetails: resultDetails,
             // prints 保留待用（查看器详情页已改为从 item.logs 读取该字段的关联日志行）。
             prints: buildPrints(f, el, ctx, ch.name, srcName, eo, ao, result, note, isCsv ? 'CSV字段' : 'XPath'),

@@ -474,6 +474,7 @@ item 里只保留**命中摘要**与 ctxKey 的 id 引用（名称 / `type` / `r
 | `result` | 字符串 | `PASSED` 或 `FAILED` |
 | `remarks` | 字符串 | 说明（原 `note`） |
 | `resultText` | 字符串 | 结果说明（原 `resultNote`） |
+| `resultAlert` | 字符串\|null | **告警补充说明（可选）**：`null` 或**省略**都表示「无告警」。有内容时：① 字段比较的「报告字段」列在字段名**前面**显示黄色 alert 图标（点击 = 点击字段名，进入同一份字段详情）；② 字段详情页「结果」（`result` + `resultText`）**下方**新增告警框（无标题，图标在正文前），**完整显示、不截断、保留换行**（`white-space: pre-wrap`）。单文件 / 多文件模式都原样保留（拆分、合并、hydrate/hoist 均不裁剪字段键） |
 | `resultDetails` | 数组 | 额外结果 `[{label, value}]`（原 `extraResults`） |
 | `prints` | 字符串数组 | 相关打印信息（**保留待用**：字段详情页已改为从 `item.logs` 读取按 `channelId` + `sourceId` + `field` 匹配的关联日志行） |
 

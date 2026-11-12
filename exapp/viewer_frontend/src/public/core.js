@@ -1046,6 +1046,8 @@ export function flatFields(item, tagLabels) {
           aoUnconverted: cvtR.raw != null ? cvtR.raw : '',
           type: def.type, ctxs: ctxUnion, ctxKeys: ctxKeys,
           eo: left.value, ao: right.value, result: f.result, remarks: f.remarks,
+          // resultAlert（告警补充说明，与 resultText 同级）：null / 省略 / 空白串都视为「无告警」。
+          resultAlert: typeof f.resultAlert === 'string' && f.resultAlert.trim() !== '' ? f.resultAlert : '',
           // prints 保留待用（字段详情页已改为从「完整日志」读取该字段的关联日志行，见 app.js 的 fieldLogLines）。
           prints: f.prints,
         });

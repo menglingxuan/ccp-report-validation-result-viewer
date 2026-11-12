@@ -144,6 +144,14 @@
           "快捷键 J / K = 下一个 / 上一个 item，与常驻导航等价",
           "侧栏筛选区最后的「复制 ▾」按钮：把**当前结果集**（已应用的搜索 / 日期 / 状态 / 平台 / 产品 / Trade ID 过滤之后）的 itemId（tradeId）或 platformOriTradeId 一键复制，每行一个值、自动去重，与侧栏滚动 / 分页无关；空结果集时按钮置灰"
         ]
+      },
+      {
+        "h": "十二、字段级告警（resultAlert）",
+        "items": [
+          "数据里每个字段可带可选的 resultAlert（字符串）：null 或省略都表示「无告警」",
+          "有告警时，字段比较的「报告字段」列会在字段名**前面**显示黄色 alert 图标；点击图标与点击字段名等价，都打开同一份字段详情",
+          "字段详情页的「结果」下方会多出一个告警框（图标后紧接正文）：完整显示、不截断、保留换行"
+        ]
       }
     ]
   },
@@ -292,6 +300,14 @@
           "快捷鍵 J / K = 下一個 / 上一個 item，與常駐導航等價",
           "側欄篩選區最後的「複製 ▾」按鈕：把**目前結果集**（已套用的搜尋 / 日期 / 狀態 / 平台 / 產品 / Trade ID 過濾之後）的 itemId（tradeId）或 platformOriTradeId 一鍵複製，每行一個值、自動去重，與側欄滾動 / 分頁無關；空結果集時按鈕置灰"
         ]
+      },
+      {
+        "h": "十二、欄位級告警（resultAlert）",
+        "items": [
+          "資料裡每個欄位可帶可選的 resultAlert（字串）：null 或省略都表示「無告警」",
+          "有告警時，欄位比較的「報告欄位」列會在欄位名**前面**顯示黃色 alert 圖示；點擊圖示與點擊欄位名等價，都開啟同一份欄位詳情",
+          "欄位詳情頁的「結果」下方會多出一個告警框（圖示後緊接正文）：完整顯示、不截斷、保留換行"
+        ]
       }
     ]
   },
@@ -439,6 +455,14 @@
           "Hovering the sidebar title also reveals the same ‹ › arrows (they take no space)",
           "Shortcuts J / K = next / previous item, equivalent to the permanent control",
           "The “Copy ▾” button at the end of the sidebar filter row copies itemId (tradeId) or platformOriTradeId of the **current result set** (after the applied search / date / status / platform / product / Trade ID filters): one value per line, automatically deduplicated, independent of sidebar scrolling and paging; the button is disabled when the result set is empty"
+        ]
+      },
+      {
+        "h": "12. Field-level alert (resultAlert)",
+        "items": [
+          "Each field may carry an optional resultAlert string; null or omitted both mean “no alert”",
+          "When present, the Field column shows a yellow alert icon **before** the field name; clicking the icon is the same as clicking the field name and opens the same field detail",
+          "The field detail then shows an alert box below Result (icon right before the text): the full text, never truncated, line breaks preserved"
         ]
       }
     ]

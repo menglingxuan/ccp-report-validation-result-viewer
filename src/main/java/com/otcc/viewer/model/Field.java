@@ -2,6 +2,8 @@ package com.otcc.viewer.model;
 
 import java.util.List;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -36,6 +38,12 @@ public class Field {
     private String remarks;
     /** Result explanation. */
     private String resultText;
+    /**
+     * Optional alert text (data interface {@code resultAlert}); {@code null} / omitted means "no alert".
+     * Serialized only when present (NON_NULL), keeping the payload unchanged for fields without alerts.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String resultAlert;
     /** Extra results {@code [{label, value}]}. */
     private List<ExtraResult> resultDetails;
     /**
