@@ -72,6 +72,49 @@ export function dockBadgeOf(state) {
   return '';
 }
 
+/* ---------- 批次列表「按标签筛选」（多选，可切换 任一 / 全部） ---------- */
+// 多选标签之间的组合方式：'any'（默认，命中任意一个 = 并集）/ 'all'（必须同时命中 = 交集）。
+export const BATCH_TAG_MODES = ['any', 'all'];
+
+/**
+ * 批次是否命中「按标签筛选」。
+ *   - `selected` 为空 / 非数组 → 不过滤（恒命中）；
+ *   - `mode === 'all'` → 批次必须包含**全部**已选标签；
+ *   - 其余（默认 `'any'`）→ 批次包含**任意一个**已选标签即命中。
+ * 标签按字符串**精确**比较（大小写敏感）：索引里的 tags 就是原样存储，筛选必须同口径，
+ * 否则「勾上看到 0 条」会变成难查的隐性 bug。
+ */
+export function batchTagMatch(batchTags, selected, mode) {
+  const want = (Array.isArray(selected) ? selected : [])
+    .filter(function (x) { return typeof x === 'string' && x !== ''; });
+  if (!want.length) return true;
+  const have = Array.isArray(batchTags) ? batchTags : [];
+  if (mode === 'all') return want.every(function (t) { return have.indexOf(t) !== -1; });
+  return want.some(function (t) { return have.indexOf(t) !== -1; });
+}
+
+/**
+ * 标签候选 + 命中条数（供「标签面板」渲染）。
+ * 计数口径由调用方决定：`app.js` 传的是「当前范围 + 其它已应用筛选（**不含标签本身**）」的批次，
+ * 因此每行的 N = 勾上该标签后能看到的批次数（且不会因为勾选动作本身而跳动）。
+ * 输出按标签名 `localeCompare` 排序（与旧的下拉选项同一顺序）。
+ * @param {Array} batches 批次数组（缺字段 / 非数组一律按空处理）
+ * @returns {Array<{tag: string, count: number}>}
+ */
+export function batchTagFacets(batches) {
+  const counts = new Map();   // 用 Map：标签名可能叫 "constructor" 之类，普通对象会串原型
+  (Array.isArray(batches) ? batches : []).forEach(function (b) {
+    const tags = b && Array.isArray(b.tags) ? b.tags : [];
+    // 同一批次里重复的标签只计一次（`sanitizeTags()` 本会去重，这里防御手工编辑的索引）；
+    // 空串 / 纯空白 / 非字符串一律不进候选（否则面板里会出现一行看不见的标签）。
+    new Set(tags.filter(function (tag) { return typeof tag === 'string' && tag.trim() !== ''; }))
+      .forEach(function (tag) { counts.set(tag, (counts.get(tag) || 0) + 1); });
+  });
+  return Array.from(counts.entries())
+    .map(function (e) { return { tag: e[0], count: e[1] }; })
+    .sort(function (a, b) { return a.tag.localeCompare(b.tag); });
+}
+
 // 限定名（大小写不敏感）：tag:/userTag: 都会匹配「用户标签」列（含原始值与显示标签）。
 const SEARCH_KEYS = { field: 'field', xpath: 'aoEl', csv: 'aoEl', tag: 'userTagHay', usertag: 'userTagHay', eo: 'eo', ao: 'ao', ctx: 'ctxs', desc: 'remarks' };
 

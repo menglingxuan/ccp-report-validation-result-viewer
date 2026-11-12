@@ -224,6 +224,39 @@
     .bp-row input[type="text"] { flex: 1 1 auto; min-width: 0; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; font-size: 12px; background: var(--surface); color: var(--text); }
     .bp-row input[type="text"]:focus { border-color: var(--accent); outline: none; }
     .bp-row select { flex: 1 1 auto; min-width: 0; padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; font-size: 12px; background: var(--surface); color: var(--text); }
+    /* 批次「按标签筛选」多选面板：按钮占满一行，浮层内是搜索 + 复选列表 + 操作行
+       （「或 / 与」切换挂在标题行右侧，向标题文字看齐） */
+    .bp-row .bp-tag-btn { flex: 1 1 auto; text-align: left; }
+    .popover-title.bp-tag-title { display: flex; align-items: center; gap: 6px; }
+    /* 「或 / 与」分段开关：标题行右侧的胶囊轨道 + 选中项实心高亮（字号向标题文字看齐） */
+    .bp-tag-mode {
+      display: flex; flex: 0 0 auto; margin-left: auto; gap: 1px; padding: 1px;
+      border: 1px solid var(--border); border-radius: 999px; background: var(--surface-2);
+    }
+    .bp-tag-mode-btn {
+      flex: 0 0 auto; border: 0; border-radius: 999px; background: transparent; color: var(--muted);
+      padding: 0 7px; font-size: 11px; line-height: 15px; cursor: pointer;
+    }
+    .bp-tag-mode-btn:hover { color: var(--accent); }
+    .bp-tag-mode-btn.active { background: var(--accent); color: var(--surface); font-weight: 600; }
+    .bp-tag-search { margin-bottom: 6px; }
+    .bp-tag-search[hidden] { display: none; }
+    .bp-tag-search input {
+      width: 100%; box-sizing: border-box; padding: 5px 8px; border: 1px solid var(--border);
+      border-radius: 8px; font-size: 12px; background: var(--surface); color: var(--text);
+    }
+    .bp-tag-search input:focus { border-color: var(--accent); outline: none; }
+    .bp-tag-list { max-height: 240px; overflow: auto; }
+    .bp-tag-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .bp-tag-count { flex: 0 0 auto; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+    /* 操作行：全选 / 清空，已选 N 靠右 */
+    .bp-tag-act { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+    .bp-tag-act button {
+      flex: 0 0 auto; border: 1px solid var(--border); background: var(--surface); color: var(--muted);
+      border-radius: 8px; padding: 3px 8px; font-size: 12px; cursor: pointer;
+    }
+    .bp-tag-act button:hover { color: var(--accent); border-color: var(--accent); }
+    .bp-tag-sel { margin-left: auto; color: var(--muted); font-size: 11px; }
     .bp-cal { border: 1px solid var(--border); background: var(--surface); color: var(--muted); cursor: pointer; border-radius: 8px; padding: 6px 8px; font-size: 13px; }
     .bp-cal:hover { color: var(--accent); border-color: var(--accent); }
     .bp-date-hint { color: var(--muted); font-size: 11px; }
@@ -435,10 +468,22 @@
     .bi-dir .bi-link { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
     .bi-dir .bi-link:hover { color: var(--accent); text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 2px; }
     .bi-dir .bi-link.revealable { cursor: pointer; }
-    .bi-copy { border: 1px solid var(--border); background: var(--surface); color: var(--muted); cursor: pointer; border-radius: 6px; padding: 2px 7px; font-size: 12px; line-height: 1.4; flex: 0 0 auto; }
+    /* 批次详情的三个复制图标（批次目录 / 命令行参数 / 批次描述）：默认透明，鼠标移到该行或图标本身才浮现；
+       位置始终占位（不会因为出现/消失让文字跳动），复制中显示 ✓ 时保持可见。 */
+    .bi-copy {
+      border: 1px solid var(--border); background: var(--surface); color: var(--muted); cursor: pointer;
+      border-radius: 6px; padding: 2px 7px; font-size: 12px; line-height: 1.4; flex: 0 0 auto;
+      opacity: 0; transition: opacity .12s ease, color .12s ease, border-color .12s ease;
+    }
+    .bi-dir:hover .bi-copy,
+    .bi-cmd-label:hover .bi-copy,
+    .bi-copy:hover,
+    .bi-copy:focus-visible { opacity: 1; }
     .bi-copy:hover { color: var(--accent); border-color: var(--accent); }
-    .bi-copy.copied { color: var(--pass); border-color: var(--pass); }
-    .bi-cmd-label { font-size: 12px; font-weight: 600; color: var(--muted); margin: 12px 0 6px; }
+    .bi-copy.copied { color: var(--pass); border-color: var(--pass); opacity: 1; }
+    .bi-cmd-label { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--muted); margin: 12px 0 6px; }
+    /* 命令行参数 / 批次描述的复制图标靠行末，字号与正文一致（不抢标题视觉重心） */
+    .bi-cmd-label .bi-copy { margin-left: auto; font-weight: 400; }
     .bi-cmd { font-family: var(--mono); font-size: 12px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; white-space: pre-wrap; word-break: break-all; color: var(--print-fg); max-height: 220px; overflow: auto; }
     @media (max-width: 920px) {
       .batch-dock { top: auto; bottom: 16px; transform: none; }
@@ -1109,8 +1154,7 @@
     .sidebar-chips:empty { display: none; }
 
     /* 值单元格展开（点击打开可自由拉伸宽高的浮层面板） */
-    .val-full { font-family: var(--mono); font-size: 12px; word-break: break-word; }
-    .val-expand {
+    .val-full { font-family: var(--mono); font-size: 12px; word-break: break-word; }    .val-expand {
       cursor: pointer; color: var(--accent); font-family: var(--mono); font-size: 12px;
       background: none; border: none; padding: 0; text-align: left;
       display: inline-block; vertical-align: middle;
@@ -1118,6 +1162,11 @@
     }
     .val-expand::before { content: '▸ '; }
     .val-expand:hover { text-decoration: underline; }
+    /* 消息表（警告 / 未比较 / 未比较 Item）里的折叠预览：宽度跟单元格走（而不是固定 240/384px），
+       列有多宽就用多宽，超出部分由 text-overflow 出省略号；字段比较表（#fTbody）仍为 240px。
+       用 width:0 + min-width:100% 让预览不参与列宽计算 —— 直接写 max-width:100% 会被表格当成
+       内容固有宽度，反而把该列撑到 1000px+ 并挤出横向滚动条。 */
+    #mTbody .val-expand { display: block; width: 0; min-width: 100%; max-width: none; }
 
     /* 长文本浮层面板：position:fixed + resize:both，右下角手柄自由拉伸宽高；高度按内容自适应 */
     .val-panel {

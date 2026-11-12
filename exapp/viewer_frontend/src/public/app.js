@@ -39,6 +39,8 @@
       normalizeCompatibleApiVersions, apiVersionSupported, favoriteStateOf,
       // dock 方块的单一角标判定（新增 > 置顶 > 收藏 > 版本不兼容）。
       dockBadgeOf,
+      // 批次「按标签筛选」：多选（任一 / 全部）判定 + 标签候选与计数。
+      batchTagMatch, batchTagFacets,
       // 顶层登记表（channels / sources）：加载时把定义补回 item，渲染 / 搜索 / 忽略配置仍按名称工作。
       registriesOf, hydrateDataset, hydrateItem,
       // item.ctxDtls 的形状归一（数组 / 旧对象两种形态）——ctxKey 一律按 id 解析。
@@ -162,7 +164,10 @@
       cmd: '',
       desc: '',
       env: '',
-      tag: '',
+      // 多选标签筛选：tags = 已选标签（空数组 = 不过滤）；tagMode = 'any'（任一，默认）/ 'all'（全部）。
+      // 仅内存态（不进 localStorage / hash，与其它批次筛选一致）：刷新页面即重置。
+      tags: [],
+      tagMode: 'any',
       searchCollapsed: true,
       filtersCollapsed: true,
       listMode: 'lazy',
@@ -900,7 +905,9 @@
       const lower = text.toLowerCase();
       return function (hay) { return String(hay == null ? '' : hay).toLowerCase().indexOf(lower) !== -1; };
     }
-    function visibleBatches() {
+    function visibleBatches(opts) {
+      // opts.skipTags：忽略标签筛选（标签面板用它算「其它筛选之后」的候选与计数）。
+      const skipTags = !!(opts && opts.skipTags);
       const dRaw = BATCH_STATE.date.trim();
       const d = /^\d{4}-\d{2}-\d{2}$/.test(dRaw) ? dRaw : '';
       const nameM = batchQueryMatcher(BATCH_STATE.search);
@@ -916,7 +923,7 @@
           if (bd !== d) return false;
         }
         if (BATCH_STATE.env && String(b.reportEnv || '') !== BATCH_STATE.env) return false;
-        if (BATCH_STATE.tag && (Array.isArray(b.tags) ? b.tags : []).indexOf(BATCH_STATE.tag) === -1) return false;
+        if (!skipTags && !batchTagMatch(b.tags, BATCH_STATE.tags, BATCH_STATE.tagMode)) return false;
         return true;
       });
       list.sort(function (a, b) { return BATCH_STATE.sortDir * batchSortVal(a).localeCompare(batchSortVal(b)); });
@@ -1146,6 +1153,8 @@
     function renderBatchPanel() {
       const panel = document.getElementById('batchPanel');
       if (!panel) return;
+      // 先剔除已不存在的已选标签（批次被编辑 / 重扫 / 删除），避免「筛出 0 条却看不出原因」。
+      pruneBatchTags();
       const envs = [];
       scopeBatches().forEach(function (b) {
         const e = String(b.reportEnv || '').trim();
@@ -1153,14 +1162,6 @@
       });
       const envOpts = '<option value="">' + t('batchEnvAll') + '</option>' +
         envs.map(function (e) { return '<option value="' + esc(e) + '"' + (BATCH_STATE.env === e ? ' selected' : '') + '>' + esc(e) + '</option>'; }).join('');
-      // 标签选项：从当前范围的批次元数据 tags 去重收集（按标签筛选）。
-      const tagSet = [];
-      scopeBatches().forEach(function (b) {
-        (Array.isArray(b.tags) ? b.tags : []).forEach(function (tag) { if (tagSet.indexOf(tag) === -1) tagSet.push(tag); });
-      });
-      tagSet.sort(function (a, b) { return a.localeCompare(b); });
-      const tagOpts = '<option value="">' + t('batchTagAll') + '</option>' +
-        tagSet.map(function (g) { return '<option value="' + esc(g) + '"' + (BATCH_STATE.tag === g ? ' selected' : '') + '>' + esc(g) + '</option>'; }).join('');
       panel.innerHTML =
         '<div class="bp-head"><span class="bp-title">' + t('batchTitle') + '</span>' +
         '<span class="bp-count"' + (BATCHES_INDEX.generatedAt ? ' title="' + esc(t('batchScannedAt') + ' ' + batchScanTimeText()) + '"' : '') + '>' + scopeCount() + '</span>' +
@@ -1192,7 +1193,7 @@
           '</div>' +
           '<div class="bp-date-hint"></div>' +
           '<div class="bp-row"><select id="batchEnv" title="' + t('batchEnv') + '">' + envOpts + '</select></div>' +
-          '<div class="bp-row"><select id="batchTag" title="' + t('batchTagFilter') + '">' + tagOpts + '</select></div>') +
+          '<div class="bp-row">' + batchTagButtonHTML() + '</div>') +
         '</div>' +
         '<div class="bp-notice" id="batchNotice"' + (BATCH_STATE.notice ? '' : ' hidden') + '>' +
         '<span class="bp-notice-text">' + esc(BATCH_STATE.notice || '') + '</span>' +
@@ -1211,6 +1212,124 @@
       positionBatchPanel();
       updateBatchDateHint();
     }
+    /* ---------- 按标签筛选（多选 + 可切换「任一 / 全部」） ----------
+     * 候选来自**当前范围 + 其它已应用筛选（不含标签本身）**的批次 → 每行的 N 就是「勾上它能看到几条」。
+     * 交互与侧栏「平台 / 产品 / Trade ID ▾」同一范式（openPopover + 复选列表）：
+     *   勾选 / 切换模式只重绘**浮层内部**并调 renderBatchList()，**不**重建 .bp-controls
+     *   （否则按钮被替换、浮层锚点与 .active 态丢失，表现为浮层闪一下重开）。
+     * 候选少于 TAG_PANEL_SEARCH_MIN 时直接平铺；达到阈值才出现搜索框（始终同一套交互，不切形态）。
+     * ------------------------------------------------------------------ */
+    const TAG_PANEL_SEARCH_MIN = 11;
+    function batchTagCandidates() {
+      return batchTagFacets(visibleBatches({ skipTags: true }));
+    }
+    // 已选标签里若已没有任何批次再用它（批次被编辑 / 重扫 / 删除）→ 移除；选空后回到「任一」。
+    function pruneBatchTags() {
+      if (!BATCH_STATE.tags.length) return;
+      const live = {};
+      batchTagFacets(scopeBatches()).forEach(function (f) { live[f.tag] = true; });
+      const kept = BATCH_STATE.tags.filter(function (tg) { return live[tg] === true; });
+      if (kept.length !== BATCH_STATE.tags.length) BATCH_STATE.tags = kept;
+      if (!BATCH_STATE.tags.length) BATCH_STATE.tagMode = 'any';
+    }
+    function batchTagButtonLabel() {
+      const n = BATCH_STATE.tags.length;
+      return t('batchTagLabel') + (n ? ' · ' + n : '') + ' ▾';
+    }
+    function batchTagButtonHTML() {
+      const n = BATCH_STATE.tags.length;
+      return '<button class="side-multi bp-tag-btn' + (n ? ' has-filter' : '') + '" id="batchTagBtn" type="button"' +
+        ' aria-haspopup="menu" title="' + esc(t('batchTagFilter')) + '">' + esc(batchTagButtonLabel()) + '</button>';
+    }
+    function updateBatchTagButton() {
+      const btn = document.getElementById('batchTagBtn');
+      if (!btn) return;
+      btn.textContent = batchTagButtonLabel();
+      btn.classList.toggle('has-filter', BATCH_STATE.tags.length > 0);
+    }
+    function openBatchTagPanel(btn) {
+      if (btn.classList.contains('active')) { closePopover(); return; }
+      const modeBtn = function (mode, label) {
+        const on = BATCH_STATE.tagMode === mode;
+        return '<button type="button" class="bp-tag-mode-btn' + (on ? ' active' : '') + '" data-tag-mode="' + mode + '"' +
+          ' aria-pressed="' + (on ? 'true' : 'false') + '">' + esc(label) + '</button>';
+      };
+      const html =
+        '<div class="bp-tag-search" id="bpTagSearchWrap" hidden><input type="search" id="bpTagSearch" placeholder="' +
+        esc(t('batchTagSearch')) + '"></div>' +
+        '<div class="bp-tag-list" id="bpTagList"></div>' +
+        // 操作行只留全选 / 清空 / 已选 N；模式切换挂到标题行右侧（见下方 titleEl）。
+        '<div class="bp-tag-act">' +
+        '<button type="button" data-tag-act="all">' + t('batchTagSelectAll') + '</button>' +
+        '<button type="button" data-tag-act="none">' + t('batchTagClear') + '</button>' +
+        '<span class="bp-tag-sel" id="bpTagSel"></span></div>';
+      const pop = openPopover(btn, html, t('batchTagFilter'), 260);
+      // 「或 / 与」挂在标题行右侧（与「按标签筛选」同一行），尺寸向标题文字看齐。
+      const titleEl = pop.querySelector('.popover-title');
+      if (titleEl) {
+        titleEl.classList.add('bp-tag-title');
+        titleEl.insertAdjacentHTML('beforeend',
+          '<span class="bp-tag-mode" title="' + esc(t('batchTagModeTip')) + '">' +
+          modeBtn('any', t('batchTagModeAny')) + modeBtn('all', t('batchTagModeAll')) + '</span>');
+      }
+      const listEl = pop.querySelector('#bpTagList');
+      const selEl = pop.querySelector('#bpTagSel');
+      const searchWrap = pop.querySelector('#bpTagSearchWrap');
+      const searchEl = pop.querySelector('#bpTagSearch');
+      // 候选与计数在打开时算一次（计数口径不含标签本身，因此勾选动作不会让数字跳动）。
+      const cands = batchTagCandidates();
+      if (cands.length >= TAG_PANEL_SEARCH_MIN) searchWrap.hidden = false;
+      const renderRows = function () {
+        const q = (searchEl.value || '').trim().toLowerCase();
+        const shown = q ? cands.filter(function (c) { return c.tag.toLowerCase().indexOf(q) !== -1; }) : cands;
+        listEl.innerHTML = shown.length
+          ? shown.map(function (c) {
+            return '<label class="col-option bp-tag-opt">' +
+              '<input type="checkbox" data-tag="' + esc(c.tag) + '"' + (BATCH_STATE.tags.indexOf(c.tag) !== -1 ? ' checked' : '') + '> ' +
+              '<span class="bp-tag-name">' + esc(c.tag) + '</span>' +
+              '<span class="bp-tag-count">' + c.count + '</span></label>';
+          }).join('')
+          : '<div class="pop-empty">' + t('batchTagEmpty') + '</div>';
+        selEl.textContent = t('batchTagSelected').replace('{N}', BATCH_STATE.tags.length);
+      };
+      renderRows();
+      // 勾选后：更新状态 → 重绘列表与 chips（renderBatchList 内部会调 renderBatchChips）→ 更新按钮徽标。
+      const applyChange = function () {
+        if (!BATCH_STATE.tags.length) BATCH_STATE.tagMode = 'any';
+        BATCH_STATE.page = 1;
+        renderBatchList();
+        updateBatchTagButton();
+        pop.querySelectorAll('[data-tag-mode]').forEach(function (b) {
+          const on = b.getAttribute('data-tag-mode') === BATCH_STATE.tagMode;
+          b.classList.toggle('active', on);
+          b.setAttribute('aria-pressed', on ? 'true' : 'false');
+        });
+        selEl.textContent = t('batchTagSelected').replace('{N}', BATCH_STATE.tags.length);
+      };
+      pop.addEventListener('change', function (e) {
+        const cb = e.target.closest('input[data-tag]');
+        if (!cb) return;
+        const tag = cb.getAttribute('data-tag');
+        const idx = BATCH_STATE.tags.indexOf(tag);
+        if (cb.checked && idx === -1) BATCH_STATE.tags.push(tag);
+        else if (!cb.checked && idx !== -1) BATCH_STATE.tags.splice(idx, 1);
+        applyChange();
+      });
+      pop.addEventListener('input', function (e) {
+        if (e.target && e.target.id === 'bpTagSearch') renderRows();
+      });
+      pop.addEventListener('click', function (e) {
+        const modeEl = e.target.closest('[data-tag-mode]');
+        if (modeEl) { BATCH_STATE.tagMode = modeEl.getAttribute('data-tag-mode'); applyChange(); return; }
+        const act = e.target.closest('[data-tag-act]');
+        if (!act) return;
+        BATCH_STATE.tags = act.getAttribute('data-tag-act') === 'all' ? cands.map(function (c) { return c.tag; }) : [];
+        renderRows();
+        applyChange();
+      });
+      pop.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.stopPropagation(); closePopover(); } });
+    }
+
     // 批次日期提示：仅在未指定具体日期时展示「N 个批次日期（有数据）」（与侧栏报告日期提示一致）。
     function updateBatchDateHint() {
       const el = document.querySelector('#batchPanel .bp-date-hint');
@@ -1662,7 +1781,21 @@
       if (BATCH_STATE.desc.trim()) list.push({ label: t('batchDescSearch') + ': ' + BATCH_STATE.desc.trim(), clear: function () { BATCH_STATE.desc = ''; } });
       if (BATCH_STATE.date.trim()) list.push({ label: t('batchDate') + ': ' + BATCH_STATE.date.trim(), clear: function () { BATCH_STATE.date = ''; } });
       if (BATCH_STATE.env) list.push({ label: t('batchEnv') + ': ' + BATCH_STATE.env, clear: function () { BATCH_STATE.env = ''; } });
-      if (BATCH_STATE.tag) list.push({ label: t('batchTagLabel') + ': ' + BATCH_STATE.tag, clear: function () { BATCH_STATE.tag = ''; } });
+      // 标签：每个已选标签一条 chip（与侧栏多选筛选一致，✕ 只移除该标签）；
+      // 「全部」模式额外一条可点掉的 chip（点掉就回到「任一」）。
+      if (BATCH_STATE.tagMode === 'all' && BATCH_STATE.tags.length) {
+        list.push({ label: t('batchTagModeAllChip'), clear: function () { BATCH_STATE.tagMode = 'any'; } });
+      }
+      BATCH_STATE.tags.forEach(function (tg) {
+        list.push({
+          label: t('batchTagLabel') + ': ' + tg,
+          clear: function () {
+            const i = BATCH_STATE.tags.indexOf(tg);
+            if (i !== -1) BATCH_STATE.tags.splice(i, 1);
+            if (!BATCH_STATE.tags.length) BATCH_STATE.tagMode = 'any';
+          },
+        });
+      });
       return list;
     }
     function renderBatchChips(total) {
@@ -1692,7 +1825,8 @@
       BATCH_STATE.desc = '';
       BATCH_STATE.date = '';
       BATCH_STATE.env = '';
-      BATCH_STATE.tag = '';
+      BATCH_STATE.tags = [];
+      BATCH_STATE.tagMode = 'any';
       BATCH_STATE.page = 1;
       renderBatchPanel();
     }
@@ -2263,14 +2397,26 @@
         return '<div class="k">' + esc(r[0]) + '</div><div class="v">' + esc(v) + '</div>';
       }).join('');
     }
+    // 「命令行参数」/「批次描述」的标题行右侧复制按钮（与批次目录的 ⧉ 同一套 data-copy 交互：
+    // 全局 click 代理负责写入剪贴板并把图标临时改成 ✓）。两段内容同时用于批次详情弹窗与悬停小卡片。
+    function batchCopyBtnHTML(text, label) {
+      return '<button class="bi-copy" data-copy="' + esc(text) + '" title="' + esc(label) + '" aria-label="' + esc(label) + '">⧉</button>';
+    }
     function batchDetailCmdHTML(b) {
       const cl = b.commandLine || b.argv;
-      if (Array.isArray(cl) && cl.length) return '<div class="bi-cmd-label">' + t('batchCommandLine') + '</div><div class="bi-cmd">' + esc(cl.join(' ')) + '</div>';
+      if (Array.isArray(cl) && cl.length) {
+        const text = cl.join(' ');
+        return '<div class="bi-cmd-label"><span>' + esc(t('batchCommandLine')) + '</span>' + batchCopyBtnHTML(text, t('batchCmdCopy')) + '</div>' +
+          '<div class="bi-cmd">' + esc(text) + '</div>';
+      }
       return '';
     }
     function batchDetailDescHTML(b) {
       const d = b.description;
-      if (typeof d === 'string' && d.trim()) return '<div class="bi-cmd-label">' + t('batchDesc') + '</div><div class="bi-cmd">' + esc(d) + '</div>';
+      if (typeof d === 'string' && d.trim()) {
+        return '<div class="bi-cmd-label"><span>' + esc(t('batchDesc')) + '</span>' + batchCopyBtnHTML(d, t('batchDescCopy')) + '</div>' +
+          '<div class="bi-cmd">' + esc(d) + '</div>';
+      }
       return '';
     }
     function openBatchInfo(b) {
@@ -2785,9 +2931,10 @@
       return rows;
     }
 
-    function preview(v) {
+    function preview(v, limit) {
       const s = String(v).replace(/\r?\n/g, ' ⏎ ');
-      return s.length > 32 ? s.slice(0, 32) + '…' : s;
+      const max = (typeof limit === 'number' && limit > 0) ? limit : 32;
+      return s.length > max ? s.slice(0, max) + '…' : s;
     }
 
     function typeLabel(type) {
@@ -4209,11 +4356,17 @@
       return '<button class="val-expand" type="button" data-val-expand="1" data-val="' + esc(s) + '" title="' + t('expandValue') + '">' + esc(preview(s)) + '</button>';
     }
 
+    /* 消息表文本列（警告信息 / 未比较说明 / 未比较原因）的折叠阈值：
+       ≤ MSG_TEXT_FULL_CHARS（52 = 40 + 12）整段显示；超过则渲染成「▸ 折叠预览」（点击展开浮层）。
+       折叠预览不再写死 32 字：给到 160 字（足够填满列宽），实际可见长度由**单元格宽度**决定
+       （见 index.html `#mTbody .val-expand { max-width: 100% }` + text-overflow），不再留一大段空白。 */
+    const MSG_TEXT_FULL_CHARS = 52;
+    const MSG_TEXT_FOLD_CHARS = 160;
     function hoverCellHTML(v) {
       const s = String(v);
-      const long = s.length > 40 || /\r?\n/.test(s);
+      const long = s.length > MSG_TEXT_FULL_CHARS || /\r?\n/.test(s);
       if (!long) return '<span class="text-full">' + esc(s) + '</span>';
-      return '<button class="val-expand" type="button" data-val-expand="1" data-val="' + esc(s) + '" title="' + t('expandValue') + '">' + esc(preview(s)) + '</button>';
+      return '<button class="val-expand" type="button" data-val-expand="1" data-val="' + esc(s) + '" title="' + t('expandValue') + '">' + esc(preview(s, MSG_TEXT_FOLD_CHARS)) + '</button>';
     }
 
     // 统计与某字段（报告渠道-来源渠道-关联字段）关联的警告/错误条数。
@@ -6614,6 +6767,8 @@ export function parseHash(raw) {
         }
         const dateCal = e.target.closest('#batchDateCal');
         if (dateCal) { openBatchDatePicker(dateCal); return; }
+        const tagFilterBtn = e.target.closest('#batchTagBtn');
+        if (tagFilterBtn) { openBatchTagPanel(tagFilterBtn); return; }
         const sortBtn = e.target.closest('#batchSort');
         if (sortBtn) { BATCH_STATE.sortDir = BATCH_STATE.sortDir === -1 ? 1 : -1; BATCH_STATE.page = 1; renderBatchPanel(); return; }
         const info = e.target.closest('[data-binfor]');
@@ -6721,10 +6876,6 @@ export function parseHash(raw) {
       document.getElementById('batchPanel').addEventListener('change', function (e) {
         if (e.target && e.target.id === 'batchEnv') {
           BATCH_STATE.env = e.target.value;
-          BATCH_STATE.page = 1;
-          renderBatchList();
-        } else if (e.target && e.target.id === 'batchTag') {
-          BATCH_STATE.tag = e.target.value;
           BATCH_STATE.page = 1;
           renderBatchList();
         }

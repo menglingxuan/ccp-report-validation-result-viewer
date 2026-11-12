@@ -36,9 +36,15 @@
   - 「全部批次(含已删除)」范围会展示带 `deleted` 标记的批次（批次名置灰 + 「已删除」徽章），可查看详情、参与排序/搜索/筛选，但**不支持加载 / 收藏 / 删除 / 钉住**等操作。
   - 扫描器不再跳过 `deleted` 批次，而是带上 `deleted` 标记写入 `batches-index.json`（因此服务端 `POST /api/batch { deleted: false }` 可恢复）。
 - **批次标签（`tags`）**：`batch-meta.json` 的 `tags` 字符串数组（去空白 / 去重 / 单个 ≤ 24 字符 / 最多 12 个），在列表卡片与详情中展示（卡片中位于 item 数量标签之前）。
-  - 筛选面板在「报告环境」下方新增「按标签筛选」下拉（选项从当前范围的批次标签去重收集）。
+  - 筛选面板在「报告环境」下方提供**按标签筛选（多选）**：`筛选 ▾` 展开后点「标签 ▾」（`#batchTagBtn`）打开**标签面板**，候选项来自当前范围（`scopeBatches()`）的批次标签去重收集，每行显示该标签**命中的批次数**（`batchTagFacets()`，同一批次内重复标签只计一次）。
+    - **或 / 与**：面板**标题行右侧**的分段开关（与「按标签筛选」同行，胶囊轨道 + 选中项实心 accent 填充、`aria-pressed` 同步，字号向标题文字看齐；`BATCH_TAG_MODES = ['any','all']`）——「或」= 命中任一所选标签，「与」= 须同时命中全部所选标签；纯函数 `batchTagMatch(batchTags, selected, mode)` 判断，未知 mode 退化为 `any`，精确字符串比较（大小写 / 空白敏感），未选任何标签时不过滤（此时点「与」会回落为「或」）。
+    - **候选过多时用搜索**：候选数 ≥ `TAG_PANEL_SEARCH_MIN`（11）时才显示面板内搜索框，否则整行隐藏（少量候选直接点选更快）。
+    - **已选项即筛选标签**：每个已选标签在批次列表上方各成一条 chip（✕ 只移除该标签，移除最后一个时模式自动回落到「或」）；「与」模式额外一条「标签: 与（同时满足）」chip，点掉即回到「或」。「全选 / 清空」与「已选 N」在面板底部，按钮上同步显示 `标签 · N ▾` 并用 `has-filter` 高亮。
+    - **失效标签自动剔除**：`pruneBatchTags()` 在每次 `renderBatchPanel()` 开头按 `scopeBatches()` 裁剪已选标签（例：切到「全部批次(含已删除)」又切回，或删除了唯一带该标签的批次），避免"筛出 0 条却看不出原因"。
+    - **面板打开时只重绘列表**：勾选 / 模式切换 / 全选清空只调 `renderBatchList()` + `updateBatchTagButton()`，**不**调 `renderBatchPanel()`（否则浮层 anchor 失效、面板闪一下重开）；搜索框输入只过滤候选行。标签状态 `BATCH_STATE.tags` / `tagMode` 仅存内存（不进 localStorage / hash）。
 - **批次编辑（✎，仅兼容批次）**：列表卡片提供铅笔入口，可同时编辑**批次名 / 批次描述（多行）/ 标签**，保存后经 `POST /api/batch` 直接回写 `batch-meta.json`（不兼容与已删除批次不提供该入口，也拒绝保存）。删除 / 收藏 / 编辑等全部元数据写回都走同一入口并带 `If-Match` 乐观并发（写前先取 `GET /api/batch` 的 `etag`，冲突时提示「批次元数据已被其他会话修改」并用服务端返回的最新 etag **重放一次**；因 `POST /api/batch` 是字段级补丁，重放不会覆盖其它字段）。
   - **批次名允许重复**：若输入的名称与其它批次重名，编辑器仅给出告警（列出同名批次 ID）且**不阻止保存**——与 `urls.defaultDataMode` 按批次名解析时取首个匹配的现状一致；批次名为空则不提交（服务端也返回 400）。
+- **批次详情里的复制按钮**：批次详情的「批次目录」、「命令行参数」、「批次描述」都在标题/值行末尾带 ⧉ 复制按钮（`data-copy` + 全局点击代理，点击后图标短暂变 ✓ 并置 `--pass` 色）。图标**默认透明（`opacity: 0`，位置照旧占位）**，鼠标移到该行或图标本身（或键盘聚焦）才浮现，`copied` 期间强制可见；命令行参数复制 `commandLine.join(' ')`（与正文完全一致），批次描述复制原文（不 trim、保留换行）；两段由 `batchDetailCmdHTML()` / `batchDetailDescHTML()` 统一渲染，**详情弹窗**（`openBatchInfo`，`batches.detailMode = modal`）与**悬停小卡片**（`buildBatchQuickDetail`，quick 模式）共用，因此两种交互都有。
 - **批次目录双击打开**：批次详情中的「批次目录」支持双击，经 `POST /api/reveal` 在系统文件管理器中打开该目录（`features.revealPath`：dev/test 默认开启，prod 默认关闭；路径限定在批次根目录内）。Launcher 用**系统绝对路径**解析（Windows 用 `%SystemRoot%\explorer.exe`，不依赖 `PATH` —— 某些环境下 `PATH` 含畸形条目会让 Node 的 PATH 查找整体失效，`spawn('explorer.exe')` 直接 ENOENT）；启动失败会如实返回 500 并在页面上提示，不再无声无息。
 - **清除偏好记忆（顶栏）**：顶栏帮助按钮右侧新增同风格按钮（逆时针重置箭头内联 SVG 图标，尺寸与帮助按钮一致；hover 提示「清除偏好记忆（语言、列可见性、批次置顶等）」），**无二次确认**，点击即清除**当前作用域**的本地状态（localStorage 5 项 + IndexedDB 数据缓存，共 6 项）；完成后于视口顶部弹出完成提示（`.app-toast`，自动消失）并自动刷新本页。缓存项清单、作用域规则与实现约束见 [`docs/LOCAL_CACHE.md`](LOCAL_CACHE.md)。
   - **按租户隔离**：租户模式下 localStorage 键带 `@<tenantId>` 后缀、IndexedDB key 带 `tenant:<id>:` 前缀（租户标识由服务端在下发的 `/config.json` 里提供，仅 `enabled`/`id`），多租户共用同一 origin 时互不干扰；非租户模式沿用历史键名（不做迁移）。清理不使用 `localStorage.clear()`，也不会删 IDB 库，同源下其它应用/租户的数据不受影响。
@@ -284,6 +290,9 @@ src/
 │   ├── i18n.test.js           # i18n 契约：3 语言键 1:1、零死键、源码引用键已定义、descriptionEx 键齐备
 │   ├── config.test.js         # 配置加载测试（默认值/环境变量/租户）
 │   ├── batch-meta.test.js     # 批次元数据测试
+│   ├── batch-tag-multi.test.js # 批次标签多选筛选：纯函数（或/与、计数去重）+ 面板/按钮/chips 结构断言
+│   ├── sidebar-copy.test.js   # 侧栏「复制 ▾」：itemFieldValues 纯函数 + 按钮位置/菜单/去重/置灰/i18n
+│   ├── batch-detail-copy.test.js # 批次详情「命令行参数 / 批次描述」复制按钮（弹窗 + 悬停卡片共用）
 │   ├── reveal.test.js         # 打开目录 Launcher 解析与错误传播
 │   └── server.test.js         # 服务集成测试
 └── docs/
