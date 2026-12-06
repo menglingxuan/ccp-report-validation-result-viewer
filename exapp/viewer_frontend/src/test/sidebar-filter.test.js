@@ -43,8 +43,9 @@ test('侧栏筛选：状态判定基于 failed / warnings，全部通过不含�
   assert.match(body, /state\.itemFilter === 'FAILED' && s\.failed === 0/, '「存在失败」应排除 0 失败的 item');
   assert.match(body, /state\.itemFilter === 'WARN' && s\.warnings === 0/, '「存在警告」应排除 0 警告的 item');
   // 多文件模式未加载的 item 走 summary，必须经过归一化（否则 undefined 会进 筛选 / 卡片）。
-  const stats = APP.slice(APP.indexOf('function itemStatsAll(item)'), APP.indexOf('function itemStatsAll(item)') + 400);
-  assert.match(stats, /return normalizeItemSummary\(item\.summary\)/, 'itemStatsAll 应使用 normalizeItemSummary 兜底');
+  // 归一化结果再过一次 zeroWarningsIfOff()：警告开关关闭时卡片 / 筛选按 0 条处理。
+  const stats = APP.slice(APP.indexOf('function itemStatsAll(item)'), APP.indexOf('function itemStatsAll(item)') + 700);
+  assert.match(stats, /zeroWarningsIfOff\(normalizeItemSummary\(item\.summary\)\)/, 'itemStatsAll 应使用 normalizeItemSummary 兜底');
 });
 
 test('深链接：st=… 生效时状态筛选下拉必须同步（不能停在「全部状态」）', () => {

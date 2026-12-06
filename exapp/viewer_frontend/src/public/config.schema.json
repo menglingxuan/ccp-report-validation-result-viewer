@@ -118,6 +118,7 @@
       "type": "object",
       "description": "功能开关（23 项，布尔）。含义详见 CONFIG.md。未显式配置时按 runType 取默认。",
       "properties": {
+        "warnings": { "type": "boolean" },
         "uncomparedXpath": { "type": "boolean" },
         "uncomparedItems": { "type": "boolean" },
         "uncomparedCsv": { "type": "boolean" },

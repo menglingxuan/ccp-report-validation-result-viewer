@@ -108,6 +108,9 @@
     let APP_PROGRESS_STYLE = 'status';
     let DATA = { items: [] };
     let APP_FEATURES = {
+      // 「警告」相关整体开关（顶栏统计 / 警告页签 / 状态筛选 / 卡片提示 / 字段圆点）。
+      // 未配置时按 runType 取默认：dev/test 开、prod 关。
+      warnings: true,
       uncomparedXpath: true, uncomparedItems: true, uncomparedCsv: true, logs: true,
       conversionRule: true, validationRule: true,
       excelMapping: true,
@@ -206,6 +209,7 @@
         const f = cfg.features || {};
         const flag = function (k) { return f[k] !== undefined ? !!f[k] : verbose; };
         APP_FEATURES = {
+          warnings: flag('warnings'),
           uncomparedXpath: flag('uncomparedXpath'),
           uncomparedItems: flag('uncomparedItems'),
           uncomparedCsv: flag('uncomparedCsv'),
@@ -329,12 +333,18 @@
     }
 
     function isTabEnabled(tab) {
+      if (tab === 'warnings') return warningsEnabled();
       if (tab === 'uncompared') return (APP_FEATURES.uncomparedXpath || APP_FEATURES.uncomparedCsv);
       if (tab === 'uncomparedItems') return APP_FEATURES.uncomparedItems;
       if (tab === 'logs') return APP_FEATURES.logs;
       if (tab === 'compare') return APP_FEATURES.compare;
       return true;
     }
+
+    // 「警告」整体开关（`features.warnings`；prod 默认关、dev/test 默认开）。
+    // 关闭时**不改数据**：warnings 数组照旧保留，只是所有展示 / 统计 / 筛选项当作 0 条处理，
+    // 因此重新打开无需任何迁移。所有门禁都走这一个函数，避免出现「卡片 0 条、页签还有 12 条」这类自相矛盾。
+    function warningsEnabled() { return APP_FEATURES.warnings !== false; }
 
     /* ---------- 数据加载：单文件 / 多文件模式 ---------- */
     function validDataset(json) {
@@ -751,7 +761,19 @@
       itemFilter.options[0].text = t('sidebarStatusAll');
       itemFilter.options[1].text = t('sidebarStatusPassed');
       itemFilter.options[2].text = t('sidebarStatusFailed');
-      itemFilter.options[3].text = t('sidebarStatusWarn');
+      // 「存在警告」选项由 features.warnings 控制：关闭时直接隐藏（不能用 disabled，
+      // 否则用户会以为是暂时不可用；同时下拉框仍需选到有效值）。
+      // hidden / disabled / display:none 三管齐下：`<option hidden>` 在 Chrome / Edge 生效，
+      // Firefox 依赖 display:none，Safari 老版本对两者都不可靠但至少 option 不可选。
+      const warnOpt = itemFilter.options[3];
+      if (warnOpt) {
+        const warnOn = warningsEnabled();
+        warnOpt.text = t('sidebarStatusWarn');
+        warnOpt.hidden = !warnOn;
+        warnOpt.disabled = !warnOn;
+        warnOpt.style.display = warnOn ? '' : 'none';
+        if (!warnOn && itemFilter.value === 'WARN') itemFilter.value = 'ALL';
+      }
       document.getElementById('platformFilterBtn').textContent = t('sidebarPlatform') + ' ▾';
       document.getElementById('productFilterBtn').textContent = t('sidebarProduct') + ' ▾';
       const copyBtnEl = document.getElementById('itemCopyBtn');
@@ -2857,9 +2879,14 @@
 
     function itemStatsAll(item) {
       // 多文件模式下未按需加载的 item 只有清单里的预计算 summary（字段可能缺失 -> 归一为 0）。
-      if (isMultiMode() && item && !Array.isArray(item.channels)) return normalizeItemSummary(item.summary);
+      if (isMultiMode() && item && !Array.isArray(item.channels)) return zeroWarningsIfOff(normalizeItemSummary(item.summary));
       // 口径与字段表 / 图表 / 多文件清单完全一致（core.js itemStatsPure：只算启用渠道）。
-      return itemStatsPure(item, IGNORE_CONFIG);
+      return zeroWarningsIfOff(itemStatsPure(item, IGNORE_CONFIG));
+    }
+    // 警告关闭时，侧栏卡片 / 状态筛选 / 进度条都按「0 条未忽略警告」处理（不动原数据）。
+    function zeroWarningsIfOff(stats) {
+      if (warningsEnabled()) return stats;
+      return Object.assign({}, stats, { warnings: 0, warningsIgnored: 0 });
     }
 
     // platform 跟随 item：计算忽略 key 时从当前 item 注入（source 条目自带，可能为空）。
@@ -2921,8 +2948,8 @@
       return {
         total: total, passed: passed, failed: failed,
         rate: total ? Math.round(passed / total * 100) : 0,
-        warnings: scopeWarnings().filter(m => !msgIsIgnored('warnings', m)).length,
-        warningsIgnored: scopeWarnings().filter(m => msgIsIgnored('warnings', m)).length,
+        warnings: warningsEnabled() ? scopeWarnings().filter(m => !msgIsIgnored('warnings', m)).length : 0,
+        warningsIgnored: warningsEnabled() ? scopeWarnings().filter(m => msgIsIgnored('warnings', m)).length : 0,
         errors: scopeErrors().length,
         uncompared: scopeUncompared().filter(u => !msgIsIgnored('uncompared', u)).length,
         uncomparedIgnored: scopeUncompared().filter(u => msgIsIgnored('uncompared', u)).length,
@@ -3386,7 +3413,9 @@
       el.innerHTML =
         '<span class="ms-item">' + t('passRate') + ' <b class="ok">' + s.rate + '%</b></span>' +
         '<span class="ms-item">' + t('failed') + ' <b class="bad">' + s.failed + '</b></span>' +
-        '<span class="ms-item">' + t('warnings') + ' <b class="warn">' + s.warnings + '/<span class="num-muted">' + s.warningsIgnored + '</span></b></span>';
+        (warningsEnabled()
+          ? '<span class="ms-item">' + t('warnings') + ' <b class="warn">' + s.warnings + '/<span class="num-muted">' + s.warningsIgnored + '</span></b></span>'
+          : '');
     }
 
     function renderSummary() {
@@ -3401,10 +3430,13 @@
         { label: t('passed'), value: s.passed, cls: 'ok', action: 'passed', active: state.tab === 'fields' && state.colFilter.result === 'PASSED', tip: t('tipPassed') },
         { label: t('failed'), value: s.failed, cls: 'bad', action: 'failed', active: state.tab === 'fields' && state.colFilter.result === 'FAILED', tip: t('tipFailed') },
         { label: t('passRate'), value: s.rate + '%', cls: '', action: 'rate', active: false, tip: t('tipRate') },
-        { label: t('warnings'), value: s.warnings + '/<span class="num-muted">' + s.warningsIgnored + '</span>', cls: 'warn', action: 'warnings', active: state.tab === 'warnings', tip: t('tipWarnings') },
+        { label: t('warnings'), value: s.warnings + '/<span class="num-muted">' + s.warningsIgnored + '</span>', cls: 'warn', action: 'warnings', active: state.tab === 'warnings', tip: t('tipWarnings'), feature: 'warnings' },
         { label: t('errors'), value: s.errors, cls: 'bad', action: 'errors', active: state.tab === 'errors', tip: t('tipErrors') },
       ];
-      document.getElementById('summary').innerHTML = cards.map(c => {
+      // `features.warnings` 关闭时整张「警告」统计卡不渲染（而不是显示 0：0 会被误读为「确实没有警告」）。
+      document.getElementById('summary').innerHTML = cards.filter(function (c) {
+        return !c.feature || warningsEnabled();
+      }).map(c => {
         const cls = 'card' + (c.action ? ' clickable' : '') + (c.active ? ' active-filter' : '');
         const attr = (c.action ? ' data-action="' + c.action + '"' : '') + (c.tip ? ' title="' + esc(c.tip) + '"' : '');
         return '<div class="' + cls + '"' + attr + '>' +
@@ -3853,9 +3885,10 @@
       const s = scopeStats();
       const tabs = [
         ['fields', t('tabFields'), s.total, null],
-        ['warnings', t('tabWarnings'), s.warnings + '/' + s.warningsIgnored, null],
         ['errors', t('tabErrors'), s.errors, null],
       ];
+      // 警告关时连页签一起移除（计数为 0 的页签会让用户以为数据被弄丢了）。
+      if (warningsEnabled()) tabs.splice(1, 0, ['warnings', t('tabWarnings'), s.warnings + '/' + s.warningsIgnored, null]);
       if (APP_FEATURES.uncomparedXpath || APP_FEATURES.uncomparedCsv) tabs.push(['uncompared', t('tabUncompared'), s.uncompared + '/' + s.uncomparedIgnored, t('tipUncompared')]);
       if (APP_FEATURES.uncomparedItems) tabs.push(['uncomparedItems', t('tabUncomparedItems'), s.skipped, t('tipUncomparedItems')]);
       if (APP_FEATURES.logs) tabs.push(['logs', t('tabLogs'), s.logs, null]);
@@ -3932,9 +3965,10 @@
       }
 
       // 「显示警告错误标记」开关：图标式按钮，仅在字段比较 tab 显示，紧邻「列选择」左侧（hover 显示名称）。
+      // `features.warnings` 关闭时只剩错误圆点，文案随之变成「显示错误标记 / 隐藏错误标记」。
       const fieldMsgBtn = state.tab === 'fields'
         ? '<button class="field-msg-toggle' + (state.showFieldMsg ? ' active' : '') + '" id="fieldMsgToggle" type="button" aria-pressed="' + (state.showFieldMsg ? 'true' : 'false') + '"' +
-          ' title="' + esc(t(state.showFieldMsg ? 'fieldMsgToggleOn' : 'fieldMsgToggle')) + '" aria-label="' + esc(t(state.showFieldMsg ? 'fieldMsgToggleOn' : 'fieldMsgToggle')) + '">' +
+          ' title="' + esc(t(fieldMsgToggleKey())) + '" aria-label="' + esc(t(fieldMsgToggleKey())) + '">' +
           '<span class="fmt-glyph" aria-hidden="true"></span></button>'
         : '';
       const colBtn = state.tab === 'fields' ? '<button class="col-toggle" id="colToggle">' + t('colSelector') + ' ▾</button>' : '';
@@ -4395,6 +4429,8 @@
     // 统计与某字段（报告渠道-来源渠道-关联字段）关联的警告/错误条数。
     // 警告仅统计未忽略项（错误没有忽略机制，恒计）。
     function fieldMsgCount(kind, r) {
+      // 警告关闭时字段行不显示琥珀色警告圆点（错误圆点不受影响）。
+      if (kind === 'warnings' && !warningsEnabled()) return 0;
       const it = currentItem();
       if (!it) return 0;
       const arr = it[kind];
@@ -4410,6 +4446,13 @@
         }
       }
       return n;
+    }
+
+    // 字段行工具栏「显示/隐藏 警告错误标记」按钮的文案键：
+    // 警告关闭时只剩错误圆点，文案不再提「警告」。
+    function fieldMsgToggleKey() {
+      if (warningsEnabled()) return state.showFieldMsg ? 'fieldMsgToggleOn' : 'fieldMsgToggle';
+      return state.showFieldMsg ? 'fieldErrMsgToggleOn' : 'fieldErrMsgToggle';
     }
 
     function fieldMsgIconHTML(kind, count, r) {
@@ -4862,11 +4905,13 @@
     }
 
     function ignoreKindDefs() {
-      return [
+      const defs = [
         ['warn', 'ignoreManageKindWarn'],
         ['xpath', 'ignoreManageKindXpath'],
         ['csv', 'ignoreManageKindCsv'],
       ];
+      // 警告关闭时「警告」页签连同其中条目一起隐藏（配置里的警告条目仍原样保留，导出 / 导入不受影响）。
+      return warningsEnabled() ? defs : defs.filter(function (kv) { return kv[0] !== 'warn'; });
     }
 
     // 各类型条目表头（warn 多出作用域/类型/级别/关联字段；xpath/csv 共用平台/渠道/来源/元素）
@@ -4945,7 +4990,10 @@
     }
 
     function renderIgnoreMgrBody() {
-      const kind = IGNORE_MGR.kind;
+      const kindDefs = ignoreKindDefs();
+      // kind 可能来自已关闭的类型（权限 / 开关变化后重绘）：回退到第一个可用页签。
+      const kind = kindDefs.some(function (kv) { return kv[0] === IGNORE_MGR.kind; }) ? IGNORE_MGR.kind : kindDefs[0][0];
+      IGNORE_MGR.kind = kind;
       const counts = {};
       ignoreKindDefs().forEach(function (kv) { counts[kv[0]] = listIgnoreEntries(IGNORE_CONFIG, kv[0]).length; });
       const kinds = ignoreKindDefs().map(function (kv) {
@@ -5033,7 +5081,10 @@
       const c = {};
       ignoreKindDefs().forEach(function (kv) { c[kv[0]] = listIgnoreEntries(IGNORE_CONFIG, kv[0]).length; });
       // 默认显示入口对应的配置：警告 tab -> 警告；未比较 tab -> 有内容的未比较类型（XPath 优先）。
-      const defaultKind = state.tab === 'uncompared' ? (c.xpath ? 'xpath' : (c.csv ? 'csv' : 'xpath')) : 'warn';
+      // 警告关闭时入口只可能来自未比较页，落回 XPath / CSV。
+      const defaultKind = (state.tab === 'uncompared' || !warningsEnabled())
+        ? (c.xpath ? 'xpath' : (c.csv ? 'csv' : 'xpath'))
+        : 'warn';
       IGNORE_MGR = { kind: defaultKind, sort: { col: -1, dir: 1 }, filters: [], page: 1 };
 
       const backdrop = document.createElement('div');
@@ -5413,6 +5464,13 @@
       closePopover();
       updateEnvBadge();
       if (!isTabEnabled(state.tab)) state.tab = 'fields';
+      // 警告关闭时遗留的「存在警告」状态筛选（缓存 hash / 老深链接 / 上次会话）一律回退为「全部状态」，
+      // 否则会出现「下拉框看不到该选项、列表却被它筛过」的幽灵筛选。
+      if (!warningsEnabled() && state.itemFilter === 'WARN') {
+        state.itemFilter = 'ALL';
+        const sel = document.getElementById('itemFilter');
+        if (sel) sel.value = 'ALL';
+      }
       if (!DATA.items.length) { renderEmptyState(); return; }
       renderSidebar();
       renderSidebarChips();
@@ -6000,7 +6058,7 @@ export function parseHash(raw) {
         }
         // 侧栏 item 筛选器
         if (p.is !== undefined) state.itemSearch = p.is;
-        if (p.st === 'PASSED' || p.st === 'FAILED' || p.st === 'WARN') state.itemFilter = p.st;
+        if (p.st === 'PASSED' || p.st === 'FAILED' || (p.st === 'WARN' && warningsEnabled())) state.itemFilter = p.st;
         else if (p.st === 'ALL') state.itemFilter = 'ALL';
         if (p.pf !== undefined) state.itemPlatforms = String(p.pf).split(',').filter(Boolean);
         if (p.pd !== undefined) state.itemProducts = String(p.pd).split(',').filter(Boolean);
@@ -6449,13 +6507,13 @@ export function parseHash(raw) {
         '<div class="health-card"><div class="h-label">' + t('healthItems') + '</div><div class="h-value">' + h.items.length + '</div></div>' +
         '<div class="health-card"><div class="h-label">' + t('fieldsTotal') + '</div><div class="h-value">' + h.total + '</div></div>' +
         '<div class="health-card"><div class="h-label">' + t('passRate') + '</div><div class="h-value ok">' + h.rate + '%</div></div>' +
-        '<div class="health-card"><div class="h-label">' + t('warnings') + '</div><div class="h-value warn">' + h.warnings + '</div></div>' +
+        (warningsEnabled() ? '<div class="health-card"><div class="h-label">' + t('warnings') + '</div><div class="h-value warn">' + h.warnings + '</div></div>' : '') +
         '<div class="health-card"><div class="h-label">' + t('errors') + '</div><div class="h-value bad">' + h.errors + '</div></div>' +
         '</div>' +
         '<div class="health-charts">' + healthChartsHTML(h, channel) + '</div>' +
         renderHealthPerItem(h) +
         renderHealthAggTable('err', h.errAgg, true, t('healthErrByType')) +
-        renderHealthAggTable('warn', h.warnAgg, false, t('healthWarnByType'));
+        (warningsEnabled() ? renderHealthAggTable('warn', h.warnAgg, false, t('healthWarnByType')) : '');
     }
     async function openHealthOverview() {
       if (isMultiMode()) await ensureAllLoaded();
@@ -7673,6 +7731,9 @@ export function parseHash(raw) {
         return DATA;
       },
       setIgnoreConfig(c) { IGNORE_CONFIG = c; },
+      // 功能开关（沿用 config.json 的 features 语义）：测试可临时关掉某项验证门禁。
+      setFeatures(patch) { APP_FEATURES = Object.assign({}, APP_FEATURES, patch || {}); return APP_FEATURES; },
+      getFeatures() { return APP_FEATURES; },
       getData() { return DATA; },
     };
   

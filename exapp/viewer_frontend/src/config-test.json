@@ -32,6 +32,7 @@
     "progressBarStyle": "status"
   },
   "features": {
+    "warnings": true,
     "uncomparedXpath": true,
     "uncomparedItems": true,
     "uncomparedCsv": true,
