@@ -2674,25 +2674,42 @@
       return DATA.items.find(it => it.tradeId === state.itemId) || DATA.items[0] || null;
     }
 
-    // ---------- 锁定过滤（切换 item 时保留当前「字段比较」过滤，逐 item 查看同一批字段） ----------
-    // 锁定的范围 = 字段比较的过滤：渠道 / 来源渠道 / 搜索词 / 列头过滤（含汇总卡片的 result）/ EO·AO 特殊值。
-    // **不锁定**：消息类列过滤（msgFilter，切 tab 本就清零）、侧栏 item 过滤器（itemSearch / itemFilter /
-    // itemPlatforms…—— 它们是「选哪些 item」，锁定后切换 item 会把自己锁在外面对应的列表里）。
+    // ---------- 锁定过滤（切换 item 时保留当前过滤，逐 item 查看同一批记录） ----------
+    // 锁定范围按**当前选项卡**计算：
+    //   字段比较 → 渠道 / 来源渠道 / 搜索词 / 列头过滤（含汇总卡片的 result）/ EO·AO 特殊值；
+    //   消息类（警告 / 错误 / 未比较 / 未比较 Item）→ 渠道 / 来源渠道 / 该表自己的列头过滤（msgFilter）。
+    // **不锁定**：侧栏 item 过滤器（itemSearch / itemFilter / itemPlatforms…—— 它们是「选哪些 item」，
+    // 锁定后切换 item 会把自己锁在外面对应的列表里）。
     // 生命周期：state.filtersLocked 存在 state 内 → 切批次（initState 重建）自动清除；不写 localStorage
     // 与 URL hash → 刷新页面自动清除；「清除全部过滤」= 清过滤 + 解锁。
+    // 切选项卡时各表自己的 msgFilter 会被清空（每张表一套、跟表走），所以消息类页签的锁定效果
+    // 只在「留在本选项卡、切 item」时体现 —— 也就是「不切选项卡也能跨 item 比对」。
+    // 当前消息类页签里非空的列头过滤键（channel / source 由共享作用域 chip 表示，不重复计）。
+    function msgFilterKeys() {
+      const cols = MSG_COLUMNS[state.tab] || [];
+      return cols.filter(function (c) {
+        if (c.key === 'channel' || c.key === 'source') return false;
+        const v = state.msgFilter[c.key];
+        return v && v !== 'ALL';
+      }).map(function (c) { return c.key; });
+    }
     function lockedFilterKeys() {
       const keys = [];
       if (state.channel !== 'ALL') keys.push('channel');
       if (state.source && state.source !== 'ALL') keys.push('source');
-      if (state.search.trim()) keys.push('search');
-      COLUMNS.forEach(function (c) {
-        if (c.key === 'channel' || c.key === 'source') return; // 已由上面的作用域统计
-        const v = state.colFilter[c.key];
-        if (v && v !== 'ALL') keys.push(c.key);
-      });
-      ['eo', 'ao'].forEach(function (col) {
-        if (state.specialFilter[col] && state.specialFilter[col] !== 'ALL') keys.push('special-' + col);
-      });
+      if (state.tab === 'fields') {
+        if (state.search.trim()) keys.push('search');
+        COLUMNS.forEach(function (c) {
+          if (c.key === 'channel' || c.key === 'source') return; // 已由上面的作用域统计
+          const v = state.colFilter[c.key];
+          if (v && v !== 'ALL') keys.push(c.key);
+        });
+        ['eo', 'ao'].forEach(function (col) {
+          if (state.specialFilter[col] && state.specialFilter[col] !== 'ALL') keys.push('special-' + col);
+        });
+      } else {
+        msgFilterKeys().forEach(function (k) { keys.push('msg:' + k); });
+      }
       return keys;
     }
     // 丢弃在本 item 上无法应用的锁定过滤（只有渠道 / 来源渠道会不适用，见 core.js 的 scopeFilterDrops）。
@@ -2712,9 +2729,8 @@
     }
     // 当前 tab 里「因锁定而保留」的过滤标签数 —— 锁定按钮上的数字必须与它一致，
     // 否则会出现「显示已锁定 1、下面却一个过滤标签都没有」的矛盾：
-    // 列头过滤（colFilter）/ 特殊值过滤（specialFilter）只在「字段比较」tab 有对应标签，
-    // 而消息类 tab 的 chips 是各表自己的 msgFilter（从不锁定）；那里可见且被锁定保留的
-    // 只有共享作用域三项（渠道 / 来源渠道 / 搜索）。
+    // 字段比较页 = 该页全部过滤标签；消息类页 = 共享作用域的渠道 / 来源渠道 + 该表自己的列头过滤
+    // （msgFilter 里的 channel / source 已由共享 chip 表示，不重复计）。
     function lockedVisibleCount() {
       if (!state.filtersLocked) return 0;
       if (state.tab === 'fields') return ACTIVE_FILTERS.length; // 锁定的就是当前这组过滤
@@ -2722,6 +2738,7 @@
       if (state.channel !== 'ALL') n++;
       if (state.source && state.source !== 'ALL') n++;
       // 搜索只作用于字段比较页（该页走上面的分支），其它页签没有搜索 chip → 不计入。
+      if (MSG_COLUMNS[state.tab]) n += msgFilterKeys().length;
       return n;
     }
     // 切换 item 时的过滤处理：锁定 → 保留（只丢不可应用的）；未锁定 → 整套复位。
@@ -2731,6 +2748,8 @@
       state.source = 'ALL';
       state.colFilter = { channel: 'ALL', source: 'ALL', field: '', userTag: 'ALL', eoEl: '', aoEl: '', eoCvtEl: '', aoCvtEl: '', vdtEl: '', type: 'ALL', ctxs: '', eoUnconverted: '', eo: '', aoUnconverted: '', ao: '', result: 'ALL', remarks: '' };
       state.specialFilter = { eo: 'ALL', ao: 'ALL' };
+      // 消息类页签的列头过滤也在未锁定时一并复位（锁定则在上面提前返回、原样保留）。
+      state.msgFilter = {};
       state.search = '';
       const searchEl = document.getElementById('search');
       if (searchEl) searchEl.value = '';
@@ -2754,7 +2773,8 @@
       state.page = 1;
       state.sort = { key: '', dir: 1 };
       state.msgSort = { key: '', dir: 1 };
-      state.msgFilter = {};
+      // msgFilter 不在这里无条件清空：未锁定时由 applyItemFilterMode() 一并复位，
+      // 锁定时保留（非字段页签也能带着列头过滤切 item）。
       // 多文件模式：先取回 item 数据 —— 锁定过滤的可应用性判定需要该 item 的渠道 / 来源渠道。
       if (isMultiMode()) await ensureItemLoaded(id);
       notifyLockDrop(applyItemFilterMode());
@@ -4002,7 +4022,8 @@
       const shown = lockedVisibleCount();
       // 锁定按钮：行首（标签换行时位置稳定）。数字取「当前 tab 可见的锁定标签数」，
       // 而非锁定总数 —— 否则在消息类 tab 上会出现「已锁定 N 但一个标签都没有」。
-      const lockBtn = (locked ? shown > 0 : (state.tab === 'fields' && lockCount > 0))
+      // 未锁定时只要有可锁的过滤就显示（字段比较页 = 该页过滤；消息类页 = 渠道 / 来源渠道 + 该表列头过滤）。
+      const lockBtn = (locked ? shown > 0 : lockCount > 0)
         ? '<button class="filter-lock' + (locked ? ' on' : '') + '" data-lock-filters="1" aria-pressed="' + (locked ? 'true' : 'false') + '"' +
           ' title="' + esc(t(locked ? 'lockFiltersOnTip' : 'lockFiltersTip')) + '" aria-label="' + esc(t(locked ? 'lockFiltersOnTip' : 'lockFiltersTip')) + '">' +
           (locked ? esc(t('lockFiltersOn')) + ' ' + shown : esc(t('lockFilters'))) + '</button>'
@@ -5357,8 +5378,35 @@
         '</div>';
     }
 
+    // 工具栏搜索只作用于「字段比较」页签（见 filteredFields / getMsgRows）：其它页签下把搜索框设为
+    // **只读**（readOnly：仍可聚焦 / 显示已有关键词，但不能输入）。
+    // 提示分两级：**hover 用原生 title**（常规悬停提示，不打扰），**点击才 toast** 解释原因；
+    // 不用 disabled：disabled 元素在部分浏览器不派发鼠标事件，点击提示会失效。
+    let SEARCH_TITLE_UNLOCKED = null; // 未锁定时原来的 title（锁定期间替换为提示文案）
+    function searchIsLocked() { return !!state && state.tab !== 'fields'; }
+    function syncSearchBoxLock() {
+      const el = document.getElementById('search');
+      if (!el) return;
+      const off = searchIsLocked();
+      el.readOnly = off;
+      el.classList.toggle('is-locked', off);
+      if (off) {
+        if (SEARCH_TITLE_UNLOCKED === null) SEARCH_TITLE_UNLOCKED = el.title;
+        el.title = t('searchLockedHint');
+      } else if (SEARCH_TITLE_UNLOCKED !== null) {
+        el.title = SEARCH_TITLE_UNLOCKED;
+        SEARCH_TITLE_UNLOCKED = null;
+      }
+    }
+    // 非字段页签时给一句解释（仅点击 / 快捷键触发，hover 交给原生 title）。
+    function notifySearchLocked() {
+      if (!searchIsLocked()) return;
+      showToast(t('searchLockedHint'));
+    }
+
     function renderContent() {
       if (!isTabEnabled(state.tab)) state.tab = 'fields';
+      syncSearchBoxLock();
       if (!currentItem()) { document.getElementById('content').innerHTML = '<div class="empty">' + t('emptyDataHint') + '</div>'; return; }
       if (state.channel !== 'ALL' && comparedChannelNames(currentItem()).indexOf(state.channel) === -1) {
         renderDisabledChannel(state.channel);
@@ -7064,10 +7112,14 @@ export function parseHash(raw) {
       });
 
       document.getElementById('search').addEventListener('input', function (e) {
+        if (searchIsLocked()) return; // 只读兜底：非字段页签不接受输入
         state.search = e.target.value; state.page = 1; state.msgPage = 1;
         clearTimeout(SEARCH_TIMER);
         SEARCH_TIMER = setTimeout(function () { renderFilterChips(); renderContent(); }, 150);
       });
+
+      // 非「字段比较」页签下搜索框只读：hover 走原生 title（syncSearchBoxLock 自动替换），点击才 toast。
+      document.getElementById('search').addEventListener('click', notifySearchLocked);
 
       document.getElementById('itemSearch').addEventListener('input', function (e) {
         state.itemSearch = e.target.value;
@@ -7439,7 +7491,7 @@ export function parseHash(raw) {
         if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
         if (document.querySelector('.modal-backdrop')) return;
         if (!APP_FEATURES.keyboardShortcuts) return;
-        if (e.key === '/') { e.preventDefault(); const s = document.getElementById('search'); if (s) s.focus(); return; }
+        if (e.key === '/') { e.preventDefault(); const s = document.getElementById('search'); if (s) s.focus(); notifySearchLocked(); return; }
         if (e.key === '?') { e.preventDefault(); openHelp(); return; }
         if (e.key === 'g' || e.key === 'G') { if (APP_FEATURES.globalSearch) { e.preventDefault(); openGlobalSearch(); } return; }
         if (e.key === 'h' || e.key === 'H') { if (APP_FEATURES.healthOverview) { e.preventDefault(); openHealthOverview(); } return; }
@@ -7447,7 +7499,8 @@ export function parseHash(raw) {
         if (e.key === 'k' || e.key === 'K') { e.preventDefault(); moveItem(-1); return; }
         // L：锁定 / 解锁当前过滤（「逐 item 查看同一批字段」的开关）。
         // 只作用于「字段比较」tab —— 锁定的是那里的过滤，在别的 tab 按下去既看不到标签也看不到按钮。
-        if ((e.key === 'l' || e.key === 'L') && state.tab === 'fields') { e.preventDefault(); toggleFilterLock(); return; }
+        // L：锁定过滤（任何页签都可用；该页没有可锁的过滤时 toggleFilterLock 内部直接返回）
+        if (e.key === 'l' || e.key === 'L') { e.preventDefault(); toggleFilterLock(); return; }
       });
 
       // 表格行键盘导航：↑/↓ 移动焦点，Enter 打开字段详情，Space 切换忽略。

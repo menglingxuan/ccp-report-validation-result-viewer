@@ -77,3 +77,51 @@ test('未比较页签的 note 列改名为「信息 / Message」（复用 colTex
   assert.equal(I18N['zh-CN'].colNote, '说明');
   assert.equal(I18N.en.colNote, 'Note');
 });
+
+test('非「字段比较」页签：搜索框只读（禁止输入）+ hover 用 title、点击才 toast', () => {
+  // 只读开关：readOnly（不用 disabled —— 否则部分浏览器不派发鼠标事件，提示会失效）
+  const sync = bodyOf('function syncSearchBoxLock()');
+  assert.match(sync, /const off = searchIsLocked\(\);/, '判定依据统一走 searchIsLocked()');
+  assert.match(sync, /el\.readOnly = off;/, '非字段页签置为只读');
+  assert.match(sync, /el\.classList\.toggle\('is-locked', off\);/, '同步 is-locked 样式类');
+  assert.equal(/disabled/.test(sync), false, '不使用 disabled');
+  assert.match(bodyOf('function searchIsLocked()'), /state\.tab !== 'fields'/, '只在字段比较页可输入');
+  // 渲染路径接线：页签切换 → renderContent → 同步只读状态
+  assert.match(bodyOf('function renderContent()'), /syncSearchBoxLock\(\);/, 'renderContent 应同步只读状态');
+  // 输入事件兜底（即便有程序化 input 也不生效）
+  assert.match(bodyOf("document.getElementById('search').addEventListener('input'", 400),
+    /if \(searchIsLocked\(\)\) return;/, 'input 处理器应兜底拒绝只读态输入');
+
+  // hover 用原生 title（锁定期间替换、解锁后恢复）；toast 只在点击（和 / 快捷键）时出现
+  assert.match(sync, /el\.title = t\('searchLockedHint'\);/, '锁定时把 title 换成提示文案（常规 hover 提示）');
+  assert.match(sync, /el\.title = SEARCH_TITLE_UNLOCKED;/, '解锁时恢复原 title');
+  const searchWiringStart = APP.indexOf("document.getElementById('search').addEventListener('input'");
+  assert.notEqual(searchWiringStart, -1, '未找到搜索框事件接线');
+  const searchWiring = APP.slice(searchWiringStart, searchWiringStart + 600);
+  assert.equal(/mouseenter|mouseleave/.test(searchWiring), false, '搜索框不再用 hover 事件弹 toast');
+  assert.equal(/SEARCH_LOCK_TIP_SHOWN/.test(APP), false, '不再保留 hover 去重标记');
+  const wireStart = APP.indexOf("document.getElementById('search').addEventListener('click', notifySearchLocked);");
+  assert.notEqual(wireStart, -1, '点击应触发 toast');
+  const notify = bodyOf('function notifySearchLocked()');
+  assert.match(notify, /if \(!searchIsLocked\(\)\) return;/, '只在只读态提示');
+  assert.match(notify, /showToast\(t\('searchLockedHint'\)\)/, '使用 toast 展示文案');
+
+  // 「/」快捷键在只读态也给出提示
+  assert.match(APP, /if \(e\.key === '\/'\) \{ e\.preventDefault\(\); const s = document\.getElementById\('search'\); if \(s\) s\.focus\(\); notifySearchLocked\(\); return; \}/,
+    '/ 快捷键也应提示');
+
+  // 样式：禁用手型 + 弱化底色/文字
+  const css = HTML.slice(HTML.indexOf('.toolbar input[type="search"].is-locked'), HTML.indexOf('.toolbar select {'));
+  assert.match(css, /cursor: not-allowed;/, '禁用手型');
+  assert.match(css, /background: var\(--surface-2\);/, '弱化底色');
+  assert.match(css, /color: var\(--muted\);/, '弱化文字');
+
+  ['zh-CN', 'zh-HK', 'en'].forEach(function (lang) {
+    assert.equal(typeof I18N[lang].searchLockedHint, 'string', lang + '.searchLockedHint 缺失');
+    assert.ok(I18N[lang].searchLockedHint.length > 0, lang + '.searchLockedHint 不应为空');
+  });
+  // 文案要引导到「表头级别搜索/筛选」
+  assert.match(I18N['zh-CN'].searchLockedHint, /表头级别搜索或筛选/, '中文文案应提示可用表头级搜索/筛选');
+  assert.match(I18N['zh-HK'].searchLockedHint, /表頭級別搜尋或篩選/, '繁中文案应提示可用表头级搜索/筛选');
+  assert.match(I18N.en.searchLockedHint, /header search \/ filter/, '英文文案应提示可用表头级搜索/筛选');
+});

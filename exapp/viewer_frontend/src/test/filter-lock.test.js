@@ -67,11 +67,13 @@ test('锁定 = 切 item 不复位：复位块只在未锁定分支里', () => {
   assert.match(mode, /state\.colFilter = \{ channel: 'ALL'/, '未锁定分支仍要整套复位列过滤');
   assert.match(mode, /state\.specialFilter = \{ eo: 'ALL', ao: 'ALL' \};/, '未锁定分支仍要复位特殊值过滤');
   assert.match(mode, /state\.search = '';/, '未锁定分支仍要清搜索词');
+  assert.match(mode, /state\.msgFilter = \{\};/, '未锁定分支也要复位消息类列头过滤');
   // selectItem 不得再自行复位过滤（否则锁定失效）。
   const sel = bodyOf('async function selectItem(id) {', 900);
   assert.match(sel, /notifyLockDrop\(applyItemFilterMode\(\)\);/, 'selectItem 应统一走 applyItemFilterMode()');
   assert.equal(/state\.colFilter = \{/.test(sel), false, 'selectItem 不应再自行重建 colFilter');
   assert.equal(/state\.channel = 'ALL';/.test(sel), false, 'selectItem 不应再自行复位渠道');
+  assert.equal(/state\.msgFilter = \{\};/.test(sel), false, 'selectItem 不应再无条件清空 msgFilter（锁定时就丢了）');
   // 多文件模式必须先取回 item，再做可应用性判定（否则拿不到该 item 的渠道）。
   assert.match(sel, /if \(isMultiMode\(\)\) await ensureItemLoaded\(id\);\s*\n\s*notifyLockDrop/, '应先 hydrate 再判定');
 });
@@ -100,8 +102,8 @@ test('锁定一个空集合会自动解除（避免「已锁定 0 项」）', ()
   // 点击接线
   assert.match(bodyOf("document.getElementById('filterChips').addEventListener", 400),
     /if \(e\.target\.closest\('\[data-lock-filters\]'\)\) \{ toggleFilterLock\(\); return; \}/, '应处理锁定按钮的点击');
-  // 快捷键 L
-  assert.match(bodyOf("if ((e.key === 'l' || e.key === 'L')", 300), /toggleFilterLock\(\)/, 'L 应切换锁定');
+  // 快捷键 L（任何页签都可用）
+  assert.match(bodyOf("if (e.key === 'l' || e.key === 'L')", 300), /toggleFilterLock\(\)/, 'L 应切换锁定');
 });
 
 test('锁定按钮的数字 = 当前 tab 可见的锁定标签数（不会「已锁定 1 却 0 个标签」）', () => {
@@ -111,34 +113,41 @@ test('锁定按钮的数字 = 当前 tab 可见的锁定标签数（不会「已
   assert.equal(/lockFiltersOn'\)\) \+ ' ' \+ lockCount/.test(chips), false,
     '不得再用锁定总数：列头过滤在消息类 tab 没有对应标签，会出现「已锁定 N 但 0 个标签」');
   // 已锁定但在本 tab 没有可见的锁定标签 → 不渲染按钮（宁可不显示，也不显示一个对不上的数字）
-  assert.match(chips, /\(locked \? shown > 0 : \(state\.tab === 'fields' && lockCount > 0\)\)/,
-    '按钮出现条件应与可见锁定标签数挂钩');
+  assert.match(chips, /\(locked \? shown > 0 : lockCount > 0\)/,
+    '按钮出现条件：已锁定看可见数，未锁定看可锁总数（含消息类页签）');
 
-  const vis = bodyOf('function lockedVisibleCount() {', 640);
+  const vis = bodyOf('function lockedVisibleCount() {', 900);
   assert.match(vis, /if \(state\.tab === 'fields'\) return ACTIVE_FILTERS\.length;/, '字段比较 tab：锁定的就是当前这组过滤');
-  // 工具栏搜索只作用于「字段比较」页签，其它页签没有搜索 chip → 只统计共享的渠道 / 来源渠道两项
+  // 工具栏搜索只作用于「字段比较」页签，其它页签没有搜索 chip → 只统计共享的渠道 / 来源渠道 + 该表列头过滤
   ['state.channel !== ', 'state.source'].forEach(function (k) {
     assert.ok(vis.indexOf(k) !== -1, '消息类 tab 应统计共享作用域项：' + k);
   });
   assert.equal(/state\.search/.test(vis), false, '搜索只属于字段比较页，非字段页签不应计入可见锁定数');
-  assert.equal(/msgFilter/.test(vis), false, 'msgFilter 从不锁定，不应计入可见锁定数');
+  assert.match(vis, /n \+= msgFilterKeys\(\)\.length;/, '消息类页签的列头过滤也计入可见锁定数');
   // 前提：字段 tab 的可见标签与锁定键同源（都用 state.tab === 'fields' 分支）
   assert.match(bodyOf('function activeFilters() {', 3000), /if \(state\.tab === 'fields'\) \{/,
     'activeFilters 的字段过滤标签只在 fields tab 产生，因此 ACTIVE_FILTERS.length 才能直接当锁定项数');
 });
 
-test('快捷键 L 仅在「字段比较」tab 生效（其他 tab 按下去既无标签也无按钮）', () => {
-  assert.match(bodyOf("if ((e.key === 'l' || e.key === 'L')", 200), /&& state\.tab === 'fields'/,
-    'L 应只在字段比较 tab 生效');
+test('快捷键 L 在任何 tab 都生效（无过滤时内部直接返回）', () => {
+  assert.match(bodyOf("if (e.key === 'l' || e.key === 'L')", 200), /toggleFilterLock\(\)/,
+    'L 应切锁定，不限定页签');
+  assert.equal(/state\.tab === 'fields'/.test(bodyOf("if (e.key === 'l' || e.key === 'L')", 200)), false,
+    '不再限定字段比较页（消息类页签也能锁定）');
 });
 
-test('锁定范围：字段比较的过滤都算，消息列过滤与侧栏 item 过滤不算', () => {
-  const keys = bodyOf('function lockedFilterKeys() {', 900);
+test('锁定范围：字段比较页锁字段过滤，消息类页锁该表列头过滤，侧栏 item 过滤不锁', () => {
+  const keys = bodyOf('function lockedFilterKeys() {', 1400);
   ['channel', 'source', 'search', 'colFilter', 'specialFilter'].forEach(function (k) {
     assert.ok(keys.indexOf(k) !== -1, '锁定的过滤项应包含 ' + k);
   });
-  assert.equal(/msgFilter/.test(keys), false, '消息类列过滤不参与锁定（切 tab 本就清零）');
+  // 消息类页签：msgFilter 参与锁定（切 item 时保留，切 tab 时由 tab 点击处理清空）
+  assert.match(keys, /msgFilterKeys\(\)\.forEach/, '消息类页签应通过 msgFilterKeys() 纳入锁定范围');
+  assert.match(keys, /state\.tab === 'fields'/, '按当前页签区分两套过滤口径');
   assert.equal(/itemFilter|itemSearch|itemPlatforms/.test(keys), false, '侧栏 item 过滤器不参与锁定（否则把自己锁死在列表里）');
+  // tab 点击仍会清空 msgFilter（每张表一套，跟表走）
+  assert.match(bodyOf("document.getElementById('tabs').addEventListener", 900), /state\.msgFilter = \{\};/,
+    '切选项卡时应清空 msgFilter（切 tab 自动清除）');
 });
 
 test('页脚常驻提示 + 空表提示（0 条 ≠ 过滤不可应用）', () => {
