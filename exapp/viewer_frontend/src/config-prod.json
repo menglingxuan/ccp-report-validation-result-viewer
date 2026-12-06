@@ -33,6 +33,7 @@
   },
   "features": {
     "warnings": false,
+    "healthDist": true,
     "uncomparedXpath": false,
     "uncomparedItems": true,
     "uncomparedCsv": false,

@@ -1345,6 +1345,14 @@
     .chart-bar-row { margin: 8px 0; }
     .chart-bar-label { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
     .chart-bar-label b { color: var(--text); font-family: var(--mono); }
+    /* 「各 item 失败情况」行：左侧 item id，右侧 A/B/C（失败/字段总数/通过率%） */
+    .hp-item-row .chart-bar-label { gap: 10px; }
+    .hp-item-row .chart-bar-label .mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .hp-item-val { flex: 0 0 auto; font-family: var(--mono); font-variant-numeric: tabular-nums; color: var(--text); white-space: nowrap; }
+    .hp-item-rate { color: var(--muted); font-weight: 400; }
+    .hp-item-rate.full { color: var(--pass); font-weight: 700; }
+    .hp-item-meta { margin-top: 8px; font-size: 11px; color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
+    .health-fold .hf-count { font-family: var(--mono); font-size: 11px; color: var(--muted); background: var(--hover); border-radius: 999px; padding: 1px 8px; }
     .chart-bar { height: 10px; background: var(--bar-bg); border-radius: 999px; overflow: hidden; }
     .chart-bar-fill { height: 100%; border-radius: 999px; }
     .chart-bar-fill.pass { background: var(--pass); }
@@ -1570,6 +1578,41 @@
     /* 健康总览日期栏 */
     .health-datebar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; font-size: 13px; color: var(--muted); }
     .health-datebar select { padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); font-size: 13px; outline: none; cursor: pointer; }
+
+    /* 健康总览统计进度条（仅运行中显示）：阶段文案 + 真实百分比 + 流动动画。
+       数据量大时（多文件模式要拉全部 item、或统计几十万字段）这条是唯一的「还在跑」信号，
+       因此做得比普通细线更显眼：8px 高、accent→pass 渐变、左侧旋转指示器。 */
+    .health-progress {
+      margin-bottom: 14px; padding: 10px 12px;
+      border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2);
+    }
+    .health-progress[hidden] { display: none; }
+    .hp-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; font-size: 12px; color: var(--text); }
+    .hp-label { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; min-width: 0; }
+    .hp-spin {
+      flex: 0 0 auto; width: 11px; height: 11px; border-radius: 50%;
+      border: 2px solid var(--border); border-top-color: var(--accent);
+      animation: hp-spin .8s linear infinite;
+    }
+    .hp-pct { flex: 0 0 auto; font-family: var(--mono); font-variant-numeric: tabular-nums; font-weight: 700; color: var(--accent); }
+    .hp-track { position: relative; height: 8px; border-radius: 999px; background: var(--bar-bg); overflow: hidden; }
+    .hp-bar {
+      height: 100%; width: 0; border-radius: 999px;
+      background: linear-gradient(90deg, var(--accent), var(--pass));
+      transition: width .18s ease-out;
+    }
+    /* 还没有真实数字时：一条 35% 宽的色带循环滑动，明确表达「在跑，只是总量未知」。 */
+    .hp-bar.indeterminate { width: 35%; animation: hp-slide 1.1s ease-in-out infinite; }
+    @keyframes hp-spin { to { transform: rotate(360deg); } }
+    @keyframes hp-slide {
+      0%   { transform: translateX(-100%); }
+      100% { transform: translateX(320%); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .hp-spin { animation: none; }
+      .hp-bar { transition: none; }
+      .hp-bar.indeterminate { animation: none; width: 100%; opacity: .6; }
+    }
 
     /* 可访问性：键盘焦点圈 */
     :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

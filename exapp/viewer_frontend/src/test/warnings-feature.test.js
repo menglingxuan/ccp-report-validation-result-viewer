@@ -27,7 +27,7 @@ const CONFIG_PROD = JSON.parse(read('config-prod.json'));
 const DOCS_CONFIG = read('docs/CONFIG.md');
 
 test('默认值与配置读取：warnings 走 features 开关，prod 关、其它开', () => {
-  assert.match(APP, /warnings: true,\r?\n\s+uncomparedXpath: true/, 'APP_FEATURES 默认应含 warnings: true');
+  assert.match(APP, /warnings: true,\s*\r?\n\s*\/\/[^\n]*\r?\n\s*healthDist: true,/, 'APP_FEATURES 默认应含 warnings: true 与 healthDist: true');
   assert.match(APP, /warnings: flag\('warnings'\)/, '加载配置时应读 features.warnings');
   assert.equal(CONFIG.features.warnings, true, 'config.json 默认开');
   assert.equal(CONFIG_DEV.features.warnings, true, 'dev 默认开');
@@ -35,12 +35,12 @@ test('默认值与配置读取：warnings 走 features 开关，prod 关、其�
   assert.equal(CONFIG_PROD.features.warnings, false, 'prod 默认关');
   assert.equal(SCHEMA.properties.features.properties.warnings.type, 'boolean', 'schema 应声明 warnings');
   const helpText = JSON.stringify(HELP);
-  assert.equal((helpText.match(/23 个功能开关|23 個功能開關|23 feature flags/g) || []).length, 3, '三语文案应为 23 个开关');
+  assert.equal((helpText.match(/24 个功能开关|24 個功能開關|24 feature flags/g) || []).length, 3, '三语文案应为 24 个开关');
   assert.equal((helpText.match(/warnings（警告統計|warnings（警告统计|warnings \(warning stats/g) || []).length, 3, '三语文案应列出 warnings');
-  assert.equal((helpText.match(/22 个功能开关|22 個功能開關|22 feature flags/g) || []).length, 0, '不应残留 22 个开关');
-  assert.match(DOCS_CONFIG, /## 6\. `features`（23 项，布尔）/, 'CONFIG.md 应更新为 23 项');
+  assert.equal((helpText.match(/23 个功能开关|23 個功能開關|23 feature flags/g) || []).length, 0, '不应残留 23 个开关');
+  assert.match(DOCS_CONFIG, /## 6\. `features`（24 项，布尔）/, 'CONFIG.md 应更新为 24 项');
   assert.match(DOCS_CONFIG, /`warnings`（\*\*警告相关整体开关\*\*/, 'CONFIG.md 应说明 warnings 开关');
-  assert.match(DOCS_CONFIG, /\| `features` \| 对象 \| 23 个功能开关 \|/, 'CONFIG.md 功能开关计数应为 23');
+  assert.match(DOCS_CONFIG, /\| `features` \| 对象 \| 24 个功能开关 \|/, 'CONFIG.md 功能开关计数应为 24');
 });
 
 test('门禁：页签 / 统计 / 筛选 / 圆点 / 健康总览 / 忽略配置都读 warningsEnabled()', () => {
@@ -56,8 +56,27 @@ test('门禁：页签 / 统计 / 筛选 / 圆点 / 健康总览 / 忽略配置�
   assert.match(APP, /\(p\.st === 'WARN' && warningsEnabled\(\)\)/, '深链接 st=WARN 应受控');
   assert.match(APP, /if \(kind === 'warnings' && !warningsEnabled\(\)\) return 0;/, '字段警告圆点应受控');
   assert.match(APP, /warningsEnabled\(\) \? '<div class="health-card">/, '健康总览警告卡应受控');
-  assert.match(APP, /warningsEnabled\(\) \? renderHealthAggTable\('warn'/, '健康总览警告分布表应受控');
+  assert.match(APP, /\(\(warningsEnabled\(\) && APP_FEATURES\.healthDist\) \? renderHealthAggTable\('warn'/, '健康总览警告分布表应受控');
   assert.match(APP, /return warningsEnabled\(\) \? defs : defs\.filter\(function \(kv\) \{ return kv\[0\] !== 'warn'; \}\);/, '忽略配置窗口的警告页签应受控');
+});
+
+test('分布表开关：一个 features.healthDist 同时控制「错误分布」与「警告分布」两张表', () => {
+  // 默认值 + 配置读取
+  assert.match(APP, /healthDist: true,/, 'APP_FEATURES 默认应含 healthDist: true');
+  assert.match(APP, /healthDist: flag\('healthDist'\)/, '加载配置时应读 features.healthDist');
+  ['config.json', 'config-dev.json', 'config-test.json', 'config-prod.json'].forEach((f) => {
+    const cfg = JSON.parse(read(f));
+    assert.equal(cfg.features.healthDist, true, f + ' 应显式声明 healthDist: true（默认行为不变）');
+  });
+  assert.equal(SCHEMA.properties.features.properties.healthDist.type, 'boolean', 'schema 应声明 healthDist');
+  // 渲染门禁：两张表都读同一个开关
+  assert.match(APP, /\(APP_FEATURES\.healthDist \? renderHealthAggTable\('err'/, '错误分布表应受 healthDist 控制');
+  assert.match(APP, /\(\(warningsEnabled\(\) && APP_FEATURES\.healthDist\) \? renderHealthAggTable\('warn'/, '警告分布表应受 healthDist 与 warnings 双重控制');
+  // 不要留下两个旧的双开关键
+  const all = APP + JSON.stringify(HELP) + read('docs/CONFIG.md') + JSON.stringify(SCHEMA);
+  assert.equal(/healthErrDist|healthWarnDist/.test(all), false, '不应残留 healthErrDist / healthWarnDist');
+  assert.match(JSON.stringify(HELP), /healthDist/, '帮助文案应列出 healthDist');
+  assert.match(read('docs/CONFIG.md'), /`healthDist`（健康总览末尾\*\*两张\*\*折叠表/, 'CONFIG.md 应说明一个开关管两张表');
 });
 
 test('行为：关闭后字段警告计数为 0，错误计数不受影响（数据未被修改）', () => {

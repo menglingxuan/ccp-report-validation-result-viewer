@@ -1375,6 +1375,54 @@ export function computeHealthPure(items, date, channel, ignoreConfig) {
   return { items: list, perItem: perItem, total: total, passed: passed, failed: failed, warnings: warnings, errors: errors, rate: rate, errAgg: errAgg, warnAgg: warnAgg };
 }
 
+/* ---------- 健康总览分块计算（为大数据提供进度回报） ----------
+ * computeHealthPure 对每个 item 的累计互不依赖（只是求和 + 拼接），所以可以按块算完再合并，
+ * 结果与「整批一次算」**逐字段完全相同**（有测试断言），从而能在大数据量下按块回报进度，
+ * 既让界面能显示真实百分比，也能让主线程分块让步（同步回退路径）。 */
+
+// 单块 item 数：Worker 回报频率 / 主线程让步频率的折中（越小进度越细，但通信/让步次数越多）。
+export const HEALTH_CHUNK_SIZE = 250;
+
+/** 合并两块 computeHealthPure 的结果（不修改入参）。 */
+export function mergeHealthResults(a, b) {
+  if (!a) return b;
+  if (!b) return a;
+  const errAgg = Object.assign({}, a.errAgg || {});
+  Object.keys(b.errAgg || {}).forEach(function (k) { errAgg[k] = (errAgg[k] || 0) + b.errAgg[k]; });
+  const warnAgg = Object.assign({}, a.warnAgg || {});
+  Object.keys(b.warnAgg || {}).forEach(function (k) { warnAgg[k] = (warnAgg[k] || 0) + b.warnAgg[k]; });
+  const total = a.total + b.total;
+  const passed = a.passed + b.passed;
+  const failed = a.failed + b.failed;
+  return {
+    items: (a.items || []).concat(b.items || []),
+    perItem: (a.perItem || []).concat(b.perItem || []),
+    total: total, passed: passed, failed: failed,
+    warnings: a.warnings + b.warnings,
+    errors: a.errors + b.errors,
+    rate: total ? Math.round(passed / total * 100) : 0,
+    errAgg: errAgg, warnAgg: warnAgg,
+  };
+}
+
+/**
+ * 分块计算健康总览，逐块回报进度。
+ * @param {number} [chunkSize] 覆盖默认块大小（测试用小块验证合并等价性）
+ * @param {(done:number,total:number)=>void} [onProgress] 每块结束后调用
+ */
+export function computeHealthChunked(items, date, channel, ignoreConfig, onProgress, chunkSize) {
+  const list = items || [];
+  const size = (typeof chunkSize === 'number' && chunkSize > 0) ? Math.floor(chunkSize) : HEALTH_CHUNK_SIZE;
+  if (!list.length) return computeHealthPure(list, date, channel, ignoreConfig);
+  let acc = null;
+  for (let i = 0; i < list.length; i += size) {
+    const part = computeHealthPure(list.slice(i, i + size), date, channel, ignoreConfig);
+    acc = acc ? mergeHealthResults(acc, part) : part;
+    if (onProgress) onProgress(Math.min(list.length, i + size), list.length);
+  }
+  return acc;
+}
+
 /* ---------- item 级统计摘要（侧栏卡片 / 多文件清单 summary，唯一口径） ---------- */
 // 唯一口径：字段只统计**启用渠道**（channels[].enabled）；消息 / 日志按作用域过滤
 // （item 级恒在作用域内，渠道级必须已启用）。

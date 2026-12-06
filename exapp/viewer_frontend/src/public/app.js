@@ -22,7 +22,8 @@
       specialValueMatch, sortValue, flatFields, diffSegments,
       groupedToFlat, normalizeIgnoreConfig, msgIgnoreKey, flatToGrouped, parseIgnoreImport, applyIgnoreImport,
       listIgnoreEntries, countIgnoredByKey, removeIgnoreKeys,
-      computeHealthPure, globalSearchPure,
+      // 健康总览：整批计算 + 分块合并（大数据时按块回报进度 / 主线程分块让步）。
+      computeHealthPure, mergeHealthResults, HEALTH_CHUNK_SIZE, globalSearchPure,
       normalizeDescriptionEx, parseMarkdownTable, inlineMarkdown, filterTableRows, sortTableRows, paginateRows, cycleSort,
       filterRowsByRules, FILTER_EMPTY,
       descExToolsVisible, pageItems, fitColWidths,
@@ -111,6 +112,8 @@
       // 「警告」相关整体开关（顶栏统计 / 警告页签 / 状态筛选 / 卡片提示 / 字段圆点）。
       // 未配置时按 runType 取默认：dev/test 开、prod 关。
       warnings: true,
+      // 健康总览末尾两张「分布（类型 × 渠道）」表（错误 / 警告）的显隐：一个开关控住两张。
+      healthDist: true,
       uncomparedXpath: true, uncomparedItems: true, uncomparedCsv: true, logs: true,
       conversionRule: true, validationRule: true,
       excelMapping: true,
@@ -210,6 +213,7 @@
         const flag = function (k) { return f[k] !== undefined ? !!f[k] : verbose; };
         APP_FEATURES = {
           warnings: flag('warnings'),
+          healthDist: flag('healthDist'),
           uncomparedXpath: flag('uncomparedXpath'),
           uncomparedItems: flag('uncomparedItems'),
           uncomparedCsv: flag('uncomparedCsv'),
@@ -479,13 +483,40 @@
       const full = await loadItemFile(tradeId);
       if (full) { full.__loaded = true; DATA.items[idx] = full; }
     }
-    async function ensureAllLoaded() {
+    // 「加载全部 item 文件」的**单飞**状态：启动期 preloadAllItems() 与健康总览会同时需要它，
+    // 若不合并会产生重复请求（同一文件拉两遍），进度数字也会来回跳。
+    // onProgress 收到 { done, total }（本次需要加载的 item 数），供进度条显示。
+    let ENSURE_ALL = null; // { promise, done, total, listeners: [] }
+    async function ensureAllLoaded(onProgress) {
       if (!isMultiMode()) return;
       const stubs = DATA.items.filter(function (i) { return !i.__loaded; });
-      const BATCH = 8;
-      for (let i = 0; i < stubs.length; i += BATCH) {
-        await Promise.all(stubs.slice(i, i + BATCH).map(function (stub) { return ensureItemLoaded(stub.tradeId); }));
+      if (ENSURE_ALL) {
+        if (onProgress) {
+          ENSURE_ALL.listeners.push(onProgress);
+          try { onProgress({ done: ENSURE_ALL.done, total: ENSURE_ALL.total }); } catch (e) {}
+        }
+        return ENSURE_ALL.promise;
       }
+      if (!stubs.length) return;
+      const st = { done: 0, total: stubs.length, listeners: onProgress ? [onProgress] : [], promise: null };
+      const emit = function () {
+        st.listeners.forEach(function (fn) { try { fn({ done: st.done, total: st.total }); } catch (e) {} });
+      };
+      ENSURE_ALL = st;
+      if (onProgress) { try { onProgress({ done: 0, total: st.total }); } catch (e) {} }
+      st.promise = (async function () {
+        const BATCH = 8;
+        try {
+          for (let i = 0; i < stubs.length; i += BATCH) {
+            await Promise.all(stubs.slice(i, i + BATCH).map(function (stub) { return ensureItemLoaded(stub.tradeId); }));
+            st.done = Math.min(stubs.length, i + BATCH);
+            emit();
+          }
+        } finally {
+          ENSURE_ALL = null;
+        }
+      })();
+      return st.promise;
     }
     // 后台渐进加载所有 item 文件（不阻塞首屏渲染）。
     function preloadAllItems() { ensureAllLoaded(); }
@@ -6336,8 +6367,21 @@ export function parseHash(raw) {
     }
 
     /* ---------- 健康总览（跨全部 item，支持按报告日期；纯计算在 core.js / Worker） ---------- */
-    function computeHealthSync(date, channel) {
-      return computeHealthPure(DATA.items, date, channel, IGNORE_CONFIG);
+    // 同步回退（Worker 不可用 / 超时）：主线程分块算，**每块让出一帧**。
+    // 否则长任务占满主线程，进度条会和整个界面一起卡在 0%（看起来就像死掉）。
+    async function computeHealthSync(date, channel, onProgress) {
+      const items = DATA.items || [];
+      if (!items.length) return computeHealthPure(items, date, channel, IGNORE_CONFIG);
+      let acc = null;
+      for (let i = 0; i < items.length; i += HEALTH_CHUNK_SIZE) {
+        const part = computeHealthPure(items.slice(i, i + HEALTH_CHUNK_SIZE), date, channel, IGNORE_CONFIG);
+        acc = acc ? mergeHealthResults(acc, part) : part;
+        if (onProgress) {
+          try { onProgress({ phase: 'calc', done: Math.min(items.length, i + HEALTH_CHUNK_SIZE), total: items.length }); } catch (e) {}
+        }
+        await new Promise(function (r) { setTimeout(r, 0); });
+      }
+      return acc;
     }
 
     let WORKER = null;
@@ -6347,10 +6391,18 @@ export function parseHash(raw) {
       if (WORKER) return WORKER;
       try {
         WORKER = new Worker('./worker.js', { type: 'module' });
+        // 新实例：Worker 侧的 items 缓存是空的，必须让下一次调用重发数据。
+        WORKER_INSTANCE++;
         WORKER.onmessage = function (e) {
           const d = e.data || {};
           const cb = WORKER_PENDING.get(d.id);
           if (!cb) return;
+          // 进度消息：不结算这次调用，只把进度交给调用方并重置「无进度超时」。
+          if (d.progress) {
+            if (cb.touch) cb.touch();
+            if (cb.onProgress) { try { cb.onProgress(d.progress); } catch (err) {} }
+            return;
+          }
           WORKER_PENDING.delete(d.id);
           if (d.ok) cb.resolve(d.result); else cb.reject(new Error(d.error || 'worker error'));
         };
@@ -6363,28 +6415,65 @@ export function parseHash(raw) {
       } catch (e) { WORKER = null; }
       return WORKER;
     }
-    function workerCall(type, payload, timeoutMs) {
+    function workerCall(type, payload, timeoutMs, onProgress) {
       const w = getWorker();
       if (!w) return Promise.reject(new Error('worker unavailable'));
       const id = ++WORKER_CALL_ID;
       return new Promise(function (resolve, reject) {
-        const timer = setTimeout(function () {
-          WORKER_PENDING.delete(id);
-          reject(new Error('worker timeout'));
-        }, timeoutMs || 4000);
+        let timer = null;
+        // 超时是「**无进度**超时」而不是总耗时上限：每收到一条 progress 就重置。
+        // 否则大数据量下（总耗时可能几十秒）会被固定超时误杀，白跑一次计算、还退到主线程再算一遍。
+        const arm = function () {
+          clearTimeout(timer);
+          timer = setTimeout(function () {
+            WORKER_PENDING.delete(id);
+            reject(new Error('worker timeout'));
+          }, timeoutMs || 4000);
+        };
         WORKER_PENDING.set(id, {
+          onProgress: onProgress,
+          touch: arm,
           resolve: function (v) { clearTimeout(timer); resolve(v); },
           reject: function (e) { clearTimeout(timer); reject(e); },
         });
+        arm();
         w.postMessage({ id: id, type: type, payload: payload });
       });
     }
-    async function computeHealthWorker(date, channel) {
-      if (isMultiMode()) await ensureAllLoaded();
+    // 把 items 送进 Worker 需要**结构化克隆整份数据**（大数据下可达数十 MB / 几百 ms）。
+    // 只有「数据数组换了 / 懒加载补齐了新 item / 忽略配置变了 / Worker 重建过」时才重发；
+    // 单纯切报告日期或渠道时复用 Worker 里那份，切筛选不再卡一大下。
+    let WORKER_INSTANCE = 0;
+    const HEALTH_SENT = { itemsRef: null, loaded: -1, ignoreEtag: '', instance: -1 };
+    function loadedItemCount() {
+      if (!isMultiMode()) return -1;
+      let n = 0;
+      DATA.items.forEach(function (it) { if (it.__loaded) n++; });
+      return n;
+    }
+    async function computeHealthWorker(date, channel, onProgress) {
+      const notify = function (p) { if (onProgress) { try { onProgress(p); } catch (e) {} } };
+      // 多文件模式：先把 item 文件拉全（分块上报进度），再交给 Worker 分块统计。
+      if (isMultiMode()) await ensureAllLoaded(function (pg) { notify({ phase: 'load', done: pg.done, total: pg.total }); });
+      const loaded = loadedItemCount();
+      const etag = IGNORE_ETAG || '';
+      const sameInput = HEALTH_SENT.itemsRef === DATA.items
+        && HEALTH_SENT.loaded === loaded
+        && HEALTH_SENT.ignoreEtag === etag
+        && HEALTH_SENT.instance === WORKER_INSTANCE;
+      const payload = { date: date, channel: channel, ignoreConfig: IGNORE_CONFIG };
+      if (!sameInput) payload.items = DATA.items;
       try {
-        return await workerCall('health', { items: DATA.items, date: date, channel: channel, ignoreConfig: IGNORE_CONFIG });
+        const result = await workerCall('health', payload, 8000, notify);
+        HEALTH_SENT.itemsRef = DATA.items;
+        HEALTH_SENT.loaded = loaded;
+        HEALTH_SENT.ignoreEtag = etag;
+        HEALTH_SENT.instance = WORKER_INSTANCE;
+        return result;
       } catch (e) {
-        return computeHealthSync(date, channel);
+        // Worker 不可用 / 无进度超时：退到主线程分块算（下次调用会重新把 items 送过去）。
+        HEALTH_SENT.instance = -1;
+        return computeHealthSync(date, channel, notify);
       }
     }
     let HEALTH_DATE = 'ALL';
@@ -6407,9 +6496,15 @@ export function parseHash(raw) {
     }
     function healthPagerHTML(kind, pages, page) {
       if (pages <= 1) return '';
+      // 页码采用**窗口化**（复用 pageItems）：一万个 item 时页数可达三位数，
+      // 原实现把所有页码按钮全渲染出来（每个都带 data-hpage），既占 DOM 又拖慢重绘。
       let html = '<div class="health-pager">';
       html += '<button class="pg" data-hpage="' + (page - 1) + '" data-kind="' + kind + '"' + (page <= 1 ? ' disabled' : '') + '>‹</button>';
-      for (let i = 1; i <= pages; i++) html += '<button class="pg' + (i === page ? ' cur' : '') + '" data-hpage="' + i + '" data-kind="' + kind + '">' + i + '</button>';
+      pageItems(page, pages).forEach(function (it) {
+        html += it === null
+          ? '<span class="pg-gap">…</span>'
+          : '<button class="pg' + (it === page ? ' cur' : '') + '" data-hpage="' + it + '" data-kind="' + kind + '">' + it + '</button>';
+      });
       html += '<button class="pg" data-hpage="' + (page + 1) + '" data-kind="' + kind + '"' + (page >= pages ? ' disabled' : '') + '>›</button>';
       html += '<span class="pg-info">' + page + '/' + pages + '</span></div>';
       return html;
@@ -6450,15 +6545,22 @@ export function parseHash(raw) {
     function healthChartsHTML(h, channel) {
       const chStats = {};
       h.items.forEach(function (it) {
-        (it.channels || []).forEach(function (ch) {
+        // 口径必须与 computeHealthPure / 字段表 / 侧栏卡片 / 统计卡完全一致：**只算启用渠道**
+        // （channels[].enabled，缺省启用）。此前这里直接遍历 `it.channels`，把被禁用的渠道也算了进来，
+        // 于是「渠道失败数之和」会大于头部的失败总数（样例数据 258 vs 186），与
+        // 「启用口径单点化」的约定相矛盾；counts 一旦对不上，读者只会怀疑统计坏了。
+        enabledChannelsOf(it).forEach(function (entry) {
+          const ch = entry.ch;
           if (channel && channel !== 'ALL' && ch.name !== channel) return;
           const st = chStats[ch.name] || (chStats[ch.name] = { total: 0, passed: 0, failed: 0 });
           (ch.sources || []).forEach(function (s) { (s.fields || []).forEach(function (fd) { st.total++; fd.result === 'PASSED' ? st.passed++ : st.failed++; }); });
         });
       });
-      const chList = CHANNELS.filter(function (c) { return chStats[c.name]; }).map(function (c) {
-        const s = chStats[c.name];
-        return { name: c.name, total: s.total, passed: s.passed, failed: s.failed, rate: s.total ? Math.round(s.passed / s.total * 100) : 0 };
+      // 渠道清单**由数据得出**（而不是写死的 CHANNELS 三项）：数据里出现其它渠道名时也能出现在图表里，
+      // 顺序取首次出现顺序（即 item.channels 的声明顺序）。
+      const chList = Object.keys(chStats).map(function (name) {
+        const s = chStats[name];
+        return { name: name, total: s.total, passed: s.passed, failed: s.failed, rate: s.total ? Math.round(s.passed / s.total * 100) : 0 };
       });
       const ring = '<div class="chart-ring" style="background:conic-gradient(var(--pass) ' + h.rate + '%, var(--bar-bg) ' + h.rate + '% 100%)"><div class="chart-ring-val">' + h.rate + '%</div></div>';
       const rateBars = chList.map(function (c) {
@@ -6476,30 +6578,129 @@ export function parseHash(raw) {
         '<div class="chart-card"><div class="chart-title">' + t('chartFailDist') + '</div>' + (failBars || '<div class="empty">无失败</div>') + '</div>';
     }
     function renderHealthPerItem(h) {
-      const entries = h.perItem.slice().sort(function (a, b) { return b.failed - a.failed; });
+      // 按失败数降序（最该看的排在最前），并把很长的列表分页：每页 30 条，页码窗口化。
+      // **过滤掉 total === 0 的 item**：按渠道筛选后，没有该渠道的 item 在作用域内一个字段都没有，
+      // 列出来只是一堆「0/0 · 0%」噪声（样例数据筛 JSFA 时会多出 6 行这种空行）。
+      const entries = h.perItem.filter(function (p) { return p.total > 0; })
+        .sort(function (a, b) { return b.failed - a.failed; });
       const pages = Math.max(1, Math.ceil(entries.length / HEALTH_PERITEM_PAGE_SIZE));
       if (HEALTH_PAGE.peritem > pages) HEALTH_PAGE.peritem = pages;
       const start = (HEALTH_PAGE.peritem - 1) * HEALTH_PERITEM_PAGE_SIZE;
       const pageRows = entries.slice(start, start + HEALTH_PERITEM_PAGE_SIZE);
       const collapsed = HEALTH_COLLAPSED.peritem;
-      let html = '<button class="health-fold" data-fold="peritem">' + t('healthPerItem') + ' <span class="chev">' + (collapsed ? '▸' : '▾') + '</span></button>';
+      // 标题带上总数：item 多时用户一眼能看到「一共多少个」，不用翻页去数。
+      let html = '<button class="health-fold" data-fold="peritem">' + t('healthPerItem') +
+        (entries.length ? ' <span class="hf-count">' + entries.length + '</span>' : '') +
+        ' <span class="chev">' + (collapsed ? '▸' : '▾') + '</span></button>';
       if (!collapsed) {
+        // 每行：item id + **A/B/C 格式**的统计（失败 / 字段总数 / 通过率%），条长 = 通过率。
+        // 与侧栏头部 `通过/失败/通过率` 一致：三个数用斜杠连成一段，不再分成两个数值块。
         const rows = pageRows.map(function (p) {
-          return '<div class="chart-bar-row"><div class="chart-bar-label"><span class="mono">' + esc(p.id) + '</span><b>' + p.failed + '/' + p.total + '</b></div>' +
+          const tip = t('failed') + ' ' + p.failed + ' / ' + t('fieldsTotal') + ' ' + p.total + ' · ' + t('passRate') + ' ' + p.rate + '%';
+          return '<div class="chart-bar-row hp-item-row" title="' + esc(tip) + '">' +
+            '<div class="chart-bar-label"><span class="mono">' + esc(p.id) + '</span>' +
+            '<b class="hp-item-val">' + p.failed + '/' + p.total + '/' +
+            '<span class="hp-item-rate' + (p.rate >= 100 ? ' full' : '') + '">' + p.rate + '%</span></b></div>' +
             '<div class="chart-bar"><div class="chart-bar-fill pass" style="width:' + p.rate + '%"></div></div></div>';
         }).join('');
-        html += '<div class="health-card" style="margin-bottom:14px">' + (rows || '<div class="empty">无记录</div>') + '</div>' +
+        const range = entries.length
+          ? '<div class="hp-item-meta">' + (start + 1) + '–' + (start + pageRows.length) + ' / ' + entries.length + '</div>'
+          : '';
+        html += '<div class="health-card" style="margin-bottom:14px">' + (rows || '<div class="empty">无记录</div>') +
+          range + '</div>' +
           healthPagerHTML('peritem', pages, HEALTH_PAGE.peritem);
       }
       return html;
     }
-    let HEALTH_RENDER_SEQ = 0;
-    async function renderHealthBody(date, channel) {
-      HEALTH_DATE = date;
-      HEALTH_CHANNEL = channel;
-      const seq = ++HEALTH_RENDER_SEQ;
-      const h = await computeHealthWorker(date, channel);
-      if (seq !== HEALTH_RENDER_SEQ) return; // 丢弃过期渲染结果，保证显示与选择一致。
+    /* ---------- 健康总览进度条（数据量大时显著提示运行状态） ----------
+     * 进度由两段合成（与真实工作量对应，而不是假动画）：
+     *   ① load：多文件模式下按需拉取 item 文件（已知总数 → 真实百分比）；
+     *   ② calc：Worker / 主线程分块统计（core.js computeHealthChunked 按块回报）。
+     * 两段一起映射到同一条进度：load 占前 HP_LOAD_SHARE%，calc 占其后直到 HP_CALC_END%。
+     * 还没拿到任何数字时用「不确定态」流动动画，避免停在 0% 看起来像卡死。 */
+    const HEALTH_PROGRESS = { run: 0, phase: '', loadDone: 0, loadTotal: 0, calcDone: 0, calcTotal: 0, pct: 0, running: false };
+    const HP_LOAD_SHARE = 45;
+    const HP_CALC_END = 95;
+
+    function healthProgressText() {
+      const P = HEALTH_PROGRESS;
+      if (P.phase === 'load' && P.loadTotal > 0) {
+        return t('healthProgressLoading').replace('{done}', String(P.loadDone)).replace('{total}', String(P.loadTotal));
+      }
+      if (P.phase === 'calc' && P.calcTotal > 0) {
+        return t('healthProgressCalculating').replace('{done}', String(P.calcDone)).replace('{total}', String(P.calcTotal));
+      }
+      return t('healthProgressStarting');
+    }
+    function healthProgressPaint() {
+      const el = document.getElementById('healthProgress');
+      if (!el) return;
+      const bar = document.getElementById('healthProgressBar');
+      const label = document.getElementById('healthProgressLabel');
+      const pctEl = document.getElementById('healthProgressPct');
+      if (!bar || !label || !pctEl) return;
+      const pct = Math.max(0, Math.min(100, Math.round(HEALTH_PROGRESS.pct)));
+      const hasNumbers = (HEALTH_PROGRESS.phase === 'load' && HEALTH_PROGRESS.loadTotal > 0)
+        || (HEALTH_PROGRESS.phase === 'calc' && HEALTH_PROGRESS.calcTotal > 0);
+      const indeterminate = HEALTH_PROGRESS.running && !hasNumbers;
+      bar.classList.toggle('indeterminate', indeterminate);
+      bar.style.width = indeterminate ? '' : pct + '%';
+      pctEl.textContent = indeterminate ? '' : pct + '%';
+      label.textContent = healthProgressText();
+      el.setAttribute('aria-valuenow', String(pct));
+      el.setAttribute('aria-valuetext', healthProgressText());
+    }
+    function healthProgressShow() {
+      const el = document.getElementById('healthProgress');
+      const run = ++HEALTH_PROGRESS.run;
+      Object.assign(HEALTH_PROGRESS, { phase: '', loadDone: 0, loadTotal: 0, calcDone: 0, calcTotal: 0, pct: 0, running: true });
+      if (!el) return run;
+      el.hidden = false;
+      healthProgressPaint();
+      return run;
+    }
+    function healthProgressUpdate(p) {
+      const el = document.getElementById('healthProgress');
+      if (!el || el.hidden || !p) return;
+      const P = HEALTH_PROGRESS;
+      if (p.phase === 'load') {
+        P.phase = 'load';
+        P.loadDone = p.done;
+        P.loadTotal = p.total;
+        P.pct = p.total ? (p.done / p.total) * HP_LOAD_SHARE : 0;
+      } else {
+        P.phase = 'calc';
+        P.calcDone = p.done;
+        P.calcTotal = p.total;
+        const base = P.loadTotal > 0 ? HP_LOAD_SHARE : 0;
+        P.pct = p.total ? base + (p.done / p.total) * (HP_CALC_END - base) : HP_CALC_END;
+      }
+      healthProgressPaint();
+    }
+    function healthProgressFinish(run) {
+      const el = document.getElementById('healthProgress');
+      if (!el) return;
+      HEALTH_PROGRESS.running = false;
+      HEALTH_PROGRESS.pct = 100;
+      healthProgressPaint();
+      // 100% 留一格再收起：直接消失会让人怀疑「是不是没算完」。
+      setTimeout(function () {
+        if (HEALTH_PROGRESS.run !== run) return; // 已开始新一轮统计：不要把它刚点亮的进度条藏掉
+        if (el.isConnected) el.hidden = true;
+      }, 220);
+    }
+    function healthProgressFail() {
+      const el = document.getElementById('healthProgress');
+      HEALTH_PROGRESS.running = false;
+      if (el) el.hidden = true;
+    }
+
+    // 上一次统计结果：**折叠 / 翻页 / 排序只重绘，不重算**。
+    // 原实现每次点折叠或翻页都走一遍 renderHealthBody → 重新跑整批统计（上万 item 时明显卡顿），
+    // 而这三类交互根本不改变数据，只是换一种呈现方式。
+    let HEALTH_CACHE = null; // { key, result }
+
+    function paintHealthBody(h) {
       const box = document.getElementById('healthBody');
       if (!box) return;
       box.innerHTML =
@@ -6510,13 +6711,51 @@ export function parseHash(raw) {
         (warningsEnabled() ? '<div class="health-card"><div class="h-label">' + t('warnings') + '</div><div class="h-value warn">' + h.warnings + '</div></div>' : '') +
         '<div class="health-card"><div class="h-label">' + t('errors') + '</div><div class="h-value bad">' + h.errors + '</div></div>' +
         '</div>' +
-        '<div class="health-charts">' + healthChartsHTML(h, channel) + '</div>' +
+        '<div class="health-charts">' + healthChartsHTML(h, HEALTH_CHANNEL) + '</div>' +
         renderHealthPerItem(h) +
-        renderHealthAggTable('err', h.errAgg, true, t('healthErrByType')) +
-        (warningsEnabled() ? renderHealthAggTable('warn', h.warnAgg, false, t('healthWarnByType')) : '');
+        // 末尾两张「分布（类型 × 渠道）」表由**一个**开关（features.healthDist）控制；
+        // 警告分布表额外受 warnings 约束（警告整体关掉时这张表本来也不存在）。
+        (APP_FEATURES.healthDist ? renderHealthAggTable('err', h.errAgg, true, t('healthErrByType')) : '') +
+        ((warningsEnabled() && APP_FEATURES.healthDist) ? renderHealthAggTable('warn', h.warnAgg, false, t('healthWarnByType')) : '');
+    }
+    // 折叠 / 翻页 / 排序：直接用缓存重绘（没有缓存时才退回重算）。
+    function repaintHealthFromCache() {
+      if (!HEALTH_CACHE || HEALTH_CACHE.key !== healthCacheKey(HEALTH_DATE, HEALTH_CHANNEL)) {
+        renderHealthBody(HEALTH_DATE, HEALTH_CHANNEL);
+        return;
+      }
+      paintHealthBody(HEALTH_CACHE.result);
+    }
+    function healthCacheKey(date, channel) { return String(date) + '|' + String(channel); }
+
+    let HEALTH_RENDER_SEQ = 0;
+    async function renderHealthBody(date, channel) {
+      HEALTH_DATE = date;
+      HEALTH_CHANNEL = channel;
+      const seq = ++HEALTH_RENDER_SEQ;
+      const box = document.getElementById('healthBody');
+      HEALTH_CACHE = null; // 新一轮筛选：旧结果立即失效
+      const run = healthProgressShow();
+      let h;
+      try {
+        h = await computeHealthWorker(date, channel, function (p) {
+          if (seq === HEALTH_RENDER_SEQ) healthProgressUpdate(p);
+        });
+      } catch (e) {
+        if (seq !== HEALTH_RENDER_SEQ) return;
+        healthProgressFail();
+        if (box) box.innerHTML = '<div class="empty">' + esc(String((e && e.message) || e)) + '</div>';
+        return;
+      }
+      if (seq !== HEALTH_RENDER_SEQ) return; // 丢弃过期渲染结果，保证显示与选择一致。
+      if (!box) { healthProgressFail(); return; }
+      healthProgressFinish(run);
+      HEALTH_CACHE = { key: healthCacheKey(date, channel), result: h };
+      paintHealthBody(h);
     }
     async function openHealthOverview() {
-      if (isMultiMode()) await ensureAllLoaded();
+      // 不在这里先 await ensureAllLoaded()：多文件模式可能有几百个 item 文件，先把窗口打开、
+      // 用进度条告诉用户「正在加载 / 正在统计」，比长时间无任何反馈好得多（renderHealthBody 会加载）。
       const counts = reportDates();
       const dates = Object.keys(counts).sort().reverse();
       const backdrop = document.createElement('div');
@@ -6533,6 +6772,11 @@ export function parseHash(raw) {
         CHANNELS.map(function (c) { return '<option value="' + c.name + '">' + c.name + '</option>'; }).join('') +
         '</select>' +
         '<button class="tool-btn" id="healthUseSidebar">' + t('healthUseSidebarDate') + '</button>' +
+        '</div>' +
+        // 统计进度条（运行中才显示）：阶段文案 + 真实百分比 + 流动动画。
+        '<div class="health-progress" id="healthProgress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" hidden>' +
+          '<div class="hp-head"><span class="hp-label"><span class="hp-spin" aria-hidden="true"></span><span id="healthProgressLabel"></span></span><span class="hp-pct" id="healthProgressPct"></span></div>' +
+          '<div class="hp-track"><div class="hp-bar" id="healthProgressBar"></div></div>' +
         '</div>' +
         '<div id="healthBody"></div>' +
         '</div></div>';
@@ -6553,20 +6797,20 @@ export function parseHash(raw) {
             else if (s.dir === -1) { s.key = ''; s.dir = 1; }
           } else { s.key = key; s.dir = key === 'count' ? -1 : 1; }
           HEALTH_PAGE[kind] = 1;
-          renderHealthBody(HEALTH_DATE, HEALTH_CHANNEL);
+          repaintHealthFromCache(); // 只是重新排序，数据没变 → 不重算
           return;
         }
         const hp = e.target.closest('[data-hpage]');
         if (hp && !hp.disabled) {
           HEALTH_PAGE[hp.getAttribute('data-kind')] = parseInt(hp.getAttribute('data-hpage'), 10);
-          renderHealthBody(HEALTH_DATE, HEALTH_CHANNEL);
+          repaintHealthFromCache(); // 只是翻页，数据没变 → 不重算
           return;
         }
         const hf = e.target.closest('.health-fold');
         if (hf) {
           const kind = hf.getAttribute('data-fold');
           HEALTH_COLLAPSED[kind] = !HEALTH_COLLAPSED[kind];
-          renderHealthBody(HEALTH_DATE, HEALTH_CHANNEL);
+          repaintHealthFromCache(); // 只是展/收，数据没变 → 不重算
           return;
         }
       });

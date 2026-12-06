@@ -414,3 +414,27 @@ test('日志锚点：合成键用 id，因此跨 item / 改名都不影响定位
   assert.equal(logFieldKey(channelIdOf(renamed.channels[0], 0), 1, '2'), logFieldKey(1, 1, '2'));
   assert.equal(logAnchorId(channelIdOf(renamed.channels[0], 0), 1, '2', 1), 'log-1-1-f2.1');
 });
+
+/* ---------------- 7. 健康总览的渠道图表：口径必须与 header 一致（只算启用渠道） ---------------- */
+
+test('健康总览渠道图表：只统计启用渠道，且渠道清单由数据得出（不写死 CHANNELS）', () => {
+  const start = APP.indexOf('function healthChartsHTML(');
+  assert.notEqual(start, -1, '未找到 healthChartsHTML');
+  // 取函数体（花括号配平），只在这个作用域内断言。
+  let i = APP.indexOf('{', start);
+  let depth = 0, end = -1;
+  for (; i < APP.length; i++) {
+    if (APP[i] === '{') depth++;
+    else if (APP[i] === '}') { depth--; if (depth === 0) { end = i; break; } }
+  }
+  assert.ok(end > start, 'healthChartsHTML 花括号未闭合');
+  const body = APP.slice(start, end);
+  // ① 必须经 enabledChannelsOf 取渠道（与 computeHealthPure / 字段表 / 侧栏卡片同一口径）。
+  assert.match(body, /enabledChannelsOf\(it\)\.forEach\(/, '渠道图表应按启用渠道展开');
+  // ② 不允许再直接遍历 it.channels（那会把禁用渠道的字段也计入，渠道失败数之和 ≠ header 失败数）。
+  assert.equal(/\(it\.channels \|\| \[\]\)\.forEach|it\.channels\.forEach/.test(body), false,
+    '渠道图表不应直接遍历 it.channels（禁用渠道会被误计）');
+  // ③ 渠道清单来自数据（chStats），而不是写死的 CHANNELS 三项。
+  assert.match(body, /Object\.keys\(chStats\)\.map\(/, '渠道清单应由数据得出');
+  assert.equal(/CHANNELS\.filter/.test(body), false, '不应再用写死的 CHANNELS 过滤');
+});

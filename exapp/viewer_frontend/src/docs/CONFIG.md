@@ -48,7 +48,7 @@ REPORT_VIEWER_CONFIG=prod node server.js
 | `tenants` | 对象 | 租户配置（固定端口 / 数据根），见 §3.1 |
 | `urls` | 对象 | 数据 / 忽略规则 / 批次索引 / 扫描接口的路径 |
 | `ui` | 对象 | 界面默认项 |
-| `features` | 对象 | 23 个功能开关 |
+| `features` | 对象 | 24 个功能开关 |
 | `limits` | 对象 | 分页与数量上限 |
 | `batches` | 对象 | 最近批次面板的行为配置 |
 | `columns` | 对象 | 默认列可见性 |
@@ -188,7 +188,7 @@ REPORT_VIEWER_CONFIG=prod node server.js
 | `batchDockSide` | `left` / `right` | `left` |
 | `progressBarStyle` | `status` / `uniform` | `status` |
 
-## 6. `features`（23 项，布尔）
+## 6. `features`（24 项，布尔）
 
 `warnings`（**警告相关整体开关**：顶栏「警告」统计卡 / 滚动迷你摘要里的警告项 / 「警告」页签 /
 侧栏状态筛选「存在警告」/ item 卡片的「N 未确认警告」与警告色进度条 / 字段行的琥珀警告圆点 /
@@ -196,6 +196,9 @@ REPORT_VIEWER_CONFIG=prod node server.js
 `item.warnings` 原样保留，重新打开即恢复；关闭时依赖它的入口全部隐藏或因 0 条而不出现（例：
 「显示警告错误标记」按钮变为「显示错误标记」、深链接 `tab=warnings` / `st=WARN` 自动回退）。
 `config.json` / dev / test 默认 `true`，**prod 默认 `false`**）/ 
+`healthDist`（健康总览末尾**两张**折叠表的显隐：「错误分布（类型 × 渠道）」与「警告分布（类型 × 渠道）」——
+一个开关同时管两张；**四个配置文件均显式默认 `true`**。只影响这两张表的渲染，不影响头部统计卡、图表、各 item 列表与分页。
+警告分布表额外与 `warnings` 是**与**关系：警告整体关闭时它本来也不存在）/ 
 `uncomparedXpath` / `uncomparedCsv` / `uncomparedItems` / `logs` /
 `conversionRule` / `validationRule` / `excelMapping` / `sourceFilter` / `modalRules` /
 `columnHover` / `sidebarSearch` / `compare` /
