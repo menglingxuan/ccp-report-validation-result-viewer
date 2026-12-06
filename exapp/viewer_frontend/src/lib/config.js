@@ -96,16 +96,43 @@ export function resolveAudit(cliAudit, envAudit, cfgAudit, fallback) {
   return !!fallback;
 }
 
+/**
+ * 容错读取 JSON 配置文件（返回解析后的对象；读不到或解析失败时抛错，由调用方决定降级策略）。
+ *
+ * 为什么要自己解码而不是 `fs.readFileSync(file, 'utf8')`：
+ *   - Windows 下改配置很容易被写成 **UTF-8 带 BOM**（部分编辑器）或 **UTF-16LE/BE**（PowerShell 5.1 的
+ *     `Out-File` / `Set-Content` 默认编码）；直接按 utf8 读会得到 BOM 字符或夹着 NUL 的乱码，
+ *     `JSON.parse` 必然失败。
+ *   - 这一点曾经导致过一个真实故障：`/config.json` 二次读原始文件失败后静默回退 `{}`，
+ *     前端拿不到 runType / features，于是「生产环境所有 features 默认关闭」，批次 dock 整条消失。
+ */
+export function readConfigJson(file) {
+  const buf = fs.readFileSync(file);
+  let text;
+  if (buf.length >= 2 && buf[0] === 0xFF && buf[1] === 0xFE) {
+    text = buf.toString('utf16le');                       // UTF-16LE（含 BOM）
+  } else if (buf.length >= 2 && buf[0] === 0xFE && buf[1] === 0xFF) {
+    const swapped = Buffer.from(buf);
+    swapped.swap16();
+    text = swapped.toString('utf16le');                   // UTF-16BE（含 BOM）
+  } else {
+    text = buf.toString('utf8');
+  }
+  if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1); // 去掉 BOM
+  const o = JSON.parse(text);
+  return (o && typeof o === 'object' && !Array.isArray(o)) ? o : {};
+}
+
 export function loadConfig(cli) {
   const configFile = resolveConfigFile();
   let fileCfg = {};
+  let configFileError = null;
   try {
-    // 兼容带 BOM 的配置文件（部分 Windows 编辑器/工具会写入 UTF-8 BOM）。
-    let raw = fs.readFileSync(configFile, 'utf8');
-    if (raw.charCodeAt(0) === 0xFEFF) raw = raw.slice(1);
-    fileCfg = JSON.parse(raw) || {};
+    // 兼容 UTF-8 BOM / UTF-16（见 readConfigJson 注释）。
+    fileCfg = readConfigJson(configFile);
   } catch (e) {
-    // 配置文件缺失或非法时使用默认值
+    // 配置文件缺失或非法时使用默认值，但**把原因记下来**（server 启动时告警，不再静默）。
+    if (e && e.code !== 'ENOENT') configFileError = String(e && e.message ? e.message : e);
   }
 
   const cfg = mergeDeep(DEFAULTS, fileCfg);
@@ -172,6 +199,9 @@ export function loadConfig(cli) {
     activeFile: path.join(reportHome, 'active', sanitizeTenant(tenantEnabled ? tenantId : 'shared') + '.json'),
     activityLog: path.join(reportHome, 'activity.log'),
   };
+  // 配置文件本身解析失败的原因（缺失不算，缺失是合法的“用默认值”场景）；由 server 启动时告警。
+  cfg.configFile = configFile;
+  cfg.configFileError = configFileError;
   return cfg;
 }
 

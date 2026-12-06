@@ -234,7 +234,7 @@ report-viewer                  # 任意目录启动（内置默认数据）
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | `GET` | `/` | 查看器首页 |
-| `GET` | `/config.json` | 统一配置（**数据根独立时**——租户模式或 `--data-root`/`REPORT_VIEWER_DATA_ROOT` 指向 web 根以外的目录——`urls.batches` 重写为 `/tenant/`（租户）/`/data-root/`（自定义数据根）、`urls.ignore` 重写为对应前缀，并注入解析后的 `features.revealPath`） |
+| `GET` | `/config.json` | 统一配置（**启动时读取一次并缓存**，兼容 UTF-8 BOM / UTF-16；解析失败时回退到服务端当前生效配置而非空对象，见 [`CONFIG.md`](CONFIG.md#配置文件编码与容错)。**数据根独立时**——租户模式或 `--data-root`/`REPORT_VIEWER_DATA_ROOT` 指向 web 根以外的目录——`urls.batches` 重写为 `/tenant/`（租户）`/data-root/`（自定义数据根）、`urls.ignore` 重写为对应前缀，并注入解析后的 `features.revealPath`） |
 | `POST` / `GET` | `/scan` | 触发一次完整批次扫描（同步返回结果）；已有扫描在跑返回 **409**，失败返回 **500** `{ ok:false, error }` |
 | `GET` | `/scan/progress` | 扫描进度 SSE（`text/event-stream`） |
 | `GET` | `/tenant/...` | 租户数据根内的文件（批次索引 / 批次数据 / 租户级 `favorites.json`、`ignore-config-by-platform.json` 等）；**仅**全局忽略配置在数据根缺失时回退到共享 web 根，批次索引与批次数据缺失直接 404（否则会静默读到其它实例的批次） |
@@ -298,6 +298,7 @@ src/
 │   ├── sidebar-copy.test.js   # 侧栏「复制 ▾」：itemFieldValues 纯函数 + 按钮位置/菜单/去重/置灰/i18n
 │   ├── batch-detail-copy.test.js # 批次详情「命令行参数 / 批次描述」复制按钮（弹窗 + 悬停卡片共用）
 │   ├── result-alert.test.js   # 字段级告警 resultAlert：校验器 / flatFields / 生成器 / 拆合 / 前端结构 / i18n
+│   ├── config-file-safety.test.js # 配置文件安全读取：UTF-8/UTF-8 BOM/UTF-16LE/BE、非法 JSON、/config.json 不静默下发 {}
 │   ├── reveal.test.js         # 打开目录 Launcher 解析与错误传播
 │   └── server.test.js         # 服务集成测试
 └── docs/

@@ -231,6 +231,19 @@
           homeButton: flag('homeButton'),
         };
 
+        // 配置自检：非 dev/test（含 runType 缺失）时，features 里**未显式配置**的项一律按关闭处理。
+        // 静默关闭入口会让界面「莫名少一块」，因此对最容易踩坑的几处给出明确控制台告警：
+        //   features.recentBatches 缺失 → 整条批次 dock / 批次面板 / 收藏夹入口消失（曾经的真实故障）。
+        if (!cfg.runType) {
+          warn('config.runType 缺失 → 视为生产环境：features 中未显式配置的项默认全部关闭');
+        }
+        if (!cfg.features || typeof cfg.features !== 'object') {
+          warn('config.features 缺失 → 所有功能开关按缺省规则处理（生产环境默认关闭）');
+        }
+        if (!verbose && f.recentBatches === undefined) {
+          warn('config.features.recentBatches 未配置 → 生产环境按 false 处理，批次 dock / 批次面板 / 收藏夹入口将被隐藏');
+        }
+
         // API（数据契约）版本：可加载白名单由配置项 compatibleApiVersions 提供；
         // 缺省 / 非法值回退 core.js 默认值（并自动补上生成器写出的当前版本）。
         COMPATIBLE_API_VERSIONS = normalizeCompatibleApiVersions(cfg.compatibleApiVersions);

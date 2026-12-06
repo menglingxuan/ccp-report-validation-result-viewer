@@ -22,6 +22,20 @@ REPORT_VIEWER_CONFIG=prod node server.js
 
 优先级：`--config` 命令行 > 环境变量 `REPORT_VIEWER_CONFIG` > 缺省 `config.json`。
 
+### 配置文件编码与容错
+
+- **编码**：UTF-8（可带 BOM）、**UTF-16LE / UTF-16BE（带 BOM）** 都能正确读取。Windows 下用 PowerShell 5.1 的
+  `Out-File` / `Set-Content` 改配置会默认写成 UTF-16LE，这是最常见的问题来源。若用其它工具写入，建议统一存为
+  **UTF-8（无 BOM）**。
+- **读取时机**：服务端在**启动时读取一次**并缓存（`/config.json` 下发这份缓存），因此改配置需要**重启**服务。
+- **解析失败**：服务端启动日志会打印 `[report-viewer] 配置文件解析失败，服务端已回退默认值：<路径> → <原因>`；
+  此时 `/config.json` **不会下发空对象**，而是回退到「服务端当前生效配置」（报错文案：`配置文件读取失败，/config.json 将下发服务端当前生效配置`），
+  并且只下发浏览器需要的字段（`runType` / `features` / `urls` / `ui` / `limits` / `batches` / `columns` / `compatibleApiVersions`），
+  不含 `srcRoot`、数据根等服务器路径。
+- **为什么重要**：曾经有过一次故障——改了 prod 配置后前端拿不到 `runType` / `features`（配置被写成 UTF-16 导致解析失败），
+  于是「生产环境下未显式配置的功能一律关闭」生效，`features.recentBatches` 变成 `false`，**整条批次 dock（折叠栏 + 展开列表）直接消失**。
+  现在前端遇到 `runType` / `features` / `features.recentBatches` 缺失时会在控制台 `console.warn('[config] …')` 明确提示。
+
 ## 顶层结构
 
 | 键 | 类型 | 说明 |
@@ -34,7 +48,7 @@ REPORT_VIEWER_CONFIG=prod node server.js
 | `tenants` | 对象 | 租户配置（固定端口 / 数据根），见 §3.1 |
 | `urls` | 对象 | 数据 / 忽略规则 / 批次索引 / 扫描接口的路径 |
 | `ui` | 对象 | 界面默认项 |
-| `features` | 对象 | 21 个功能开关 |
+| `features` | 对象 | 23 个功能开关 |
 | `limits` | 对象 | 分页与数量上限 |
 | `batches` | 对象 | 最近批次面板的行为配置 |
 | `columns` | 对象 | 默认列可见性 |
@@ -61,7 +75,7 @@ REPORT_VIEWER_CONFIG=prod node server.js
 - **ctxKey 声明表 / `item.ctxDtls` 的数组形态不升版本**：它们从「对象键 = ctxKey 名」改为数组 + id 引用（`usedCtxKeyDefs = [{name,id,…}]`、`item.ctxDtls = [{id,hits}]`），**旧对象形态仍然可读**，所以格式版本号仍是 `4`，`compatibleApiVersions` 不需要改。新旧形态互不混用（混用会被 `lib/validate.js` 报错）。
 - **写入方不读这个配置**：扫描器缺省值、JS / Java 生成器写入的 `formatVersion` 都取代码常量（`DEFAULT_API_VERSION` / Java `ValidationJsonGenerator.API_VERSION`）；配置只决定「允许加载 / 校验哪些版本」。
 - **校验器读这个配置**：扫描（`lib/scanner.js`）、启动时主数据校验（`server.js`）、`node lib/validate.js <file>` 与 `validateFile()` 的版本闸门，可兼容版本均取自本配置项（经 `normalizeCompatibleApiVersions` 归一，与查看器完全同一口径）；只有“显式传入的 `opts.compatibleApiVersions` → 配置项 → `DEFAULT_COMPATIBLE_API_VERSIONS`”全部缺失时才回退代码常量。因此把 `[4]` 改成 `[3, 4]` 时，查看器、扫描与校验器会同时放行 v3。
-- 改了本配置需要**重启**服务（与其它配置项一致；`/config.json` 每次请求重读，但校验器缓存的是首次解析结果）。
+- 改了本配置需要**重启**服务（与其它配置项一致；`/config.json` 在启动时读取一次并缓存下发，校验器同样缓存首次解析结果）。
 - 服务端 `/status` 返回的 `config.compatibleApiVersions` 与这里一致（已是归一形态）。
 
 ---
@@ -98,6 +112,17 @@ REPORT_VIEWER_CONFIG=prod node server.js
 | `dev` | 开发环境：`features` 中未显式配置的项默认 **true** |
 | `test` | 测试环境：同上，默认 **true** |
 | `prod` | 生产环境：`features` 中未显式配置的项默认 **false** |
+
+> **`prod` 下特别注意**：`features` 里**未显式声明**的开关一律按 `false` 处理，会直接隐藏对应入口。
+> 尤其是 `recentBatches` —— 它为 `false` 时整条**批次 dock（折叠栏 + 展开列表）、批次面板、收藏夹入口与批次徽章全部隐藏**，
+> 看上去就像「界面少了一大块」。生产环境请把这几个开关显式写成 `true`：
+>
+> ```json
+> "runType": "prod",
+> "features": { "recentBatches": true, "batchHelp": true, "sidebarSearch": true }
+> ```
+>
+> 若 `runType` / `features` / `features.recentBatches` 缺失，浏览器控制台会输出 `[config] …缺失 → …` 告警，便于定位。
 
 ### 3.1 `tenants`（租户）
 

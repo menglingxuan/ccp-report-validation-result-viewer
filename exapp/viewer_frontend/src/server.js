@@ -31,7 +31,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
-import { loadConfig, resolveConfigFile } from './lib/config.js';
+import { loadConfig, resolveConfigFile, readConfigJson } from './lib/config.js';
 import { scan, sanitizeTags, MAX_BATCH_NAME_LEN, MAX_BATCH_DESC_LEN } from './lib/scanner.js';
 import { stringifyJSON } from './lib/json-write.js';
 import { reconcileFavoriteTree, FAV_ARCHIVE_PKG } from './lib/favorites.js';
@@ -67,6 +67,38 @@ const auditFlag = process.argv.includes('--no-audit') ? false : (process.argv.in
 const tenantFlag = process.argv.includes('--no-tenant') ? false : (process.argv.includes('--tenant') ? tenantArgValue() : undefined);
 const CFG = loadConfig({ host: cliValue('--host'), port: cliValue('--port'), tenant: tenantFlag, audit: auditFlag });
 const ACTIVE_CONFIG_FILE = resolveConfigFile();
+
+// 下发给浏览器的配置（/config.json 的底稿）：启动时读**一次**，并兼容 UTF-8 BOM / UTF-16。
+// 历史问题：请求时二次读原始文件、失败就静默回退 `{}` —— 前端拿不到 runType / features，
+// 于是「生产环境所有 features 缺省关闭」，批次 dock 整条消失（改配置时被写成 UTF-16/BOM 即可触发）。
+const PUBLIC_CONFIG = (function () {
+  try {
+    return readConfigJson(ACTIVE_CONFIG_FILE);
+  } catch (e) {
+    const msg = e && e.message ? e.message : String(e);
+    console.error('[report-viewer] 配置文件读取失败，/config.json 将下发服务端当前生效配置：'
+      + ACTIVE_CONFIG_FILE + ' → ' + msg);
+    return null;
+  }
+})();
+if (CFG.configFileError) {
+  console.error('[report-viewer] 配置文件解析失败，服务端已回退默认值：' + ACTIVE_CONFIG_FILE + ' → ' + CFG.configFileError);
+}
+
+// 回退用的「安全配置」：只取浏览器真正需要的字段，不泄露 srcRoot / 数据根等服务器路径。
+function publicConfigFromCFG() {
+  const clone = function (v) { return v && typeof v === 'object' ? JSON.parse(JSON.stringify(v)) : v; };
+  return {
+    runType: CFG.runType,
+    compatibleApiVersions: CFG.compatibleApiVersions,
+    urls: clone(CFG.urls) || {},
+    ui: clone(CFG.ui) || {},
+    features: clone(CFG.features) || {},
+    limits: clone(CFG.limits) || {},
+    batches: clone(CFG.batches) || {},
+    columns: clone(CFG.columns),
+  };
+}
 
 // 收藏夹服务端持久化：每个租户在自身数据根下拥有独立 favorites.json（多用户互不干扰）。
 function resolveFavoritesFile() {
@@ -343,7 +375,7 @@ function handleFavoritesGet(res) {
 // 忽略配置默认相对路径（config.json 的 urls.ignore）。
 function defaultIgnoreUrl() {
   try {
-    const cfg = JSON.parse(fs.readFileSync(ACTIVE_CONFIG_FILE, 'utf8')) || {};
+    const cfg = readConfigJson(ACTIVE_CONFIG_FILE) || {};
     const v = cfg.urls && cfg.urls.ignore;
     if (typeof v === 'string' && v) return v;
   } catch (e) {}
@@ -714,8 +746,13 @@ const server = http.createServer(function (req, res) {
   if (url === '/config.json') {
     // 数据根独立时（--data-root / 租户模式）：把批次索引与忽略配置指向数据根路由，
     // 否则浏览器会去 web 根读 batches-index.json（共享样例），从而显示「别的实例」的批次。
-    let servedCfg = {};
-    try { servedCfg = JSON.parse(fs.readFileSync(ACTIVE_CONFIG_FILE, 'utf8')) || {}; } catch (e) { servedCfg = {}; }
+    // 底稿优先用启动时读好的配置；读失败时回退到服务端当前生效配置（而不是空对象）。
+    let servedCfg;
+    try {
+      servedCfg = PUBLIC_CONFIG ? JSON.parse(JSON.stringify(PUBLIC_CONFIG)) : publicConfigFromCFG();
+    } catch (e) {
+      servedCfg = publicConfigFromCFG();
+    }
     servedCfg.urls = servedCfg.urls || {};
     // 把服务端解析后的「打开目录」开关下发给浏览器（未显式配置时也会带上有效值）。
     servedCfg.features = servedCfg.features || {};
