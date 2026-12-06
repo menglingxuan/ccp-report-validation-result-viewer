@@ -129,7 +129,6 @@
         "modalRules": { "type": "boolean" },
         "columnHover": { "type": "boolean" },
         "sidebarSearch": { "type": "boolean" },
-        "sidebarTradeId": { "type": "boolean" },
         "compare": { "type": "boolean" },
         "healthOverview": { "type": "boolean" },
         "globalSearch": { "type": "boolean" },

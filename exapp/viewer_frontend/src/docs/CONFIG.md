@@ -48,7 +48,7 @@ REPORT_VIEWER_CONFIG=prod node server.js
 | `tenants` | 对象 | 租户配置（固定端口 / 数据根），见 §3.1 |
 | `urls` | 对象 | 数据 / 忽略规则 / 批次索引 / 扫描接口的路径 |
 | `ui` | 对象 | 界面默认项 |
-| `features` | 对象 | 23 个功能开关 |
+| `features` | 对象 | 22 个功能开关 |
 | `limits` | 对象 | 分页与数量上限 |
 | `batches` | 对象 | 最近批次面板的行为配置 |
 | `columns` | 对象 | 默认列可见性 |
@@ -188,11 +188,11 @@ REPORT_VIEWER_CONFIG=prod node server.js
 | `batchDockSide` | `left` / `right` | `left` |
 | `progressBarStyle` | `status` / `uniform` | `status` |
 
-## 6. `features`（23 项，布尔）
+## 6. `features`（22 项，布尔）
 
 `uncomparedXpath` / `uncomparedCsv` / `uncomparedItems` / `logs` /
 `conversionRule` / `validationRule` / `excelMapping` / `sourceFilter` / `modalRules` /
-`columnHover` / `sidebarSearch` / `sidebarTradeId` / `compare` /
+`columnHover` / `sidebarSearch` / `compare` /
 `healthOverview` / `globalSearch` / `keyboardShortcuts` / `modalPrints` / `recentBatches` /
 `batchHelp`（docker 帮助图标入口）/ `revealPath`（批次详情「批次目录」双击在系统文件管理器中打开；
 默认仅在 `runType` 为 `dev` / `test` 时开启，生产环境需显式设为 `true`）；

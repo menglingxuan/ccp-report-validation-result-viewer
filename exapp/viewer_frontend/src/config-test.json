@@ -43,7 +43,6 @@
     "modalRules": true,
     "columnHover": true,
     "sidebarSearch": true,
-    "sidebarTradeId": true,
     "compare": true,
     "healthOverview": true,
     "globalSearch": true,

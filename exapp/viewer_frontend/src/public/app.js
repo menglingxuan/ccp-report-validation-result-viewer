@@ -114,7 +114,7 @@
       sourceFilter: true,
       modalRules: true,
       columnHover: true,
-      sidebarSearch: true, sidebarTradeId: true,
+      sidebarSearch: true,
       compare: true, healthOverview: true, globalSearch: true,
       keyboardShortcuts: true, modalPrints: true,
       recentBatches: true, batchHelp: true,
@@ -217,7 +217,6 @@
           modalRules: flag('modalRules'),
           columnHover: flag('columnHover'),
           sidebarSearch: flag('sidebarSearch'),
-          sidebarTradeId: flag('sidebarTradeId'),
           compare: flag('compare'),
           healthOverview: flag('healthOverview'),
           globalSearch: flag('globalSearch'),
@@ -565,7 +564,6 @@
         itemFilter: 'ALL',
         itemPlatforms: [],
         itemProducts: [],
-        itemTradeIds: [],
         reportCat: APP_REPORT_CAT_DEFAULT,
         sidebarPage: 1,
         sidebarPageSize: APP_LIMITS.sidebarPageSize,
@@ -756,7 +754,6 @@
       itemFilter.options[3].text = t('sidebarStatusWarn');
       document.getElementById('platformFilterBtn').textContent = t('sidebarPlatform') + ' ▾';
       document.getElementById('productFilterBtn').textContent = t('sidebarProduct') + ' ▾';
-      document.getElementById('tradeIdFilterBtn').textContent = t('sidebarTradeId') + ' ▾';
       const copyBtnEl = document.getElementById('itemCopyBtn');
       if (copyBtnEl) copyBtnEl.textContent = t('sidebarCopy') + ' ▾';
       document.querySelectorAll('.report-cat').forEach(function (b) {
@@ -801,7 +798,6 @@
       document.getElementById('langSelect').setAttribute('aria-label', t('langLabel'));
       document.getElementById('platformFilterBtn').setAttribute('aria-label', t('sidebarPlatform'));
       document.getElementById('productFilterBtn').setAttribute('aria-label', t('sidebarProduct'));
-      document.getElementById('tradeIdFilterBtn').setAttribute('aria-label', t('sidebarTradeId'));
       document.getElementById('sidebar').setAttribute('aria-label', t('sidebarTitle'));
       const ts = document.getElementById('themeSelect');
       ts.options.length = 0;
@@ -3071,7 +3067,9 @@
       const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
       const list = DATA.items.filter(it => {
         const s = itemStatsAll(it);
-        const hay = (it.tradeId + ' ' + it.reportDate + ' ' + it.platform + ' ' + it.product).toLowerCase();
+        // 只按 item id + 平台 Trade ID 搜索（原「平台 Trade ID」下拉框已移除，改由搜索框覆盖）。
+        // 报告日期 / 平台 / 产品**不**参与搜索：它们有下方独立筛选控件，混在一起会让搜索结果难以预期。
+        const hay = (it.tradeId + ' ' + (it.platformOriTradeId || '')).toLowerCase();
         if (tokens.length && !tokens.every(t => hay.includes(t))) return false;
         if (state.reportDateFilter && it.reportDate !== state.reportDateFilter) return false;
         if (state.itemFilter === 'PASSED' && s.failed !== 0) return false;
@@ -3079,7 +3077,6 @@
         if (state.itemFilter === 'WARN' && s.warnings === 0) return false;
         if (state.itemPlatforms.length && state.itemPlatforms.indexOf(it.platform) === -1) return false;
         if (state.itemProducts.length && state.itemProducts.indexOf(it.product) === -1) return false;
-        if (state.itemTradeIds.length && state.itemTradeIds.indexOf(it.platformOriTradeId) === -1) return false;
         return true;
       });
       list.sort(function (a, b) { return b.reportDate.localeCompare(a.reportDate); });
@@ -3087,7 +3084,7 @@
     }
 
     function sidebarSig() {
-      return [state.itemSearch, state.reportDateFilter, state.itemFilter, state.itemPlatforms.join(','), state.itemProducts.join(','), state.itemTradeIds.join(',')].join('|');
+      return [state.itemSearch, state.reportDateFilter, state.itemFilter, state.itemPlatforms.join(','), state.itemProducts.join(',')].join('|');
     }
 
     function sidebarItemHTML(it, q) {
@@ -3333,12 +3330,6 @@
           clear: function () { const i = state.itemProducts.indexOf(v); if (i !== -1) state.itemProducts.splice(i, 1); },
         });
       });
-      state.itemTradeIds.forEach(function (v) {
-        chips.push({
-          label: t('sidebarTradeId') + ': ' + v,
-          clear: function () { const i = state.itemTradeIds.indexOf(v); if (i !== -1) state.itemTradeIds.splice(i, 1); },
-        });
-      });
       SIDEBAR_FILTERS = chips;
       // 标签数 > 1 时提供「清除全部」，统一清除 Item 列表的筛选状态。
       const clearAll = chips.length > 1
@@ -3349,7 +3340,6 @@
       ).join('') + clearAll;
       document.getElementById('platformFilterBtn').classList.toggle('has-filter', state.itemPlatforms.length > 0);
       document.getElementById('productFilterBtn').classList.toggle('has-filter', state.itemProducts.length > 0);
-      document.getElementById('tradeIdFilterBtn').classList.toggle('has-filter', state.itemTradeIds.length > 0);
       renderChipMatchCount('sidebarMatchCount', chips.length, filteredItems().length);
       // 标签区高度变化会影响列表起始位置：必须在写入标签后重新布局，
       // 否则新增/移除标签时 #sidebarList 的 top 会沿用过时高度，首个 item 被标签遮挡。
@@ -3358,13 +3348,12 @@
       updateItemNav();
     }
 
-    // 清除全部 Item 列表筛选标签（报告日期 / 状态 / 平台 / 产品 / TradeId）并重置分页。
+    // 清除全部 Item 列表筛选标签（报告日期 / 状态 / 平台 / 产品）并重置分页。
     function clearAllSidebarFilters() {
       state.reportDateFilter = '';
       state.itemFilter = 'ALL';
       state.itemPlatforms = [];
       state.itemProducts = [];
-      state.itemTradeIds = [];
       state.sidebarPage = 1;
       const f = document.getElementById('itemFilter');
       if (f) f.value = 'ALL';
@@ -4294,8 +4283,7 @@
       if (btn.classList.contains('active')) { closePopover(); return; }
       const field = btn.getAttribute('data-field');
       const isProduct = field === 'itemProducts';
-      const isTradeId = field === 'itemTradeIds';
-      const title = isProduct ? t('sidebarProduct') : (isTradeId ? t('sidebarTradeId') : t('sidebarPlatform'));
+      const title = isProduct ? t('sidebarProduct') : t('sidebarPlatform');
       const buildContent = function () {
         const allChecked = state[field].length === 0;
         let html = '<label class="col-option"><input type="checkbox" data-val="__ALL__"' + (allChecked ? ' checked' : '') + '> ' + t('all') + '</label>';
@@ -4311,8 +4299,7 @@
           });
           if (!pairs.length) html += '<div class="pop-empty">—</div>';
         } else {
-          const prop = isTradeId ? 'platformOriTradeId' : 'platform';
-          distinctValues(prop).forEach(v => {
+          distinctValues('platform').forEach(v => {
             html += '<label class="col-option"><input type="checkbox" data-val="' + esc(v) + '"' + (state[field].indexOf(v) !== -1 ? ' checked' : '') + '> ' + esc(v) + '</label>';
           });
         }
@@ -5939,7 +5926,6 @@ export function parseHash(raw) {
       if (state.itemFilter !== 'ALL') parts.push('st=' + encodeURIComponent(state.itemFilter));
       if (state.itemPlatforms.length) parts.push('pf=' + encodeURIComponent(state.itemPlatforms.join(',')));
       if (state.itemProducts.length) parts.push('pd=' + encodeURIComponent(state.itemProducts.join(',')));
-      if (state.itemTradeIds.length) parts.push('td=' + encodeURIComponent(state.itemTradeIds.join(',')));
       if (state.reportDateFilter) parts.push('dt=' + encodeURIComponent(state.reportDateFilter));
       if (state.sidebarPage > 1) parts.push('sp=' + state.sidebarPage);
       return '#' + parts.join('&');
@@ -6018,7 +6004,6 @@ export function parseHash(raw) {
         else if (p.st === 'ALL') state.itemFilter = 'ALL';
         if (p.pf !== undefined) state.itemPlatforms = String(p.pf).split(',').filter(Boolean);
         if (p.pd !== undefined) state.itemProducts = String(p.pd).split(',').filter(Boolean);
-        if (p.td !== undefined) state.itemTradeIds = String(p.td).split(',').filter(Boolean);
         if (p.dt !== undefined) state.reportDateFilter = p.dt;
         if (p.sp) state.sidebarPage = parseInt(p.sp, 10) || 1;
       } finally { HASH_SYNC.applying = false; }
@@ -7164,10 +7149,6 @@ export function parseHash(raw) {
         openSideMulti(this);
       });
 
-      document.getElementById('tradeIdFilterBtn').addEventListener('click', function () {
-        openSideMulti(this);
-      });
-
       document.getElementById('itemCopyBtn').addEventListener('click', function () {
         openItemCopyMenu(this);
       });
@@ -7570,8 +7551,6 @@ export function parseHash(raw) {
       const el = function (id) { return document.getElementById(id); };
       const searchWrap = el('itemSearch') ? el('itemSearch').parentElement : null;
       if (searchWrap) searchWrap.style.display = APP_FEATURES.sidebarSearch ? '' : 'none';
-      const tradeIdBtn = el('tradeIdFilterBtn');
-      if (tradeIdBtn) tradeIdBtn.style.display = APP_FEATURES.sidebarTradeId ? '' : 'none';
       const gsBtn = el('globalSearchBtn');
       if (gsBtn) gsBtn.style.display = APP_FEATURES.globalSearch ? '' : 'none';
       const hBtn = el('healthBtn');

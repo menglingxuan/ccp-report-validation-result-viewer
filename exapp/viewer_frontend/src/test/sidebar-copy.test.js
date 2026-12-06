@@ -99,16 +99,17 @@ test('itemFieldValues：空输入 / 非数组输入安全返回', () => {
 
 /* ---------------- 2. 界面与源码结构 ---------------- */
 
-test('按钮位于侧栏筛选区，紧跟「Trade ID ▾」之后（三项筛选控件之后）', () => {
-  const i = HTML.indexOf('id="tradeIdFilterBtn"');
+test('按钮位于侧栏筛选区，紧跟「产品 ▾」之后', () => {
+  const i = HTML.indexOf('id="productFilterBtn"');
   const j = HTML.indexOf('id="itemCopyBtn"');
-  assert.notEqual(i, -1, '未找到 Trade ID 筛选按钮');
+  assert.notEqual(i, -1, '未找到产品筛选按钮');
   assert.notEqual(j, -1, '未找到复制按钮 #itemCopyBtn');
-  assert.ok(j > i, '复制按钮应排在 Trade ID 筛选之后');
+  assert.ok(j > i, '复制按钮应排在筛选控件之后');
+  // 「平台 Trade ID」下拉框已移除（改由上方搜索框覆盖）
+  assert.equal(HTML.indexOf('tradeIdFilterBtn'), -1, '不应再有平台 Trade ID 下拉框');
   // 必须落在 .sidebar-filters 区块内（而不是标题栏 / 底部）。
   const block = HTML.slice(HTML.indexOf('<div class="sidebar-filters">'), HTML.indexOf('<div class="sidebar-chips"'));
   assert.ok(block.includes('id="itemCopyBtn"'), '复制按钮应位于侧栏筛选区');
-  assert.match(block.slice(0, block.indexOf('id="itemCopyBtn"')), /id="tradeIdFilterBtn"/, '排在 Trade ID 之后');
   // 与其它筛选按钮同一视觉族（.side-multi），并声明是弹出菜单。
   assert.match(HTML, /<button class="side-multi side-copy" id="itemCopyBtn"[^>]*aria-haspopup="menu"/);
 });

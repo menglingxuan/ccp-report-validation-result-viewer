@@ -223,7 +223,7 @@ test('深链接往返：stateToHash() -> parseHash() 保持关键字段', () => 
     columns: {},
     colFilter: { result: 'FAILED' },
     itemSearch: 'a b', itemFilter: 'failed', itemPlatforms: ['A'], itemProducts: ['IR'],
-    itemTradeIds: ['T-1'], reportDateFilter: '2024-08-14', sidebarPage: 2,
+    reportDateFilter: '2024-08-14', sidebarPage: 2,
   });
   const p = app.parseHash(app.stateToHash());
   assert.equal(p.item, 'T-9');
@@ -238,7 +238,6 @@ test('深链接往返：stateToHash() -> parseHash() 保持关键字段', () => 
   assert.equal(p.st, 'failed');
   assert.equal(p.pf, 'A');
   assert.equal(p.pd, 'IR');
-  assert.equal(p.td, 'T-1');
   assert.equal(p.dt, '2024-08-14');
   assert.equal(p.sp, '2');
 
@@ -246,7 +245,7 @@ test('深链接往返：stateToHash() -> parseHash() 保持关键字段', () => 
   T.setState({
     itemId: 'T-9', channel: 'ALL', tab: 'uncompared', search: '', rowId: -1, page: 1,
     sort: { key: '', dir: 1 }, columns: {}, colFilter: { result: 'FAILED' },
-    itemSearch: '', itemFilter: 'ALL', itemPlatforms: [], itemProducts: [], itemTradeIds: [],
+    itemSearch: '', itemFilter: 'ALL', itemPlatforms: [], itemProducts: [],
     reportDateFilter: '', sidebarPage: 1,
   });
   const p2 = app.parseHash(app.stateToHash());
@@ -259,7 +258,7 @@ test('深链接往返：EO / AO 特殊值过滤写入 `sf`（sp 是侧栏页码�
   const base = {
     itemId: 'T-9', channel: 'ALL', tab: 'fields', search: '', rowId: -1, page: 1,
     sort: { key: '', dir: 1 }, columns: {}, colFilter: { result: 'ALL' },
-    itemSearch: '', itemFilter: 'ALL', itemPlatforms: [], itemProducts: [], itemTradeIds: [],
+    itemSearch: '', itemFilter: 'ALL', itemPlatforms: [], itemProducts: [],
     reportDateFilter: '', sidebarPage: 1,
   };
   // 默认态（全 ALL）不写 sf。
@@ -435,4 +434,26 @@ test('rowPageFor 按行ID定位消息行所在页码', () => {
   assert.ok(errs.length > 6, '应有超过 6 条错误以验证翻页: ' + errs.length);
   const rid = errs[6]._idx; // 稳定行ID = 源数组下标
   assert.equal(app.rowPageFor('errors', rid), 2, '第 7 条错误（0-based 6）应在第 2 页');
+});
+
+test('侧栏搜索只覆盖 item id / 平台 Trade ID（日期/平台/产品 由独立筛选控件负责）', () => {
+  const src = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  // 搜索 hash 必须带上 platformOriTradeId（否则移除下拉框后就没法按平台 Trade ID 筛了）。
+  assert.match(src, /const hay = \(it\.tradeId \+ ' ' \+ \(it\.platformOriTradeId \|\| ''\)\)\.toLowerCase\(\)/,
+    '侧栏搜索 hash 应只含 item id + 平台 Trade ID');
+  // 报告日期 / 平台 / 产品 不再参与搜索（有专用筛选控件），否则「2024-08-14」这类输入会命中大量 item。
+  const hayLine = src.split('\n').find(function (l) { return l.indexOf('const hay = ') !== -1; });
+  // 用词边界，避免 `it.platformOriTradeId` 被误判成 `it.platform`。
+  assert.doesNotMatch(hayLine, /reportDate|it\.platform\b|it\.product\b/,
+    '侧栏搜索 hash 不应包含报告日期 / 平台 / 产品：' + hayLine);
+  // 下拉框与其状态 / 深链接参数一并移除。
+  ['tradeIdFilterBtn', 'itemTradeIds', 'sidebarTradeId'].forEach(function (k) {
+    assert.equal(src.indexOf(k), -1, '不应残留：' + k);
+  });
+  const i18n = JSON.parse(readFileSync(new URL('../public/i18n.json', import.meta.url), 'utf8'));
+  ['zh-CN', 'zh-HK', 'en'].forEach(function (lang) {
+    assert.match(i18n[lang].sidebarSearch, /platform trade id|平台 Trade ID/, lang + '.sidebarSearch 应提到平台 Trade ID');
+    assert.doesNotMatch(i18n[lang].sidebarSearch, /报告日期|報告日期|report date|平台 \/|platform \/|产品|產品|product/i,
+      lang + '.sidebarSearch 不应再提日期 / 平台 / 产品，实际：' + i18n[lang].sidebarSearch);
+  });
 });
