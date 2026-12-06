@@ -116,7 +116,25 @@ export function batchTagFacets(batches) {
 }
 
 // 限定名（大小写不敏感）：tag:/userTag: 都会匹配「用户标签」列（含原始值与显示标签）。
-const SEARCH_KEYS = { field: 'field', xpath: 'aoEl', csv: 'aoEl', tag: 'userTagHay', usertag: 'userTagHay', eo: 'eo', ao: 'ao', ctx: 'ctxs', desc: 'remarks' };
+// 每个限定名可带 `fmt`：`aoEl`（右侧定位表达式）列的内容格式**按行**不同（xml/xpath 还是 csv 列），
+// 因此 `xpath:` / `csv:` 必须靠 `fmt` 区分，否则两个前缀只是同一列的别名（搜 csv 会混进 XPath 行）。
+const SEARCH_KEYS = {
+  field: { key: 'field' },
+  xpath: { key: 'aoEl', fmt: 'xpath' },
+  csv: { key: 'aoEl', fmt: 'csv' },
+  tag: { key: 'userTagHay' },
+  usertag: { key: 'userTagHay' },
+  eo: { key: 'eo' },
+  ao: { key: 'ao' },
+  ctx: { key: 'ctxs' },
+  desc: { key: 'remarks' },
+};
+
+// 该行的右侧定位表达式是否为 CSV 列（否则视为 XPath/XML 路径）。
+// 与界面一致：只有 valueSrcFmt === 'csv' 才显示 CSV 徒章（flatFields 缺省写 'xml'，旧数据无此字段也按 XPath 处理）。
+export function isCsvValueRow(r) {
+  return String((r && r.valueSrcFmt) || '').toLowerCase() === 'csv';
+}
 
 // 多文件清单里每个 item 的预计算 summary（total/passed/failed/rate/warnings/…）。
 // 清单由外部工具生成，字段可能缺失或非数字：一律归一为数字（缺失 -> 0），
@@ -920,16 +938,27 @@ export function isFieldLogLine(l) {
 
 export function parseSearchQuery(q) {
   let s = (q || '').trim();
-  let key = null, regex = false;
+  let key = null, regex = false, fmt = null, unknownKey = null, consumed = false;
   for (;;) {
-    const m = /^\s*([A-Za-z]+):/.exec(s);
+    // `(?!\/\/)`：`http://…` 这类地址不当作限定名（否则会变成「未知限定名」误报）。
+    const m = /^\s*([A-Za-z]+):(?!\/\/)/.exec(s);
     if (!m) break;
     const k = m[1].toLowerCase();
-    if (k === 'regex') { regex = true; s = s.slice(m[0].length); }
-    else if (SEARCH_KEYS[k]) { key = SEARCH_KEYS[k]; s = s.slice(m[0].length); }
-    else break;
+    if (k === 'regex') { regex = true; s = s.slice(m[0].length); consumed = true; }
+    else if (SEARCH_KEYS[k]) {
+      const def = SEARCH_KEYS[k];
+      key = def.key;
+      if (def.fmt) fmt = def.fmt;
+      s = s.slice(m[0].length);
+      consumed = true;
+    } else {
+      // 未知限定名：不报错，按字面文本搜；只在**首个** token 未知时回传名字（
+      // 否则搜索文本自带的冒号，如 `field:a:b`，会被误报成未知限定名）。
+      if (!consumed) unknownKey = m[1];
+      break;
+    }
   }
-  return { key: key, regex: regex, text: s.trim() };
+  return { key: key, regex: regex, fmt: fmt, unknownKey: unknownKey, text: s.trim() };
 }
 
 function searchValue(obj, key) {
@@ -955,6 +984,11 @@ export function makeMatcher(pq) {
 }
 
 export function matchRow(r, pq, matcher) {
+  // `csv:` / `xpath:`：先按**行级格式**过滤，再匹配 aoEl 列（否则两个前缀结果完全一致）。
+  if (pq && pq.fmt) {
+    const wantCsv = pq.fmt === 'csv';
+    if (isCsvValueRow(r) !== wantCsv) return false;
+  }
   return matcher(pq.key ? searchValue(r, pq.key) : fieldHay(r));
 }
 

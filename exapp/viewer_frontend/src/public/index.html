@@ -1580,6 +1580,9 @@
     .gs-row:hover { background: var(--hover); }
     .gs-item { font-weight: 600; }
     .gs-snippet { color: var(--muted); font-size: 12px; }
+    /* 全局搜索的结果提示（未知限定名 / 结果被上限截断）：只解释不拦截，不遮挡结果行。 */
+    .gs-note { padding: 6px 10px; margin-bottom: 6px; border-radius: 6px; font-size: 12px; line-height: 1.5;
+      color: var(--text); background: var(--warn-bg); border: 1px solid var(--border); }
 
     /* Ctx 列拖拽调宽 */
     th.col-resizable { position: relative; }
@@ -1666,7 +1669,7 @@
       <div class="filters" id="filterChips"></div>
 
       <div class="toolbar">
-        <input type="search" id="search" placeholder="搜索 字段 / 用户标签 / XPath / 期望值 / 实际值 / Ctx / 说明…" title="搜索（/）">
+        <input type="search" id="search" placeholder="搜索 字段 / 用户标签 / XPath / CSV / 期望值 / 实际值 / Ctx / 说明" title="搜索（/）">
         <button class="tool-btn" id="globalSearchBtn" title="全局搜索（G）">全局搜索</button>
         <button class="tool-btn" id="healthBtn" title="健康总览（H）">健康总览</button>
         <input type="file" id="importIgnoreFile" accept="application/json" style="display:none">

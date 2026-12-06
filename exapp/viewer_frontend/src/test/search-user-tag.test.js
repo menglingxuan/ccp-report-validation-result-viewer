@@ -39,7 +39,7 @@ const ITEM = makeItem(['platformAssertion', 'productAssertion', 'contextAssertio
 const TAGS = { platformAssertion: '平台断言', productAssertion: '产品断言', contextAssertion: '上下文断言' };
 
 test('限定名：tag: / userTag: / TAG: 都解析为 userTagHay', () => {
-  assert.deepEqual(parseSearchQuery('tag:平台断言'), { key: 'userTagHay', regex: false, text: '平台断言' });
+  assert.deepEqual(parseSearchQuery('tag:平台断言'), { key: 'userTagHay', regex: false, fmt: null, unknownKey: null, text: '平台断言' });
   assert.equal(parseSearchQuery('userTag:platformAssertion').key, 'userTagHay');
   assert.equal(parseSearchQuery('usertag:x').key, 'userTagHay');
   assert.equal(parseSearchQuery('TAG:x').key, 'userTagHay', '限定名应大小写不敏感');
@@ -113,5 +113,8 @@ test('文案：三语 tooltip / 占位符都点明用户标签，且两种模式
     assert.doesNotMatch(I18N[lang].helpSyntaxTagRaw, /label|显示标签|顯示標籤/, lang + '.helpSyntaxTagRaw 不应提及标签');
     assert.match(I18N[lang].globalSearchPlaceholder, /user tag|用户标签|用戶標籤/, lang + '.globalSearchPlaceholder 应包含用户标签');
     assert.match(I18N[lang].toolbarSearch, /user tag|用户标签|用戶標籤/, lang + '.toolbarSearch 应包含用户标签');
+    // 末尾项只有 note（不再写 note / message / reason），且不带省略号。
+    assert.match(I18N[lang].toolbarSearch, /note$|说明$|說明$/, lang + '.toolbarSearch 应以 note 结尾');
+    assert.doesNotMatch(I18N[lang].toolbarSearch, /…$|\.\.\.$/, lang + '.toolbarSearch 不应带省略号');
   });
 });

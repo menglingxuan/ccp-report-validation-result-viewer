@@ -292,12 +292,14 @@ test('filteredFields 计数（ALL=78，HKTR=26，FAILED 过滤）', () => {
   assert.equal(app.filteredFields(item).length, 26, 'HKTR 渠道应为 26 个字段');
 });
 
-test('getMsgRows 警告与错误', () => {
+test('getMsgRows 警告与错误（工具栏搜索已不作用于消息类页签）', () => {
   T.setState(msgState());
-  assert.ok(app.getMsgRows('warnings').length > 0);
+  const allWarn = app.getMsgRows('warnings').length;
+  assert.ok(allWarn > 0);
 
+  // 工具栏搜索只过滤「字段比较」页签：给 state.search 也不影响警告 / 错误列表（改用各表列头筛选）。
   T.setState(msgState({ search: '配置映射缺失' }));
-  assert.ok(app.getMsgRows('warnings').every((w) => JSON.stringify(w).includes('配置映射缺失')));
+  assert.equal(app.getMsgRows('warnings').length, allWarn, '搜索词不应再过滤警告列表');
 
   // items[0] 全 PASSED，不应有错误；改用有失败字段的 item 验证错误筛选。
   T.setState(msgState({ itemId: DATA.items[2].tradeId }));

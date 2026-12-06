@@ -284,10 +284,10 @@ test('锚点查找：先用 id 三元组直取，再用 data-log-key 复核，�
   assert.match(body, /if \(nodes\[i\]\.getAttribute\('data-log-key'\) === key\) return nodes\[i\];/, '扫描按合成键精确匹配');
 });
 
-test('跳转：切到 logs 选项卡、清空文本搜索、必要时放宽作用域后定位并高亮', () => {
+test('跳转：切到 logs 选项卡、必要时放宽作用域后定位并高亮', () => {
   const body = bodyOf('function jumpToFieldLog(', 1600);
   assert.match(body, /state\.tab = 'logs';/, '应切到完整日志选项卡');
-  assert.match(body, /state\.search = '';/, '应清空文本搜索（否则目标行会被过滤掉）');
+  assert.equal(/state\.search = '';/.test(body), false, '工具栏搜索不再作用于日志页签，跳转时不应清空用户的搜索词');
   assert.match(body, /findLogAnchorEl\(target\.channel, target\.source, target\.fieldId\)/, '应定位锚点元素');
   assert.match(body, /state\.channel = 'ALL';\s*state\.source = 'ALL';/, '找不到锚点时应放宽渠道 / 来源作用域');
   assert.match(body, /flashLogLine\(el\)/, '定位成功后应高亮');

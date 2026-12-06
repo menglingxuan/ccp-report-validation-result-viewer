@@ -114,11 +114,13 @@ test('锁定按钮的数字 = 当前 tab 可见的锁定标签数（不会「已
   assert.match(chips, /\(locked \? shown > 0 : \(state\.tab === 'fields' && lockCount > 0\)\)/,
     '按钮出现条件应与可见锁定标签数挂钩');
 
-  const vis = bodyOf('function lockedVisibleCount() {', 900);
+  const vis = bodyOf('function lockedVisibleCount() {', 640);
   assert.match(vis, /if \(state\.tab === 'fields'\) return ACTIVE_FILTERS\.length;/, '字段比较 tab：锁定的就是当前这组过滤');
-  ['state.channel !== ', 'state.source', 'state.search.trim()'].forEach(function (k) {
-    assert.ok(vis.indexOf(k) !== -1, '消息类 tab 应只统计共享作用域三项：' + k);
+  // 工具栏搜索只作用于「字段比较」页签，其它页签没有搜索 chip → 只统计共享的渠道 / 来源渠道两项
+  ['state.channel !== ', 'state.source'].forEach(function (k) {
+    assert.ok(vis.indexOf(k) !== -1, '消息类 tab 应统计共享作用域项：' + k);
   });
+  assert.equal(/state\.search/.test(vis), false, '搜索只属于字段比较页，非字段页签不应计入可见锁定数');
   assert.equal(/msgFilter/.test(vis), false, 'msgFilter 从不锁定，不应计入可见锁定数');
   // 前提：字段 tab 的可见标签与锁定键同源（都用 state.tab === 'fields' 分支）
   assert.match(bodyOf('function activeFilters() {', 3000), /if \(state\.tab === 'fields'\) \{/,

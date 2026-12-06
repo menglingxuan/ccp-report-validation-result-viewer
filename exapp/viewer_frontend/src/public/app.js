@@ -2721,7 +2721,7 @@
       let n = 0;
       if (state.channel !== 'ALL') n++;
       if (state.source && state.source !== 'ALL') n++;
-      if (state.search.trim()) n++;
+      // 搜索只作用于字段比较页（该页走上面的分支），其它页签没有搜索 chip → 不计入。
       return n;
     }
     // 切换 item 时的过滤处理：锁定 → 保留（只丢不可应用的）；未锁定 → 整套复位。
@@ -3947,7 +3947,9 @@
           clear: function () { state.source = 'ALL'; state.colFilter.source = 'ALL'; state.msgFilter.source = 'ALL'; },
         });
       }
-      if (state.search.trim()) list.push({ label: '搜索: ' + state.search.trim(), clear: function () { state.search = ''; document.getElementById('search').value = ''; } });
+      // 工具栏搜索只作用于「字段比较」页签（见 filteredFields / getMsgRows）→ 其它页签不显示搜索 chip，
+      // 否则会出现「有过滤标签、数据却没变」的错位。
+      if (state.search.trim() && state.tab === 'fields') list.push({ label: '搜索: ' + state.search.trim(), clear: function () { state.search = ''; document.getElementById('search').value = ''; } });
       if (state.tab === 'fields') {
         COLUMNS.forEach(function (c) {
           if (c.key === 'channel' || c.key === 'source') return; // 已由上面的作用域 chip 表示
@@ -4655,7 +4657,10 @@
         { key: 'source',  label: 'colSource',  sortable: true, filter: 'select' },
         { key: 'type',    label: 'colType',    sortable: true, filter: 'select' },
         { key: 'value',   label: 'colElement', sortable: true, filter: 'text', title: '搜索元素' },
-        { key: 'note',    label: 'colNote',    sortable: true, filter: 'text', title: '搜索说明' },
+        // 列名用 colText（信息 / Message）而不是 colNote（说明 / Note）：这里的 note 存的是
+        // 未比较条目的补充信息，与字段比较表的「说明（remarks）」不是同一个概念，同名会混淆；
+        // 而且工具栏搜索只作用于字段比较表，避免与那里的「说明」列产生歧义。
+        { key: 'note',    label: 'colText',    sortable: true, filter: 'text', title: '搜索信息' },
         { key: 'ignored', label: 'colIgnored', sortable: true, filter: null, bulk: true },
       ],
       uncomparedItems: [
@@ -4689,10 +4694,9 @@
       else if (tab === 'errors') list = scopeErrors();
       else if (tab === 'uncompared') list = scopeUncompared();
       else list = scopeSkippedItems();
-      if (state.search.trim()) {
-        const q = state.search.trim().toLowerCase();
-        list = list.filter(function (m) { return JSON.stringify(m).toLowerCase().indexOf(q) !== -1; });
-      }
+      // 工具栏搜索**只作用于「字段比较」页签**（见 filteredFields），消息类页签不再套用：
+      // 消息行里的字段是「关联字段 / 元素 / 原因」，用字段名或表达式去搜会把整张表弄空，
+      // 而且提示文案也据此不再提「消息 / 原因」。过滤仍可用各表自己的列头筛选（msgFilter）。
       MSG_COLUMNS[tab].forEach(function (c) {
         const v = state.msgFilter[c.key];
         if (!v || v === 'ALL') return;
@@ -5219,11 +5223,10 @@
     let LOG_FIELD_SELECTION = '';
 
     function renderLogs() {
-      let lines = scopeLogs();
-      if (state.search.trim()) {
-        const q = state.search.trim().toLowerCase();
-        lines = lines.filter(l => String(l.text || '').toLowerCase().includes(q));
-      }
+      // 工具栏搜索**不作用于**「完整日志」页签：日志正文是展示文本，按搜索词过滤会让行数莫名变少，
+      // 而且那里的子串匹配与字段表 / 消息表的查询语法（field: / regex:）不一致，很容易被当成故障。
+      // 该页签只受作用域过滤（渠道 / 来源渠道）约束，见 scopeLogs()。
+      const lines = scopeLogs();
       // scope="field" 的行带定位锚点（**id 合成键** + data-log-key），供字段比较 / 关联字段 / 字段详情跳转高亮；
       // 其余日志行不带锚点（item / channel / source 级日志无法从字段侧定位）。
       // 同键序号按 item.logs 顺序编号（与当前搜索 / 作用域筛选无关）→ 同一行 id 稳定，跳转取 .1。
@@ -5275,8 +5278,9 @@
     }
     // 从字段比较 / 字段详情跳转到「完整日志」中该字段关联的首个日志行并高亮。
     //   - 日志锚点要求 channel / source / field 三者齐备（数据契约）；
-    //   - 文本搜索会过滤掉目标行，故先清空搜索；渠道 / 来源作用域同理——先按当前作用域尝试，
-    //     找不到锚点时放宽到 ALL 再定位（保证「能跳过去」，同时尽量不动用户的筛选）。
+    //   - 工具栏搜索**不影响**「完整日志」页签（见 renderLogs），因此跳转时不再清空搜索词；
+    //     渠道 / 来源作用域则会过滤日志行——先按当前作用域尝试，找不到锚点时放宽到 ALL 再定位
+    //     （保证「能跳过去」，同时尽量不动用户的筛选）。
     function jumpToFieldLog(channel, source, field) {
       const target = resolveFieldLogTarget(channel, source, field);
       if (!target) return false;
@@ -5284,9 +5288,6 @@
       state.rowId = -1;
       state.msgSort = { key: '', dir: 1 };
       state.msgFilter = {};
-      state.search = '';
-      const searchEl = document.getElementById('search');
-      if (searchEl) searchEl.value = '';
       closePopover();
       render();
       const locate = function (allowRelax) {
@@ -6586,7 +6587,17 @@ export function parseHash(raw) {
         const box = backdrop.querySelector('#globalSearchResults');
         if (!q) { box.innerHTML = ''; return; }
         const results = await globalSearchResults(q);
-        box.innerHTML = results.length
+        // 查询提示：① 未知限定名（如 `foo:bar`）会被当成全文搜索，必须告知；
+        // ② 命中数达到 globalSearchLimit 时结果被截断，也要告知（否则会以为只有这么多）。
+        const pq = parseSearchQuery(q);
+        const notes = [];
+        if (pq.unknownKey) {
+          notes.push('<div class="gs-note">' + esc(t('gsUnknownQualifier').replace('{key}', pq.unknownKey)) + '</div>');
+        }
+        if (results.length >= APP_LIMITS.globalSearchLimit) {
+          notes.push('<div class="gs-note">' + esc(t('gsTruncated').replace('{n}', String(APP_LIMITS.globalSearchLimit))) + '</div>');
+        }
+        box.innerHTML = notes.join('') + (results.length
           ? results.map(function (r) {
               return '<div class="gs-row" data-goto="' + esc(r.itemId) + '" data-field-id="' + esc(r.fieldId) + '" data-channel="' + esc(r.channel) + '" data-source="' + esc(r.source) + '">' +
                 '<span class="gs-item mono">' + esc(r.itemId) + '</span>' +
@@ -6596,7 +6607,7 @@ export function parseHash(raw) {
                 '<span class="gs-snippet">' + highlight(r.snippet, q) + '</span>' +
                 '</div>';
             }).join('')
-          : '<div class="empty">' + t('globalSearchNoResults') + '</div>';
+          : '<div class="empty">' + t('globalSearchNoResults') + '</div>');
       };
       input.addEventListener('input', function () { clearTimeout(timer); timer = setTimeout(doSearch, 150); });
       setTimeout(function () { input.focus(); }, 60);
