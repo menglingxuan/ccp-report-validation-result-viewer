@@ -62,7 +62,7 @@
   - **筛选控件与 state 必须双向同步**：`#itemSearch` / `#itemFilter`（状态下拉）/ `#reportDateFilter` 这三个控件**不随 render 回写**，因此统一由 `syncSidebarFilterControls()`（state → 控件）处理 —— `initState()`（切批次 / 回退默认数据后清空）与 `applyHash()`（深链接回填）**共用同一处**。此前只清 state 不清控件，会出现「下拉仍显示『全部通过』，但过滤标签与 item 列表已经重置」的错位（刷新页面反而是对的，因为控件由 HTML 默认值重建）。
   - **侧栏折叠期间不重排列表**：折叠时 `.sidebar` 是 `display:none`，所有量度都是 0，此时若切 item / 切批次触发 `renderSidebar()`，`layoutSidebarList()` 会写入 `top:0/bottom:0` → 展开后列表**盖住侧栏头部与筛选区**（以前得手动点一下侧栏才恢复）。现在 `layoutSidebarList()` 以 `list.offsetParent === null` 守卫直接跳过（保留上一次正确的 top/bottom），并在 `#sideExpand` 的点击里用 `requestAnimationFrame` 重新排一次（combined 模式直接 `renderSidebarVirtual()` 重建可见窗口）。
 - **常驻 item 导航（`‹ N / M ›`，位于「统计图表」图标左侧）**：
-  - 位置：详情标题栏 `.item-bar` 里的 `#itemNavBar`，排在 `#reportCats`（◔/▤/📄）**之前** → 紧贴「统计图表」左侧；与侧栏标题处 hover 浮出的箭头是两处入口、同一份状态。
+  - 位置：详情标题栏 `.item-bar` 里的 `#itemNavBar`，排在 `#reportCats`（统计图表 / 输入·配置文件 / 任务说明 三个 SVG 图标）**之前** → 紧贴「统计图表」左侧；与侧栏标题处 hover 浮出的箭头是两处入口、同一份状态。
   - 显隐：**常驻**，仅当（筛选后的）item 总数 `<= 1` 时隐藏（没有可切换的目标）。
   - 位置数字取**侧栏筛选后列表**（与 `J/K`、`moveItem` 同源），当前 item 被筛掉时显示 `– / M`；两处按钮 HTML 都由 `itemNavButtonHTML()` 生成，首/末项的置灰规则共用 `itemNavState()`。
   - **默认选中的 item = 侧栏列表的第一项**：`initState()` 用 `filteredItems()[0]`（侧栏按报告日期倒序，与数据文件里的顺序不同），而不是 `DATA.items[0]` —— 否则加载批次后位置会显示成「26 / 28」这种非 1 的值，而且选中项还落在侧栏可视区之外。深链接（`item=`）仍然优先。
