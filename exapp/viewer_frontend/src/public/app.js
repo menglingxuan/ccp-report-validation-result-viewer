@@ -23,7 +23,7 @@
       groupedToFlat, normalizeIgnoreConfig, msgIgnoreKey, flatToGrouped, parseIgnoreImport, applyIgnoreImport,
       listIgnoreEntries, countIgnoredByKey, removeIgnoreKeys,
       // 健康总览：整批计算 + 分块合并（大数据时按块回报进度 / 主线程分块让步）。
-      computeHealthPure, mergeHealthResults, HEALTH_CHUNK_SIZE, globalSearchPure,
+      computeHealthPure, mergeHealthResults, HEALTH_CHUNK_SIZE, globalSearchPure, rateLabel,
       normalizeDescriptionEx, parseMarkdownTable, inlineMarkdown, filterTableRows, sortTableRows, paginateRows, cycleSort,
       filterRowsByRules, FILTER_EMPTY,
       descExToolsVisible, pageItems, fitColWidths,
@@ -6562,9 +6562,9 @@ export function parseHash(raw) {
         const s = chStats[name];
         return { name: name, total: s.total, passed: s.passed, failed: s.failed, rate: s.total ? Math.round(s.passed / s.total * 100) : 0 };
       });
-      const ring = '<div class="chart-ring" style="background:conic-gradient(var(--pass) ' + h.rate + '%, var(--bar-bg) ' + h.rate + '% 100%)"><div class="chart-ring-val">' + h.rate + '%</div></div>';
+      const ring = '<div class="chart-ring" style="background:conic-gradient(var(--pass) ' + h.rate + '%, var(--bar-bg) ' + h.rate + '% 100%)"><div class="chart-ring-val">' + healthRateText(h.passed, h.failed, h.total) + '</div></div>';
       const rateBars = chList.map(function (c) {
-        return '<div class="chart-bar-row"><div class="chart-bar-label"><span>' + esc(c.name) + '</span><b>' + c.rate + '%</b></div>' +
+        return '<div class="chart-bar-row"><div class="chart-bar-label"><span>' + esc(c.name) + '</span><b>' + healthRateText(c.passed, c.failed, c.total) + '</b></div>' +
           '<div class="chart-bar"><div class="chart-bar-fill pass" style="width:' + c.rate + '%"></div></div></div>';
       }).join('');
       const failBars = chList.map(function (c) {
@@ -6593,14 +6593,18 @@ export function parseHash(raw) {
         (entries.length ? ' <span class="hf-count">' + entries.length + '</span>' : '') +
         ' <span class="chev">' + (collapsed ? '▸' : '▾') + '</span></button>';
       if (!collapsed) {
-        // 每行：item id + **A/B/C 格式**的统计（失败 / 字段总数 / 通过率%），条长 = 通过率。
-        // 与侧栏头部 `通过/失败/通过率` 一致：三个数用斜杠连成一段，不再分成两个数值块。
+        // 每行：item id + **A/B/C = 通过 / 失败 / 通过率%**（与侧栏头部同一个 A/B/C 口径），条长 = 通过率。
+        // 配色：通过 -> 绿色；失败 -> 红色；通过率非 100% -> 红色、100% -> 绿色。
         const rows = pageRows.map(function (p) {
-          const tip = t('failed') + ' ' + p.failed + ' / ' + t('fieldsTotal') + ' ' + p.total + ' · ' + t('passRate') + ' ' + p.rate + '%';
+          const passedN = p.total - p.failed;
+          const rateCls = p.rate >= 100 ? 'pass' : 'fail';
+          const tip = t('passed') + ' ' + passedN + ' / ' + t('failed') + ' ' + p.failed +
+            ' / ' + t('fieldsTotal') + ' ' + p.total + ' · ' + t('passRate') + ' ' + p.rate + '%';
           return '<div class="chart-bar-row hp-item-row" title="' + esc(tip) + '">' +
             '<div class="chart-bar-label"><span class="mono">' + esc(p.id) + '</span>' +
-            '<b class="hp-item-val">' + p.failed + '/' + p.total + '/' +
-            '<span class="hp-item-rate' + (p.rate >= 100 ? ' full' : '') + '">' + p.rate + '%</span></b></div>' +
+            '<b class="hp-item-val"><span class="hp-num pass">' + passedN + '</span>/' +
+            '<span class="hp-num fail">' + p.failed + '</span>/' +
+            '<span class="hp-num ' + rateCls + '">' + healthRateText(passedN, p.failed, p.total) + '</span></b></div>' +
             '<div class="chart-bar"><div class="chart-bar-fill pass" style="width:' + p.rate + '%"></div></div></div>';
         }).join('');
         const range = entries.length
@@ -6656,6 +6660,12 @@ export function parseHash(raw) {
       Object.assign(HEALTH_PROGRESS, { phase: '', loadDone: 0, loadTotal: 0, calcDone: 0, calcTotal: 0, pct: 0, running: true });
       if (!el) return run;
       el.hidden = false;
+      // 遮罩是绝对定位（inset:0）：先回到顶部，否则内容滚下去时遮罩会跑到视口外。
+      const body = el.parentElement;
+      if (body) {
+        body.classList.add('health-loading');
+        if (body.scrollTop) body.scrollTop = 0;
+      }
       healthProgressPaint();
       return run;
     }
@@ -6687,12 +6697,18 @@ export function parseHash(raw) {
       setTimeout(function () {
         if (HEALTH_PROGRESS.run !== run) return; // 已开始新一轮统计：不要把它刚点亮的进度条藏掉
         if (el.isConnected) el.hidden = true;
+        const body = el.parentElement;
+        if (body) body.classList.remove('health-loading');
       }, 220);
     }
     function healthProgressFail() {
       const el = document.getElementById('healthProgress');
       HEALTH_PROGRESS.running = false;
-      if (el) el.hidden = true;
+      if (el) {
+        el.hidden = true;
+        const body = el.parentElement;
+        if (body) body.classList.remove('health-loading');
+      }
     }
 
     // 上一次统计结果：**折叠 / 翻页 / 排序只重绘，不重算**。
@@ -6700,14 +6716,22 @@ export function parseHash(raw) {
     // 而这三类交互根本不改变数据，只是换一种呈现方式。
     let HEALTH_CACHE = null; // { key, result }
 
+    // 通过率文案（整数关键路径 + 「有失败时不给 100%」的修正）统一在 core.js 的 rateLabel()，
+    // 便于单测覆盖：字段数上千时 99.6% 会被 round 成 100%，看起来像「有 failed 却 100%」。
+    const healthRateText = rateLabel;
+
     function paintHealthBody(h) {
       const box = document.getElementById('healthBody');
       if (!box) return;
+      // 多文件模式下如果还有 item 文件没加载上（404 / 网络错），它会在统计里计 0 字段，
+      // 表现为「侧栏卡片说有失败、健康总览却看不到它」——必须明确告知，而不是默默少算。
+      const unloadedN = h.perItem.filter(function (p) { return p.loaded === false; }).length;
       box.innerHTML =
+        (unloadedN ? '<div class="health-miss">' + esc(t('healthUnloadedWarn').replace('{n}', String(unloadedN))) + '</div>' : '') +
         '<div class="health-grid">' +
         '<div class="health-card"><div class="h-label">' + t('healthItems') + '</div><div class="h-value">' + h.items.length + '</div></div>' +
         '<div class="health-card"><div class="h-label">' + t('fieldsTotal') + '</div><div class="h-value">' + h.total + '</div></div>' +
-        '<div class="health-card"><div class="h-label">' + t('passRate') + '</div><div class="h-value ok">' + h.rate + '%</div></div>' +
+        '<div class="health-card"><div class="h-label">' + t('passRate') + '</div><div class="h-value ok">' + healthRateText(h.passed, h.failed, h.total) + '</div></div>' +
         (warningsEnabled() ? '<div class="health-card"><div class="h-label">' + t('warnings') + '</div><div class="h-value warn">' + h.warnings + '</div></div>' : '') +
         '<div class="health-card"><div class="h-label">' + t('errors') + '</div><div class="h-value bad">' + h.errors + '</div></div>' +
         '</div>' +
@@ -6773,10 +6797,18 @@ export function parseHash(raw) {
         '</select>' +
         '<button class="tool-btn" id="healthUseSidebar">' + t('healthUseSidebarDate') + '</button>' +
         '</div>' +
-        // 统计进度条（运行中才显示）：阶段文案 + 真实百分比 + 流动动画。
-        '<div class="health-progress" id="healthProgress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" hidden>' +
-          '<div class="hp-head"><span class="hp-label"><span class="hp-spin" aria-hidden="true"></span><span id="healthProgressLabel"></span></span><span class="hp-pct" id="healthProgressPct"></span></div>' +
-          '<div class="hp-track"><div class="hp-bar" id="healthProgressBar"></div></div>' +
+        // 统计进度**遮罩**（仅运行中显示）：把弹窗内容虚化挡在后面，中间浮一张大卡片
+        // （旋转环 + 大号百分比 + 阶段文案 + 进度条）——数据量大时这是唯一的「还在跑」信号，
+        // 所以做成阻断式遮罩而不是一条细线：既醒目，也避免用户在统计过程中误点下面的筛选。
+        '<div class="health-overlay" id="healthProgress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" hidden>' +
+          '<div class="ho-card">' +
+            '<div class="ho-ring" aria-hidden="true"></div>' +
+            '<div class="ho-body">' +
+              '<div class="ho-pct" id="healthProgressPct"></div>' +
+              '<div class="ho-stage" id="healthProgressLabel"></div>' +
+              '<div class="hp-track"><div class="hp-bar" id="healthProgressBar"></div></div>' +
+            '</div>' +
+          '</div>' +
         '</div>' +
         '<div id="healthBody"></div>' +
         '</div></div>';

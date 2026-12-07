@@ -109,18 +109,30 @@ test('app：进度条接线（加载 → 计算 → 完成），且大开窗不�
   assert.equal(/await ensureAllLoaded\(/.test(openCode), false, 'openHealthOverview 不应阻塞等待全部加载');
 });
 
-test('UI：进度条 DOM / 样式 / 文案（三语齐全、无死键）', () => {
-  // DOM：role=progressbar + 阶段文案 + 百分比 + 轨道 / 条。
+test('UI：进度遮罩 DOM / 样式 / 文案（三语齐全、无死键）', () => {
+  // DOM：整块遮罩（阻断式）+ role=progressbar + 旋转环 + 大号百分比 + 阶段文案 + 进度条。
   assert.match(APP, /id="healthProgress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" hidden/);
+  assert.match(APP, /class="health-overlay" id="healthProgress"/, '应是一块覆盖弹窗内容的遮罩');
+  assert.match(APP, /class="ho-ring" aria-hidden="true"/, '居中大动画（旋转环）');
   assert.match(APP, /id="healthProgressLabel"/);
   assert.match(APP, /id="healthProgressBar"/);
   assert.match(APP, /id="healthProgressPct"/);
-  // 样式：轨道 + 渐变条 + 不确定态流动动画 + 减弱动效适配 + hidden 显式隐藏。
-  assert.match(HTML, /\.health-progress\[hidden\] \{ display: none; \}/);
+  // 样式：背景虚化 + 居中卡片 + 遮罩期间锁滚动 + 不确定态流动动画 + 减弱动效适配 + hidden 显式隐藏。
+  assert.match(HTML, /\.health-overlay \{[^}]*backdrop-filter: blur\(4px\)/, '遮罩应把背景虚化');
+  assert.match(HTML, /\.health-overlay \{[^}]*inset: 0/, '遮罩应铺满弹窗内容区');
+  assert.match(HTML, /\.health-overlay\[hidden\] \{ display: none; \}/);
+  assert.match(HTML, /\.modal-body\.health-loading \{ overflow: hidden; min-height: 260px; \}/, '遮罩期间应锁住滚动并给足最小高度');
+  assert.match(APP, /body\.classList\.add\('health-loading'\)/, '显示遮罩时应打上锁滚动的类');
+  assert.match(APP, /body\.classList\.remove\('health-loading'\)/, '结束时（含失败）应移除该类');
+  assert.match(HTML, /\.ho-card \{[^}]*box-shadow/, '居中卡片应浮起（阴影）');
+  assert.match(HTML, /\.ho-ring \{[^}]*animation: ho-spin/, '旋转环动画');
+  assert.match(HTML, /\.ho-pct \{[^}]*font-size: 26px/, '百分比应用大字号突出');
   assert.match(HTML, /\.hp-track \{[^}]*height: 8px/);
   assert.match(HTML, /\.hp-bar\.indeterminate \{[^}]*animation: hp-slide/);
   assert.match(HTML, /@keyframes hp-slide/);
   assert.match(HTML, /@media \(prefers-reduced-motion: reduce\)/);
+  // 显示遮罩时先回顶（绝对定位遮罩会随内容滚动移出视口）。
+  assert.match(APP, /if \(body\.scrollTop\) body\.scrollTop = 0;/, '显示遮罩时应先回顶');
   // 文案：三个阶段键必须三语齐全，且都带占位符（加载 / 统计两段）。
   LANGS.forEach((lang) => {
     assert.ok(I18N[lang].healthProgressStarting, lang + '.healthProgressStarting 缺失');

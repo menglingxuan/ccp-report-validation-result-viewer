@@ -1336,7 +1336,29 @@ export function diffSegments(a, b) {
   return { a: merge(as), b: merge(bs) };
 }
 
+// 通过率文案：整数百分比；但**有失败却四舍五入成 100%** 时保留一位小数（如 99.9%）。
+// 字段数上千时 99.6% 会被 round 成 100%，页面上就会出现「写着 100%、却明明有 failed」的矛盾观感。
+export function rateLabel(passed, failed, total) {
+  if (!total) return '0%';
+  const pct = passed / total * 100;
+  if (failed > 0 && Math.round(pct) >= 100) return (Math.floor(pct * 10) / 10).toFixed(1) + '%';
+  return Math.round(pct) + '%';
+}
+
 /* ---------- 健康总览（跨全部 item，支持按报告日期/渠道过滤） ---------- */
+// 消息 / 日志行的渠道名称：**名称优先，id 兜底**。
+// 界面（scopeErrors / scopeWarnings）一直按名称判断作用域；若这里改成纯按 id，
+// 一旦某条 message 的 `channel` 与 `channelId` 对不上（旧数据 / 手改数据），
+// 就会出现「错误选项卡看得到它、健康总览的类型分布里却没有」这种对不上的现象。
+// 以「界面上看到什么就算什么」为准：先信名称，名称缺失才按 id 反查（含已禁用渠道）。
+function refChannelName(item, m) {
+  if (m && typeof m.channel === 'string' && m.channel) return m.channel;
+  const id = m ? (m.channelId != null ? m.channelId : null) : null;
+  if (id == null) return null;
+  const ch = ((item && item.channels) || []).find(function (c) { return c.id === id; });
+  return ch ? ch.name : null;
+}
+
 // 口径：只统计**启用渠道**（channels[].enabled）的字段与消息；channel 参数为**渠道名**（界面/URL 口径）或 'ALL'。
 export function computeHealthPure(items, date, channel, ignoreConfig) {
   let total = 0, passed = 0, failed = 0, warnings = 0, errors = 0;
@@ -1344,15 +1366,18 @@ export function computeHealthPure(items, date, channel, ignoreConfig) {
   const list = (!date || date === 'ALL') ? items.slice() : items.filter(function (it) { return it.reportDate === date; });
   const perItem = list.map(function (it) {
     let pTotal = 0, pPassed = 0, pFailed = 0, pWarn = 0, pErr = 0;
-    const enabledIds = enabledChannelIds(it);
-    // 消息 / 日志的作用域判定：item 级（无渠道 id）恒在作用域内；渠道级必须已启用且命中渠道筛选。
+    const enabledNames = enabledChannelsOf(it).map(function (e) { return e.ch.name; });
+    // 消息 / 日志的作用域判定：item 级（无渠道）恒在作用域内；渠道级必须已启用且命中渠道筛选。
     const chInScope = function (m) {
-      const id = refChannelId(it, m);
-      if (id == null) return true;
-      if (enabledIds.indexOf(id) === -1) return false;
-      if (channel && channel !== 'ALL' && channelNameById(it, id) !== channel) return false;
+      const name = refChannelName(it, m);
+      if (name == null) return true;
+      if (enabledNames.indexOf(name) === -1) return false;
+      if (channel && channel !== 'ALL' && name !== channel) return false;
       return true;
     };
+    // 聚合 key 里的渠道名统一用 `refChannelName`；缺失时写空串（不能把 undefined 拼进 key，
+    // 否则表格里会出现一行渠道名为「undefined」的鬼数据）。
+    const aggKey = function (type, m) { return (type || '?') + '|' + (refChannelName(it, m) || ''); };
     enabledChannelsOf(it).forEach(function (entry) {
       const ch = entry.ch;
       if (channel && channel !== 'ALL' && ch.name !== channel) return;
@@ -1360,16 +1385,16 @@ export function computeHealthPure(items, date, channel, ignoreConfig) {
     });
     (it.errors || []).forEach(function (e) {
       if (!chInScope(e)) return;
-      pErr++; const k = (e.type || '?') + '|' + e.channel; errAgg[k] = (errAgg[k] || 0) + 1;
+      pErr++; const k = aggKey(e.type, e); errAgg[k] = (errAgg[k] || 0) + 1;
     });
     (it.warnings || []).forEach(function (w) {
       if (!chInScope(w)) return;
       // platform 跟随 item：计算忽略 key 时从 item 注入（source 条目自带，可能为空）。
       const wm = Object.assign({}, w, { platform: it.platform });
-      if (!msgIsIgnoredPure('warnings', wm, ignoreConfig)) { pWarn++; const k = (w.type || '?') + '|' + w.channel; warnAgg[k] = (warnAgg[k] || 0) + 1; }
+      if (!msgIsIgnoredPure('warnings', wm, ignoreConfig)) { pWarn++; const k = aggKey(w.type, w); warnAgg[k] = (warnAgg[k] || 0) + 1; }
     });
     total += pTotal; passed += pPassed; failed += pFailed; warnings += pWarn; errors += pErr;
-    return { id: it.tradeId, failed: pFailed, total: pTotal, rate: pTotal ? Math.round(pPassed / pTotal * 100) : 0, warnings: pWarn, errors: pErr };
+    return { id: it.tradeId, failed: pFailed, total: pTotal, rate: pTotal ? Math.round(pPassed / pTotal * 100) : 0, warnings: pWarn, errors: pErr, loaded: Array.isArray(it.channels) };
   });
   const rate = total ? Math.round(passed / total * 100) : 0;
   return { items: list, perItem: perItem, total: total, passed: passed, failed: failed, warnings: warnings, errors: errors, rate: rate, errAgg: errAgg, warnAgg: warnAgg };
@@ -1429,10 +1454,11 @@ export function computeHealthChunked(items, date, channel, ignoreConfig, onProgr
 // 侧栏卡片（app.js itemStatsAll）与写进多文件清单的 summary（sample-data.js）
 // 都走这里，保证「卡片字段数」与「字段表条数」永远一致。
 export function itemStatsPure(item, ignoreConfig) {
-  const enabledIds = enabledChannelIds(item);
+  const enabledNames = enabledChannelsOf(item).map(function (e) { return e.ch.name; });
+  // 与界面（scopeErrors / scopeWarnings）同口径：按**名称**判断作用域，名称缺失才按 id 反查。
   const inScope = function (m) {
-    const id = refChannelId(item, m);
-    return id == null || enabledIds.indexOf(id) !== -1;
+    const name = refChannelName(item, m);
+    return name == null || enabledNames.indexOf(name) !== -1;
   };
   let total = 0, passed = 0, failed = 0;
   let warnings = 0, warningsIgnored = 0, errors = 0, uncompared = 0, logs = 0;

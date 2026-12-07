@@ -49,14 +49,16 @@ test('页码：窗口化渲染（不再 1..pages 全量出按钮），且与 pag
   assert.equal(items[items.length - 1], 300, '总是显示末页');
 });
 
-test('行内容：「A/B/C」格式（失败/字段总数/通过率%），条长 = 通过率，悬停有完整说明', () => {
+test('行内容：「A/B/C = 通过/失败/通过率%」且按语义上色，条长 = 通过率', () => {
   const body = bodyOf('function renderHealthPerItem(h)');
-  // 三个数用斜杠连成**一段**文本（不再拆成两个数值块）。
-  assert.match(body, /p\.failed \+ '\/' \+ p\.total \+ '\/' \+/, '行内应为 A/B/C 格式（失败/总数/通过率%）');
-  assert.match(body, /hp-item-rate/, '通过率仍单独包一层（便于 100% 高亮）');
-  assert.match(body, /p\.rate \+ '%'/, '应显示通过率百分比');
+  // A = 通过数（总数 - 失败），B = 失败数，C = 通过率。
+  assert.match(body, /const passedN = p\.total - p\.failed;/, 'A 应为通过数');
+  assert.match(body, /<span class="hp-num pass">' \+ passedN/, 'A 用通过色');
+  assert.match(body, /<span class="hp-num fail">' \+ p\.failed/, 'B 用失败色');
+  assert.match(body, /const rateCls = p\.rate >= 100 \? 'pass' : 'fail';/, 'C：100% 绿、否则红');
+  assert.match(body, /'<span class="hp-num ' \+ rateCls \+ '">' \+ healthRateText\(passedN, p\.failed, p\.total\)/, 'C 显示通过率并上色');
   assert.match(body, /width:' \+ p\.rate \+ '%"/, '进度条长度应为通过率');
-  assert.match(body, /t\('failed'\) \+ ' ' \+ p\.failed \+ ' \/ ' \+ t\('fieldsTotal'\) \+ ' ' \+ p\.total \+ ' · ' \+ t\('passRate'\)/, '悬停说明应有失败数、字段总数与通过率');
+  assert.match(body, /t\('passed'\) \+ ' ' \+ passedN \+ ' \/ ' \+ t\('failed'\)/, '悬停说明应有通过/失败数');
   // 折叠标题带总数徽章；页脚显示当前区间。
   assert.match(body, /hf-count/);
   assert.match(body, /hp-item-meta/);
@@ -97,10 +99,11 @@ test('Worker 数据复用：items 仅在输入变化时重新下发（避免每�
   assert.match(APP, /HEALTH_SENT\.instance = -1;/);
 });
 
-test('样式：A/B/C 等宽不换行、100% 高亮、页脚区间与计数徽章', () => {
+test('样式：A/B/C 等宽不换行、通过绿 / 失败红、页脚区间与计数徽章', () => {
   assert.match(HTML, /\.hp-item-val \{[^}]*font-variant-numeric: tabular-nums/, 'A/B/C 应等宽，避免抖动');
   assert.match(HTML, /\.hp-item-val \{[^}]*white-space: nowrap/, 'A/B/C 不应折行');
-  assert.match(HTML, /\.hp-item-rate\.full \{ color: var\(--pass\); font-weight: 700; \}/, '100% 应高亮为通过色');
+  assert.match(HTML, /\.hp-item-val \.hp-num\.pass \{ color: var\(--pass\); \}/, '通过色');
+  assert.match(HTML, /\.hp-item-val \.hp-num\.fail \{ color: var\(--fail\); \}/, '失败色');
   assert.match(HTML, /\.hp-item-meta \{[^}]*text-align: right/, '区间页脚右对齐');
   assert.match(HTML, /\.health-fold \.hf-count \{[^}]*border-radius: 999px/, '总数徽章样式');
 });
