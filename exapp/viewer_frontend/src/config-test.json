@@ -57,6 +57,28 @@
     "clearLocalCache": true,
     "homeButton": true
   },
+  "healthOptions": {
+    "mode": "fields",
+    "cards": true,
+    "charts": {
+      "overall": true,
+      "channel": true,
+      "failDist": true,
+      "productCat": true,
+      "product": true,
+      "platform": true
+    },
+    "dist": true,
+    "items": true,
+    "items2": true,
+    "filters": {
+      "date": true,
+      "channel": true,
+      "platform": true,
+      "category": false,
+      "product": false
+    }
+  },
   "limits": {
     "pageSize": 20,
     "pageSizeOptions": [

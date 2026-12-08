@@ -57,6 +57,50 @@
     "clearLocalCache": false,
     "homeButton": false
   },
+  "healthOptions": {
+    "mode": "fields",
+    "cards": true,
+    "charts": {
+      "overall": true,
+      "channel": true,
+      "failDist": false,
+      "productCat": true,
+      "product": true,
+      "platform": true
+    },
+    "dist": false,
+    "items": true,
+    "items2": false,
+    "filters": {
+      "date": true,
+      "channel": true,
+      "platform": true,
+      "category": false,
+      "product": false
+    },
+    "show": {
+      "mode": true,
+      "cards": true,
+      "charts": {
+        "overall": true,
+        "channel": true,
+        "failDist": false,
+        "productCat": true,
+        "product": true,
+        "platform": true
+      },
+      "dist": false,
+      "items": true,
+      "items2": false,
+      "filters": {
+        "date": false,
+        "channel": false,
+        "platform": false,
+        "category": false,
+        "product": false
+      }
+    }
+  },
   "limits": {
     "pageSize": 20,
     "pageSizeOptions": [

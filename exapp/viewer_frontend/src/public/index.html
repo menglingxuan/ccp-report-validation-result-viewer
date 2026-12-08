@@ -1345,16 +1345,118 @@
     .chart-bar-row { margin: 8px 0; }
     .chart-bar-label { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
     .chart-bar-label b { color: var(--text); font-family: var(--mono); }
-    /* 「各 item 失败情况」行：左侧 item id，右侧 A/B/C = 通过 / 失败 / 通过率%
-       配色：通过绿、失败红；通过率非 100% 算失败色、100% 算通过色。 */
-    .hp-item-row .chart-bar-label { gap: 10px; }
-    .hp-item-row .chart-bar-label .mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .hp-item-val { flex: 0 0 auto; font-family: var(--mono); font-variant-numeric: tabular-nums; color: var(--text); white-space: nowrap; }
-    .hp-item-val .hp-num { font-weight: 700; }
-    .hp-item-val .hp-num.pass { color: var(--pass); }
-    .hp-item-val .hp-num.fail { color: var(--fail); }
+    /* 「Item 详细列表」：标题行（左标题 + 右搜索）+ 表格式统计结果 */
+    .hp-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+    .hp-search {
+      flex: 0 1 320px; min-width: 180px; padding: 6px 10px;
+      border: 1px solid var(--border); border-radius: 999px;
+      background: var(--surface); color: var(--text); font-size: 12px; outline: none;
+    }
+    .hp-search:focus { border-color: var(--accent); }
+    .hp-table-wrap { overflow-x: auto; }
+    .hp-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    .hp-table thead th {
+      text-align: left; font-weight: 600; color: var(--muted); font-size: 11px;
+      padding: 4px 8px; border-bottom: 1px solid var(--border); white-space: nowrap;
+    }
+    .hp-table tbody td { padding: 6px 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+    .hp-table tbody tr:last-child td { border-bottom: none; }
+    .hp-table tbody tr:hover { background: var(--hover); }
+    .hp-table .hp-col-num, .hp-table .hp-col-rate { text-align: center; }
+    /* 数值单元格与表头同一对齐方式，否则表头居中、数字靠左会显得「没对齐」。 */
+    .hp-table td.hp-num, .hp-table td.hp-item-pct, .hp-table td.hp-table-num { text-align: center; }
+    .hp-table .hp-col-act { text-align: right; width: 1%; }
+    .hp-table .hp-col-id, .hp-table .hp-col-dist { text-align: left; }
+    /* 无匹配提示：全局 .empty 是 34px padding 的整块空状态，表格里要收紧。 */
+    .hp-table td.empty { padding: 18px !important; }
+    .hp-item-id { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+    /* 堆叠条：item 结果只有 通过 / 非通过，所以只有绿 + 红两段。 */
+    .hp-stack { display: flex; width: 100%; min-width: 90px; height: 8px; border-radius: 999px; background: var(--bar-bg); overflow: hidden; }
+    .hp-seg { height: 100%; }
+    .hp-seg.pass { background: var(--pass); }
+    .hp-seg.fail { background: var(--fail); }
+    .hp-table .hp-num { font-family: var(--mono); font-variant-numeric: tabular-nums; font-weight: 700; }
+    .hp-table .hp-num.pass { color: var(--pass); }
+    .hp-table .hp-num.fail { color: var(--fail); }
+    .hp-item-pct { font-family: var(--mono); font-variant-numeric: tabular-nums; font-weight: 700; white-space: nowrap; }
+    .hp-item-pct.pass { color: var(--pass); }
+    .hp-item-pct.fail { color: var(--fail); }
+    .hp-item-open { border: 1px solid var(--border); background: var(--surface); color: var(--accent); border-radius: 999px; padding: 3px 10px; font-size: 12px; cursor: pointer; white-space: nowrap; }
+    .hp-item-open:hover { border-color: var(--accent); background: var(--accent-bg); }
     .hp-item-meta { margin-top: 8px; font-size: 11px; color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
+    .hf-count { font-family: var(--mono); font-size: 11px; color: var(--muted); background: var(--hover); border-radius: 999px; padding: 1px 8px; }
     .health-fold .hf-count { font-family: var(--mono); font-size: 11px; color: var(--muted); background: var(--hover); border-radius: 999px; padding: 1px 8px; }
+    /* 页签式布局：上下两层（上层 = 汇总视图，下层 = 逐个 item 明细） */
+    .ho-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 14px; border-bottom: 1px solid var(--border); }
+    .ho-tab {
+      position: relative; display: inline-flex; align-items: center; gap: 8px;
+      padding: 9px 14px; font: inherit; font-size: 13px; color: var(--text);
+      background: var(--surface-2); border: 1px solid var(--border); border-bottom: none;
+      border-radius: 10px 10px 0 0; cursor: pointer; white-space: nowrap;
+    }
+    .ho-tab:hover { color: var(--accent); border-color: var(--accent); }
+    .ho-tab.active { color: var(--accent); font-weight: 700; background: var(--surface); border-color: var(--border); }
+    .ho-tab.active::after { content: ''; position: absolute; left: 0; right: 0; bottom: -1px; height: 3px; background: var(--accent); border-radius: 3px 3px 0 0; }
+    .ho-tab-count { font-size: 12px; font-weight: 400; color: var(--muted); }
+    .ho-tab.active .ho-tab-count { color: var(--accent); }
+    .ho-panel { min-height: 140px; }
+    .ho-panel-title { font-size: 13px; font-weight: 600; margin-bottom: 8px; }
+    /* 「统计选项」按钮：靠右 + 主题色背景（与筛选下拉区分开，一眼能认出是入口） */
+    .health-datebar .ho-opts-btn {
+      margin-left: auto; font-weight: 600;
+      /* 常驻主题色（不是只在悬停时才变实色），与顶栏主按钮同一观感 */
+      background: var(--accent); color: #fff;
+      border-color: var(--accent);
+    }
+    .health-datebar .ho-opts-btn:hover { background: var(--accent); color: #fff; filter: brightness(.94); border-color: var(--accent); }
+    /* 统计选项：独立设置窗口（叠在健康总览之上，需手动关闭） */
+    .modal-backdrop.ho-opts-backdrop { z-index: 60; }
+    .modal.modal-opts { max-width: 620px; }
+    .modal-foot { display: flex; gap: 10px; justify-content: flex-end; align-items: center; padding: 12px 18px; border-top: 1px solid var(--border); }
+    .tool-btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .tool-btn.primary:hover { filter: brightness(.95); color: #fff; border-color: var(--accent); }
+    .tool-btn.primary:disabled { opacity: .45; cursor: not-allowed; filter: none; }
+    /* 不足两项时的即时提示（跟在按钮左边，不跳位） */
+    .ho-opt-warn { margin-right: auto; font-size: 12px; color: var(--fail); }
+    /* 缓存提示：标题下方一行安静的信息（ⓘ + 弱化色 + 细下划线分隔），不用警示色块 */
+    .ho-opts-note {
+      display: flex; align-items: center; gap: 7px;
+      margin: -2px 0 2px; padding-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+      font-size: 12px; color: var(--muted); line-height: 1.5;
+    }
+    .ho-opts-note-ico { font-size: 13px; opacity: .75; flex: 0 0 auto; }
+    /* 选项表单：按类别分节（统计方式 / 结果布局），布局内再分子类 */
+    .ho-opts-form { display: flex; flex-direction: column; gap: 16px; }
+    .ho-opt-sec h4 { margin: 0 0 8px; font-size: 13px; font-weight: 700; color: var(--text); }
+    .ho-opt-sub { padding: 8px 0; border-top: 1px dashed var(--border); }
+    .ho-opt-sub:first-of-type { border-top: none; padding-top: 0; }
+    .ho-opt-sh { font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 6px; }
+    .ho-opt { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text); cursor: pointer; }
+    .ho-opt input { accent-color: var(--accent); }
+    .ho-opt-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 6px 14px; }
+    /* 上层（汇总）容器：默认跟着内容长；用户拖过分隔条后固定高度、层内滚动 */
+    .ho-tier1 { overflow-y: auto; }
+    .ho-tier1.sized { padding-right: 2px; }
+    /* 设了上层高度后，图表区不再自己限高，否则一个区域里会出现两条滚动条 */
+    .ho-tier1.sized .health-charts { max-height: none; overflow-y: visible; }
+    /* 上下层分隔条：拖拽调整上层高度 */
+    .ho-splitter {
+      display: flex; align-items: center; justify-content: center;
+      height: 12px; margin: 8px 0 4px; cursor: ns-resize;
+      border-radius: 999px; background: transparent;
+    }
+    .ho-splitter-grip { width: 46px; height: 3px; border-radius: 2px; background: var(--border); transition: background .15s; }
+    .ho-splitter:hover .ho-splitter-grip, body.ho-resizing .ho-splitter-grip { background: var(--accent); }
+    body.ho-resizing { cursor: ns-resize; user-select: none; -webkit-user-select: none; }
+    /* 下层页签：与上层隔开一段，并带一条上分隔线，层级一眼能分清 */
+    .ho-tier2 { margin-top: 8px; padding-top: 4px; border-top: 1px dashed var(--border); }
+    .ho-tabs-sub { margin-bottom: 12px; }
+    .ho-tabs-sub .ho-tab { background: var(--surface-2); }
+    /* 健康总览窗口：比普通详情弹窗宽，容得下 5 张图表卡与 7 列表格 */
+    .modal.modal-health { max-width: 1260px; max-height: 92vh; }
+    /* Item 详细列表的搜索行 */
+    .hp-head { display: flex; align-items: center; justify-content: flex-start; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
     .chart-bar { height: 10px; background: var(--bar-bg); border-radius: 999px; overflow: hidden; }
     .chart-bar-fill { height: 100%; border-radius: 999px; }
     .chart-bar-fill.pass { background: var(--pass); }
@@ -1370,15 +1472,22 @@
     .cmp-val { font-family: var(--mono); font-size: 12px; color: var(--muted); }
 
     /* 健康总览 */
-    .health-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin-bottom: 14px; }
+    .health-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; margin-bottom: 10px; }
     /* 健康总览：有 item 文件没加载上时的提示条（否则会「默默少算」，看起来像统计错了）。 */
     .health-miss {
       margin-bottom: 12px; padding: 8px 12px; border-radius: 8px;
       border: 1px solid var(--warn); background: var(--warn-bg); color: var(--warn);
       font-size: 12px; font-weight: 600;
-    }    .health-card { border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; background: var(--surface-2); }
+    }
+    /* 筛选（日期 / 渠道 / 平台 / 产品分类 / 产品）组合下没有 item：中性提示，
+       否则满屏 0 与「无记录」看起来像统计坏了。 */
+    .health-nomatch {
+      margin-bottom: 12px; padding: 8px 12px; border-radius: 8px;
+      border: 1px solid var(--border); background: var(--surface-2); color: var(--muted);
+      font-size: 12px;
+    }    .health-card { border: 1px solid var(--border); border-radius: 10px; padding: 9px 12px; background: var(--surface-2); }
     .health-card .h-label { font-size: 12px; color: var(--muted); }
-    .health-card .h-value { font-size: 22px; font-weight: 600; margin-top: 2px; font-family: var(--mono); }
+    .health-card .h-value { font-size: 19px; font-weight: 600; margin-top: 1px; font-family: var(--mono); }
     .health-card .h-value.ok { color: var(--pass); }
     .health-card .h-value.bad { color: var(--fail); }
     .health-card .h-value.warn { color: var(--warn); }
@@ -1389,7 +1498,39 @@
     .health-table th:nth-child(2), .health-table td:nth-child(2) { width: 32%; }
     .health-table th:nth-child(3), .health-table td:nth-child(3) { width: 22%; }
     .health-count { font-family: var(--mono); font-weight: 600; }
-    .health-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin-bottom: 14px; }
+    /* 图表：固定三列（共 5 张卡，3+2 排布比 auto-fit 挤四列更好读）；
+       同行卡片等高（align-items: stretch，环图卡不再比旁边两张矮一截）；
+       整体限高 + 内部滚动，避免「产品」这种 8 行的卡把概览页签拉得很长。 */
+    .health-charts {
+      display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: stretch;
+      gap: 12px; margin-bottom: 10px; max-height: 300px; overflow-y: auto; padding-right: 4px;
+      scrollbar-width: thin; scrollbar-color: var(--border) transparent; overscroll-behavior: contain;
+    }
+    /* 卡片内部改成纵向 flex，环图那一行吃掉剩余高度并垂直居中，等高才不显空。
+       高度**按条目数自适应**：不再写死 210px——渠道只有一条（单渠道 / 按渠道筛选后）时
+       整行会被三行条形的高度撑得空荡荡；现在卡片跟内容走，同一行的卡片仍由 stretch 对齐。 */
+    .health-charts .chart-card { display: flex; flex-direction: column; }
+    .health-charts .chart-ring-row { flex: 1 1 auto; gap: 22px; }
+    /* 条形列表：条目少时卡片自然变矮；条目多时到上限再在卡内滚动，不会把概览拉得很长。
+       行距固定（不走 space-evenly）——被同行拉高时后面留白即可，不要把两条差距拉得很开。 */
+    .chart-bars {
+      flex: 1 1 auto; display: flex; flex-direction: column; justify-content: flex-start;
+      max-height: 200px; overflow-y: auto; min-height: 0;
+      scrollbar-width: thin; scrollbar-color: var(--border) transparent;
+    }
+    /* 概览的环图：直径由 JS 按同行条形条目数写在 --ho-ring 上（单渠道时自动变小，不把整行撑高），
+       环宽与中心字号都用相对值跟着缩，小环图也不会糊成一块。 */
+    .health-charts .chart-ring { width: var(--ho-ring, 124px); height: var(--ho-ring, 124px); }
+    .health-charts .chart-ring::after { inset: 14%; }
+    .health-charts .chart-ring-val { font-size: calc(var(--ho-ring, 124px) * 0.19); }
+    /* 概览里的图表排得比侧栏统计图更紧凑：行距收紧一点，整行高度才不会虚高。 */
+    .health-charts .chart-title { margin-bottom: 6px; }
+    /* 条目间距取中：3px 太挤、5px 偏松，回到 4px */
+    .health-charts .chart-bar-row { margin: 4px 0; }
+    .health-charts .chart-bar-label { margin-bottom: 4px; }
+    .chart-ring-meta { font-size: 13px; color: var(--muted); line-height: 1.9; }
+    .chart-ring-meta b { font-family: var(--mono); color: var(--text); font-weight: 600; }
+    @media (max-width: 900px) { .health-charts { grid-template-columns: 1fr; } }
     .health-sortable { cursor: pointer; user-select: none; }
     .health-sortable:hover { color: var(--accent); }
     .health-sortable .sort-arrow { font-size: 10px; color: var(--accent); margin-left: 3px; }
@@ -1583,8 +1724,14 @@
     .date-hint:empty { display: none; }
 
     /* 健康总览日期栏 */
-    .health-datebar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; font-size: 13px; color: var(--muted); }
-    .health-datebar select { padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); font-size: 13px; outline: none; cursor: pointer; }
+    /* 筛选行：报告日期 / 渠道 / 平台 / 产品分类 / 产品 + 右侧「统计选项」。5 个下拉要挤在一行，
+       所以间距收紧、下拉限宽（值过长时截断显示，悬停仍能在原生下拉里看全）。 */
+    .health-datebar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 14px; font-size: 13px; color: var(--muted); }
+    .health-datebar select { padding: 5px 6px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); font-size: 13px; outline: none; cursor: pointer; max-width: 150px; text-overflow: ellipsis; }
+    /* 过滤器容器：只是为了让「统计选项」应用后能整块重建，不介入 flex 排版 */
+    .health-filters { display: contents; }
+    /* 平台值最长（OTC-PLATFORM-A / B / C），单独给宽一点的额度；再长才截断。 */
+    .health-datebar select#healthPlatform { max-width: 190px; }
 
     /* 健康总览统计进度：**整块遮罩 + 背景虚化 + 居中大动画**（仅运行中显示）。
        数据量大时（多文件模式要拉全部 item、或统计几十万字段）这是唯一的「还在跑」信号，

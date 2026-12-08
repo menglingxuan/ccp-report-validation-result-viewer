@@ -1345,6 +1345,25 @@ export function rateLabel(passed, failed, total) {
   return Math.round(pct) + '%';
 }
 
+// 通过率**视觉宽度**（环形图的 conic-gradient / 条形图的 width）：
+// 不取整，保留两位小数。用 rateLabel 的数字再去算宽度就会出现
+// 「文字 99.6%、图标却是满格 100%」的不一致；这里直接用真实比例，并夹在 0–100。
+export function ratePct(passed, total) {
+  if (!total) return 0;
+  const pct = passed / total * 100;
+  if (!isFinite(pct)) return 0;
+  return Math.min(100, Math.max(0, Math.round(pct * 100) / 100));
+}
+
+// 表格里的通过率（固定两位小数）：同样只允许「真·100%」显示 100.00%。
+// 99.996% 直接 toFixed(2) 会变成 100.00%，但它其实还有失败字段 → 向下取到 99.99%。
+export function rateText2(passed, total) {
+  if (!total) return '0.00%';
+  const pct = passed / total * 100;
+  if (passed < total && pct.toFixed(2) === '100.00') return (Math.floor(pct * 100) / 100).toFixed(2) + '%';
+  return pct.toFixed(2) + '%';
+}
+
 /* ---------- 健康总览（跨全部 item，支持按报告日期/渠道过滤） ---------- */
 // 消息 / 日志行的渠道名称：**名称优先，id 兜底**。
 // 界面（scopeErrors / scopeWarnings）一直按名称判断作用域；若这里改成纯按 id，
@@ -1360,44 +1379,132 @@ function refChannelName(item, m) {
 }
 
 // 口径：只统计**启用渠道**（channels[].enabled）的字段与消息；channel 参数为**渠道名**（界面/URL 口径）或 'ALL'。
-export function computeHealthPure(items, date, channel, ignoreConfig) {
-  let total = 0, passed = 0, failed = 0, warnings = 0, errors = 0;
+//
+// plan（可选）= 「只算界面需要的部分」，用于按统计选项跳过无用计算：
+//   fields  : 汇总字段总数 / 通过 / 失败（摘要卡、环图、各维度图表要用）
+//   perItem : 逐个 item 的 { failed, total }（Item 明细表、按 item 统计要用）
+//   counts  : 警告 / 错误**条数**（摘要卡要用）
+//   agg     : 按「类型 × 渠道」聚合（错误/警告分布页签要用）
+// 缺省全为 true（保持旧行为，其它调用方无需改动）。`unloaded`（未加载的 item 数）始终统计，
+// 它只是一次 Array.isArray 判断，用来保留「数据没加载全」的提示。
+// 注意：perItem 的每一行也带该 item 的 warnings / errors，所以 perItem 打开时消息循环照样跑，
+// 保证「跳过没开的统计项」只会少算，绝不会让**已经在显示的数字**变样。
+const HEALTH_PLAN_ALL = { fields: true, perItem: true, counts: true, agg: true };
+export function normalizeHealthPlan(plan) {
+  if (!plan || typeof plan !== 'object') return HEALTH_PLAN_ALL;
+  return {
+    fields: plan.fields !== false,
+    perItem: plan.perItem !== false,
+    counts: plan.counts !== false,
+    agg: plan.agg !== false,
+  };
+}
+
+// 健康总览的 item 级筛选（平台 / 产品分类 / 产品）：'ALL' 或缺省 = 不过滤。
+// 三者都是 **item 自身的属性**，所以直接在进入统计前过滤 item，字段 / 逐 item 明细 /
+// 类型×渠道聚合 / 各维度图表会自动跟随，不需要各处再补一遍判断。
+const HEALTH_FILTER_ALL = { platform: 'ALL', category: 'ALL', product: 'ALL' };
+export function normalizeHealthFilters(f) {
+  if (!f || typeof f !== 'object') return HEALTH_FILTER_ALL;
+  const val = function (v) { return (v == null || v === '' || v === 'ALL') ? 'ALL' : String(v); };
+  return { platform: val(f.platform), category: val(f.category), product: val(f.product) };
+}
+
+export function computeHealthPure(items, date, channel, ignoreConfig, plan, filters) {
+  const P = normalizeHealthPlan(plan);
+  const F = normalizeHealthFilters(filters);
+  let total = 0, passed = 0, failed = 0, warnings = 0, errors = 0, unloaded = 0;
   const errAgg = {}, warnAgg = {};
-  const list = (!date || date === 'ALL') ? items.slice() : items.filter(function (it) { return it.reportDate === date; });
-  const perItem = list.map(function (it) {
+  // 日期 + item 级属性（平台 / 产品分类 / 产品）一次过滤完，下面全都基于这份清单。
+  const list = items.filter(function (it) {
+    if (date && date !== 'ALL' && it.reportDate !== date) return false;
+    if (F.platform !== 'ALL' && (it.platform || '') !== F.platform) return false;
+    if (F.category !== 'ALL' && (it.productCategory || '') !== F.category) return false;
+    if (F.product !== 'ALL' && (it.product || '') !== F.product) return false;
+    return true;
+  });
+  const perItem = P.perItem ? [] : null;
+  // 字段循环比消息循环重得多（每个渠道 × 每个来源 × 每个字段），只在确实需要时才跑。
+  const needFields = P.fields || P.perItem;
+  // 消息循环只在「条数 / 聚合 / 逐 item 明细」需要时跑（明细行里也带着该 item 的警告与错误数，
+  // 所以 perItem 也要跑一遍——这样跳过与否都不会让 perItem 的形状变样）。
+  const needMsgs = P.counts || P.agg || P.perItem;
+  list.forEach(function (it) {
+    if (!Array.isArray(it.channels)) unloaded++;
     let pTotal = 0, pPassed = 0, pFailed = 0, pWarn = 0, pErr = 0;
-    const enabledNames = enabledChannelsOf(it).map(function (e) { return e.ch.name; });
-    // 消息 / 日志的作用域判定：item 级（无渠道）恒在作用域内；渠道级必须已启用且命中渠道筛选。
-    const chInScope = function (m) {
-      const name = refChannelName(it, m);
-      if (name == null) return true;
-      if (enabledNames.indexOf(name) === -1) return false;
-      if (channel && channel !== 'ALL' && name !== channel) return false;
-      return true;
-    };
-    // 聚合 key 里的渠道名统一用 `refChannelName`；缺失时写空串（不能把 undefined 拼进 key，
-    // 否则表格里会出现一行渠道名为「undefined」的鬼数据）。
-    const aggKey = function (type, m) { return (type || '?') + '|' + (refChannelName(it, m) || ''); };
-    enabledChannelsOf(it).forEach(function (entry) {
-      const ch = entry.ch;
-      if (channel && channel !== 'ALL' && ch.name !== channel) return;
-      (ch.sources || []).forEach(function (s) { (s.fields || []).forEach(function (fd) { pTotal++; fd.result === 'PASSED' ? pPassed++ : pFailed++; }); });
-    });
-    (it.errors || []).forEach(function (e) {
-      if (!chInScope(e)) return;
-      pErr++; const k = aggKey(e.type, e); errAgg[k] = (errAgg[k] || 0) + 1;
-    });
-    (it.warnings || []).forEach(function (w) {
-      if (!chInScope(w)) return;
-      // platform 跟随 item：计算忽略 key 时从 item 注入（source 条目自带，可能为空）。
-      const wm = Object.assign({}, w, { platform: it.platform });
-      if (!msgIsIgnoredPure('warnings', wm, ignoreConfig)) { pWarn++; const k = aggKey(w.type, w); warnAgg[k] = (warnAgg[k] || 0) + 1; }
-    });
-    total += pTotal; passed += pPassed; failed += pFailed; warnings += pWarn; errors += pErr;
-    return { id: it.tradeId, failed: pFailed, total: pTotal, rate: pTotal ? Math.round(pPassed / pTotal * 100) : 0, warnings: pWarn, errors: pErr, loaded: Array.isArray(it.channels) };
+    if (needFields) {
+      enabledChannelsOf(it).forEach(function (entry) {
+        const ch = entry.ch;
+        if (channel && channel !== 'ALL' && ch.name !== channel) return;
+        (ch.sources || []).forEach(function (s) {
+          (s.fields || []).forEach(function (fd) { pTotal++; fd.result === 'PASSED' ? pPassed++ : pFailed++; });
+        });
+      });
+    }
+    if (needMsgs) {
+      const enabledNames = enabledChannelsOf(it).map(function (e) { return e.ch.name; });
+      // 消息 / 日志的作用域判定：item 级（无渠道）恒在作用域内；渠道级必须已启用且命中渠道筛选。
+      const chInScope = function (m) {
+        const name = refChannelName(it, m);
+        if (name == null) return true;
+        if (enabledNames.indexOf(name) === -1) return false;
+        if (channel && channel !== 'ALL' && name !== channel) return false;
+        return true;
+      };
+      // 聚合 key 里的渠道名统一用 `refChannelName`；缺失时写空串（不能把 undefined 拼进 key，
+      // 否则表格里会出现一行渠道名为「undefined」的鬼数据）。
+      const aggKey = function (type, m) { return (type || '?') + '|' + (refChannelName(it, m) || ''); };
+      (it.errors || []).forEach(function (e) {
+        if (!chInScope(e)) return;
+        pErr++;
+        if (P.agg) { const k = aggKey(e.type, e); errAgg[k] = (errAgg[k] || 0) + 1; }
+      });
+      (it.warnings || []).forEach(function (w) {
+        if (!chInScope(w)) return;
+        // platform 跟随 item：计算忽略 key 时从 item 注入（source 条目自带，可能为空）。
+        const wm = Object.assign({}, w, { platform: it.platform });
+        if (msgIsIgnoredPure('warnings', wm, ignoreConfig)) return;
+        pWarn++;
+        if (P.agg) { const k = aggKey(w.type, w); warnAgg[k] = (warnAgg[k] || 0) + 1; }
+      });
+    }
+    if (P.fields) { total += pTotal; passed += pPassed; failed += pFailed; }
+    // 消息循环没跑时 pWarn / pErr 恒为 0，直接累加即可（不需要再判断一次）。
+    warnings += pWarn; errors += pErr;
+    if (perItem) perItem.push({ id: it.tradeId, pid: it.platformOriTradeId || '', failed: pFailed, total: pTotal, rate: pTotal ? Math.round(pPassed / pTotal * 100) : 0, warnings: pWarn, errors: pErr, loaded: Array.isArray(it.channels) });
   });
   const rate = total ? Math.round(passed / total * 100) : 0;
-  return { items: list, perItem: perItem, total: total, passed: passed, failed: failed, warnings: warnings, errors: errors, rate: rate, errAgg: errAgg, warnAgg: warnAgg };
+  return { items: list, perItem: perItem || [], total: total, passed: passed, failed: failed, warnings: warnings, errors: errors, rate: rate, errAgg: errAgg, warnAgg: warnAgg, unloaded: unloaded };
+}
+
+/**
+ * 「Item 详细列表 2」的分组统计：按**平台 Trade ID**（platformOriTradeId）合并，
+ * 同一个平台 Trade ID 下的多个 item 合成一行（字段数 / 通过 / 失败直接相加，通过率按合计算）。
+ *
+ * - 只统计「在本作用域内有字段」的 item（total > 0，与 Item 详细列表同口径）；
+ * - 没有平台 Trade ID 的 item **自成一组**（用自身 item id 当键），不会互相乱归并；
+ * - 结果按失败数降序（最该看的排前面），失败数相同按平台 Trade ID 升序，保证顺序稳定；
+ * - `ids` 带上组内 item id（最多 20 个，用于悬停提示），`items` 为组内 item 数。
+ */
+export function healthGroupsPure(perItem) {
+  const map = new Map();
+  (perItem || []).forEach(function (p) {
+    if (!p || !(p.total > 0)) return;
+    const key = p.pid || p.id;
+    let g = map.get(key);
+    if (!g) { g = { id: key, items: 0, total: 0, passed: 0, failed: 0, ids: [] }; map.set(key, g); }
+    g.items++;
+    g.total += p.total;
+    g.failed += p.failed;
+    g.passed += p.total - p.failed;
+    if (g.ids.length < 20) g.ids.push(p.id);
+  });
+  const list = Array.from(map.values());
+  list.sort(function (a, b) {
+    if (b.failed !== a.failed) return b.failed - a.failed;
+    return a.id < b.id ? -1 : (a.id > b.id ? 1 : 0);
+  });
+  return list;
 }
 
 /* ---------- 健康总览分块计算（为大数据提供进度回报） ----------
@@ -1427,6 +1534,7 @@ export function mergeHealthResults(a, b) {
     errors: a.errors + b.errors,
     rate: total ? Math.round(passed / total * 100) : 0,
     errAgg: errAgg, warnAgg: warnAgg,
+    unloaded: (a.unloaded || 0) + (b.unloaded || 0),
   };
 }
 
@@ -1434,14 +1542,16 @@ export function mergeHealthResults(a, b) {
  * 分块计算健康总览，逐块回报进度。
  * @param {number} [chunkSize] 覆盖默认块大小（测试用小块验证合并等价性）
  * @param {(done:number,total:number)=>void} [onProgress] 每块结束后调用
+ * @param {object} [plan] 只算界面需要的部分（见上），缺省全算
+ * @param {object} [filters] item 级筛选 { platform, category, product }，缺省全不过滤
  */
-export function computeHealthChunked(items, date, channel, ignoreConfig, onProgress, chunkSize) {
+export function computeHealthChunked(items, date, channel, ignoreConfig, onProgress, chunkSize, plan, filters) {
   const list = items || [];
   const size = (typeof chunkSize === 'number' && chunkSize > 0) ? Math.floor(chunkSize) : HEALTH_CHUNK_SIZE;
-  if (!list.length) return computeHealthPure(list, date, channel, ignoreConfig);
+  if (!list.length) return computeHealthPure(list, date, channel, ignoreConfig, plan, filters);
   let acc = null;
   for (let i = 0; i < list.length; i += size) {
-    const part = computeHealthPure(list.slice(i, i + size), date, channel, ignoreConfig);
+    const part = computeHealthPure(list.slice(i, i + size), date, channel, ignoreConfig, plan, filters);
     acc = acc ? mergeHealthResults(acc, part) : part;
     if (onProgress) onProgress(Math.min(list.length, i + size), list.length);
   }

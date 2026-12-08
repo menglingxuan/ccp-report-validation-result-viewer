@@ -21,6 +21,7 @@ public class ValidationConfig {
     private Urls urls;
     private Ui ui;
     private Features features;
+    private HealthOptions healthOptions;
     private Limits limits;
     private BatchesConfig batches;
     private ColumnsConfig columns;
@@ -123,6 +124,54 @@ public class ValidationConfig {
         private String listMode;
         private String detailMode;
         private Integer panelWidth;
+    }
+
+    /**
+     * Defaults of the health-overview "statistics options" window.
+     *
+     * <p>The viewer stores the user's own choice in localStorage; that always wins, while
+     * "reset to defaults" restores this block.</p>
+     */
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class HealthOptions {
+        /** {@code fields} (per field) or {@code items} (per item). */
+        private String mode;
+        private Boolean cards;
+        private Charts charts;
+        private Boolean dist;
+        private Boolean items;
+        /** Show the second detail list (merged by platform trade id). */
+        private Boolean items2;
+        private Filters filters;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class Charts {
+        private Boolean overall;
+        private Boolean channel;
+        private Boolean failDist;
+        private Boolean productCat;
+        private Boolean product;
+        private Boolean platform;
+    }
+
+    /** Which dropdowns the health-overview filter bar shows (disabled = hidden and ignored). */
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class Filters {
+        private Boolean date;
+        private Boolean channel;
+        private Boolean platform;
+        private Boolean category;
+        private Boolean product;
     }
 
 

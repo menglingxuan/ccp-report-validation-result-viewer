@@ -24,7 +24,11 @@ self.onmessage = function (e) {
         function (done, total) {
           self.postMessage({ id: id, progress: { phase: 'calc', done: done, total: total } });
         },
-        p.chunkSize
+        p.chunkSize,
+        // 只算界面需要的部分：未开启的统计项（图表/分布/明细）跳过计算
+        p.plan,
+        // item 级筛选（平台 / 产品分类 / 产品），缺省全部
+        p.filters
       );
       self.postMessage({ id: id, ok: true, result: result });
     } else if (msg.type === 'globalSearch') {

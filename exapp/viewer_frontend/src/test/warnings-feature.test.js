@@ -56,7 +56,7 @@ test('门禁：页签 / 统计 / 筛选 / 圆点 / 健康总览 / 忽略配置�
   assert.match(APP, /\(p\.st === 'WARN' && warningsEnabled\(\)\)/, '深链接 st=WARN 应受控');
   assert.match(APP, /if \(kind === 'warnings' && !warningsEnabled\(\)\) return 0;/, '字段警告圆点应受控');
   assert.match(APP, /warningsEnabled\(\) \? '<div class="health-card">/, '健康总览警告卡应受控');
-  assert.match(APP, /\(\(warningsEnabled\(\) && APP_FEATURES\.healthDist\) \? renderHealthAggTable\('warn'/, '健康总览警告分布表应受控');
+  assert.match(APP, /\(\(warningsEnabled\(\) && APP_FEATURES\.healthDist(?: && HEALTH_OPTS\.dist)?\) \? renderHealthAggTable\('warn'/, '健康总览警告分布表应受控');
   assert.match(APP, /return warningsEnabled\(\) \? defs : defs\.filter\(function \(kv\) \{ return kv\[0\] !== 'warn'; \}\);/, '忽略配置窗口的警告页签应受控');
 });
 
@@ -69,9 +69,9 @@ test('分布表开关：一个 features.healthDist 同时控制「错误分布�
     assert.equal(cfg.features.healthDist, true, f + ' 应显式声明 healthDist: true（默认行为不变）');
   });
   assert.equal(SCHEMA.properties.features.properties.healthDist.type, 'boolean', 'schema 应声明 healthDist');
-  // 渲染门禁：两张表都读同一个开关
-  assert.match(APP, /\(APP_FEATURES\.healthDist \? renderHealthAggTable\('err'/, '错误分布表应受 healthDist 控制');
-  assert.match(APP, /\(\(warningsEnabled\(\) && APP_FEATURES\.healthDist\) \? renderHealthAggTable\('warn'/, '警告分布表应受 healthDist 与 warnings 双重控制');
+  // 渲染门禁：两张表都读同一个开关（统计选项里的「分布」再叠一层）
+  assert.match(APP, /\(\(APP_FEATURES\.healthDist(?: && HEALTH_OPTS\.dist)?\) \? renderHealthAggTable\('err'/, '错误分布表应受 healthDist 控制');
+  assert.match(APP, /\(\(warningsEnabled\(\) && APP_FEATURES\.healthDist(?: && HEALTH_OPTS\.dist)?\) \? renderHealthAggTable\('warn'/, '警告分布表应受 healthDist 与 warnings 双重控制');
   // 不要留下两个旧的双开关键
   const all = APP + JSON.stringify(HELP) + read('docs/CONFIG.md') + JSON.stringify(SCHEMA);
   assert.equal(/healthErrDist|healthWarnDist/.test(all), false, '不应残留 healthErrDist / healthWarnDist');

@@ -21,6 +21,7 @@ const SRC_DIR = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const PUBLIC_DIR = path.join(SRC_DIR, 'public');
 const read = (p) => fs.readFileSync(p, 'utf8');
 const APP = read(path.join(PUBLIC_DIR, 'app.js'));
+const CORE = read(path.join(PUBLIC_DIR, 'core.js'));
 const WORKER = read(path.join(PUBLIC_DIR, 'worker.js'));
 const HTML = read(path.join(PUBLIC_DIR, 'index.html'));
 
@@ -49,37 +50,148 @@ test('页码：窗口化渲染（不再 1..pages 全量出按钮），且与 pag
   assert.equal(items[items.length - 1], 300, '总是显示末页');
 });
 
-test('行内容：「A/B/C = 通过/失败/通过率%」且按语义上色，条长 = 通过率', () => {
-  const body = bodyOf('function renderHealthPerItem(h)');
-  // A = 通过数（总数 - 失败），B = 失败数，C = 通过率。
-  assert.match(body, /const passedN = p\.total - p\.failed;/, 'A 应为通过数');
-  assert.match(body, /<span class="hp-num pass">' \+ passedN/, 'A 用通过色');
-  assert.match(body, /<span class="hp-num fail">' \+ p\.failed/, 'B 用失败色');
-  assert.match(body, /const rateCls = p\.rate >= 100 \? 'pass' : 'fail';/, 'C：100% 绿、否则红');
-  assert.match(body, /'<span class="hp-num ' \+ rateCls \+ '">' \+ healthRateText\(passedN, p\.failed, p\.total\)/, 'C 显示通过率并上色');
-  assert.match(body, /width:' \+ p\.rate \+ '%"/, '进度条长度应为通过率');
-  assert.match(body, /t\('passed'\) \+ ' ' \+ passedN \+ ' \/ ' \+ t\('failed'\)/, '悬停说明应有通过/失败数');
-  // 折叠标题带总数徽章；页脚显示当前区间。
-  assert.match(body, /hf-count/);
+test('「Item 详细列表」：搜索行 + 表格式结果，百分比两位小数', () => {
+  const body = bodyOf('function renderHealthPerItem(h, entries)');
+  // 页签名已经写明了「Item 详细列表（共 N 个）」，面板里只留搜索框
+  assert.match(body, /class="hp-head"/, '应有搜索行');
+  assert.equal(/class="hp-title"/.test(body), false, '面板内不再重复标题');
+  assert.match(body, /id="healthItemSearch"/, '应有搜索框');
+  assert.match(body, /placeholder="' \+ esc\(t\('healthItemSearch'\)\)/, '搜索框应提示搜什么');
+  assert.equal(/data-fold="peritem"/.test(body), false, '页签里不需要折叠按钮');
+  // 表格列：Item | 通过 | 失败 | 字段总数 | 通过率 | 分布 | 详情
+  assert.match(body, /<table class="hp-table">/, '结果应为表格式');
+  const head = body.slice(body.indexOf('<thead>'), body.indexOf('</thead>'));
+  const thOrder = ["t('colItemId')", "t('passed')", "t('failed')", "t('fieldsTotal')", "t('passRate')", "t('healthColDist')"];
+  let last = -1;
+  thOrder.forEach((k) => {
+    const at = head.indexOf(k);
+    assert.ok(at > last, '表头顺序不对：' + k);
+    last = at;
+  });
+  // 单元格：通过 / 失败 / 总数 / 通过率 / 堆叠条 / 详情
+  assert.match(body, /<td class="hp-num pass">' \+ passedN/, '通过列（绿）');
+  assert.match(body, /<td class="hp-num fail">' \+ p\.failed/, '失败列（红）');
+  assert.match(body, /<td class="hp-num mono">' \+ p\.total/, '字段总数列');
+  assert.match(body, /class="hp-item-pct ' \+ rateCls \+ '">' \+ rateText2\(passedN, p\.total\)/, '通过率列');
+  assert.match(body, /class="hp-seg pass" style="width:' \+ passPct/, '绿段 = 通过占比');
+  assert.match(body, /class="hp-seg fail" style="width:' \+ failPct/, '红段 = 失败占比');
+  assert.equal(/hp-seg warn/.test(body), false, '不应有警告色段（item 无 WARN 结果类型）');
+  assert.equal(/hp-pill/.test(body), false, '状态胶囊已移除');
+  // 两位小数 + 百分比颜色（100% 绿，否则红）；且只有真·100% 才显示 100.00%（见 core.js rateText2）
+  assert.match(APP, /rateLabel, ratePct, rateText2,/, 'app 应从 core 引入 rateText2');
+  assert.match(CORE, /export function rateText2\(passed, total\) \{\s*\r?\n\s*if \(!total\) return '0\.00%';\s*\r?\n\s*const pct = passed \/ total \* 100;\s*\r?\n\s*if \(passed < total && pct\.toFixed\(2\) === '100\.00'\)/, '通过率两位小数且有失败时不给 100.00%');
+  assert.match(body, /const rateCls = ok \? 'pass' : 'fail';/);
+  // 悬停说明、区间页脚、分页、空结果
+  assert.match(body, /t\('passed'\) \+ ' ' \+ passedN \+ ' \/ ' \+ t\('failed'\)/, '悬停说明');
   assert.match(body, /hp-item-meta/);
-  assert.match(body, /HEALTH_PERITEM_PAGE_SIZE/, '仍应分页（每页 30 条）');
-  // 按渠道筛选后，作用域内 0 个字段的 item 不应列成「0/0 · 0%」空行。
-  assert.match(body, /h\.perItem\.filter\(function \(p\) \{ return p\.total > 0; \}\)/, '应过滤掉作用域内无字段的 item');
+  assert.match(APP, /const HEALTH_PERITEM_PAGE_SIZE = 10;/, '默认为 10 条/页');
+  assert.match(body, /HEALTH_PERITEM_PAGE_SIZE/, '仍应分页');
+  assert.match(body, /t\('healthItemNoMatch'\)/, '无匹配时应有提示');
+  // 作用域内 0 个字段的 item 不列（过滤逻辑落在 healthPerItemEntries，页签计数与表格共用）
+  const entriesFn = bodyOf('function healthPerItemEntries(h)');
+  assert.match(entriesFn, /if \(!\(p\.total > 0\)\) return false;/, '应过滤掉作用域内无字段的 item');
 });
 
-test('交互：折叠 / 翻页 / 排序走缓存重绘，不再重算统计', () => {
+test('搜索：只匹配 item id / 平台 Trade ID，纯前端过滤不重算', () => {
+  const entriesFn = bodyOf('function healthPerItemEntries(h)');
+  assert.match(APP, /let HEALTH_ITEM_SEARCH = '';/, '应有列表搜索状态');
+  assert.match(entriesFn, /const q = HEALTH_ITEM_SEARCH\.trim\(\)\.toLowerCase\(\);/, '取当前搜索词');
+  assert.match(entriesFn, /p\.id\.toLowerCase\(\)\.indexOf\(q\) !== -1 \|\| pidOf\(p\.id\)\.toLowerCase\(\)\.indexOf\(q\) !== -1/,
+    '只搜 item id 或平台 Trade ID');
+  assert.match(APP, /function platformIdLookup\(on\) \{/, '平台 Trade ID 应走查表');
+  assert.match(APP, /m\.set\(it\.tradeId, it\.platformOriTradeId \|\| ''\)/, '查表取 platformOriTradeId');
+  // 输入事件：更新搜索词 + 回第 1 页 + 缓存重绘（不重算）
+  assert.match(APP, /if \(e\.target\.id === 'healthItemSearch'\) \{/);
+  assert.match(APP, /if \(e\.target\.id !== 'healthItem2Search'\) return;/, '第二个列表也有搜索框');
+  assert.match(APP, /HEALTH_ITEM_SEARCH = e\.target\.value;[\s\S]{0,120}HEALTH_PAGE\.peritem = 1;[\s\S]{0,40}repaintHealthFromCache\(\);/,
+    '输入时应重置页码并只重绘');
+  // 重绘会重建输入框：必须还原焦点与光标，否则输入第二个字符就丢焦点
+  assert.match(APP, /const focusId = \(active && \(active\.id === 'healthItemSearch' \|\| active\.id === 'healthItem2Search'\)\)/, '两个搜索框都还原焦点');
+  assert.match(APP, /input\.setSelectionRange\(caret, caret\)/, '重绘后应还原光标');
+  // 每次开窗清空搜索词
+  assert.match(APP, /HEALTH_ITEM_SEARCH = '';[\s\S]{0,260}HEALTH_PAGE\.peritem = 1;[\s\S]{0,80}document\.body\.appendChild\(backdrop\);/);
+});
+
+test('上下层之间可拖动调整高度（分隔条 + 高度保持）', () => {
+  let state = /let HEALTH_SPLIT_H = 0;/.test(APP);
+  assert.ok(state, '应有上层高度状态（0 = 自动）');
+  const paint = bodyOf('function paintHealthBody(h)');
+  assert.match(paint, /'<div class="ho-tier1' \+ \(HEALTH_SPLIT_H \? ' sized' : ''\)/, '上层按拖动高度加 sized 类');
+  assert.match(paint, /style="height:' \+ HEALTH_SPLIT_H \+ 'px"/, '上层应用拖定高度');
+  assert.match(paint, /class="ho-splitter" id="healthSplitter" role="separator"/, '应有分隔条');
+  assert.match(paint, /t\('healthSplitTip'\)/, '分隔条应有提示文案');
+  // 拖拽：改高度 + 夹在 180 与「弹窗高度 - 150」之间，松手后移除监听
   const open = bodyOf('async function openHealthOverview()');
-  // 三个交互都必须调用 repaintHealthFromCache()
-  assert.equal((open.match(/repaintHealthFromCache\(\);/g) || []).length, 3,
-    '排序 / 翻页 / 折叠 三处都应重绘而非重算');
-  assert.equal(/renderHealthBody\(HEALTH_DATE, HEALTH_CHANNEL\);/.test(open), false,
-    '不应在这三个交互里重新统计');
+  assert.match(open, /e\.target\.closest\('#healthSplitter'\)/, '应识别分隔条');
+  assert.match(open, /const maxH = Math\.max\(180, Math\.round\(body\.clientHeight - 150\)\);/, '上限给下层留空间');
+  assert.match(open, /const h = Math\.max\(180, Math\.min\(maxH, startH \+ ev\.clientY - startY\)\);/, '高度按拖动距离计算并夹紧');
+  assert.match(open, /HEALTH_SPLIT_H = Math\.round\(h\);/, '拖动结果写入状态（重绘后保持）');
+  assert.match(open, /document\.body\.classList\.remove\('ho-resizing'\);/, '松手后恢复光标');
+  assert.match(open, /HEALTH_SPLIT_H = 0;/, '每次开窗回到自动高度');
+  // 样式：分隔条可拖、设高后层内滚（避免两层滚动条）
+  assert.match(HTML, /\.ho-splitter \{[^}]*cursor: ns-resize;/, '分隔条显示上下拖动光标');
+  assert.match(HTML, /\.ho-tier1 \{ overflow-y: auto; \}/, '上层可内部滚动');
+  assert.match(HTML, /\.ho-tier1\.sized \.health-charts \{ max-height: none; overflow-y: visible; \}/, '设高后图表区不再二次滚动');
+  assert.match(HTML, /body\.ho-resizing \{ cursor: ns-resize;/, '拖动时全局光标');
+});
+
+test('交互：详情按钮关总览并切到该 item', () => {
+  const open = bodyOf('async function openHealthOverview()');
+  assert.match(open, /const openItem = e\.target\.closest\('\[data-health-open\]'\);/, '应识别详情按钮');
+  assert.match(open, /const id = openItem\.getAttribute\('data-health-open'\);/, '取行上的 item id');
+  assert.match(open, /backdrop\.remove\(\);[\s\S]{0,80}selectItem\(id\);/, '关窗后 selectItem 切到该 item');
+});
+
+test('页签式布局：上层汇总页签 + 下层 Item 明细页签', () => {
+  const tabs = bodyOf('function healthTabsHTML(h, entries)');
+  assert.match(tabs, /role="tablist"/, '应有页签容器');
+  assert.match(tabs, /\{ key: 'overview', label: t\('healthTabOverview'\)/, '第一个页签是总体概览');
+  assert.match(tabs, /if \(distOn\) tabs\.push\(\{ key: 'err'/, '错误分布页签受 healthDist + 统计选项控制');
+  assert.match(tabs, /if \(warningsEnabled\(\) && distOn\) tabs\.push\(\{ key: 'warn'/, '警告分布页签受 warnings + healthDist + 统计选项控制');
+  assert.equal(/key: 'items'/.test(tabs), false, 'Item 明细不在上层页签里');
+  assert.match(tabs, /if \(!tabs\.some\(function \(x\) \{ return x\.key === HEALTH_TAB; \}\)\) HEALTH_TAB = 'overview';/, '当前页签不可用时回退到总体概览');
+  // 下层页签：逐个 item + （开启时）按平台 Trade ID 合并的「Item 详细列表 2」
+  const sub = bodyOf('function healthItemTierHTML(entries, groups)');
+  assert.match(sub, /ho-tabs-sub/, '下层是独立一条页签栏');
+  assert.match(sub, /tabs\.push\(\{ key: 'items', label: t\('healthPerItem'\)/, '下层页签是 Item 详细列表');
+  assert.match(sub, /healthPerItemTotal/, '带「共 N 个」');
+  assert.match(sub, /if \(HEALTH_OPTS\.items2\) tabs\.push\(\{ key: 'items2'/, '开启时多一个「Item 详细列表 2」页签');
+  assert.match(sub, /healthPerItem2Tip/, '页签带「按平台 Trade ID 合并」的提示');
+  // 上下两层都渲染：面板内容跟随上层页签，明细表常驻下层
+  const paint = bodyOf('function paintHealthBody(h)');
+  assert.match(paint, /healthTabsHTML\(h, perItemEntries\)/, '应渲染上层页签栏');
+  assert.match(paint, /'<div class="ho-panel" role="tabpanel">' \+ \(panels\[HEALTH_TAB\] \|\| ''\)/, '只渲染当前上层页签内容');
+  assert.match(paint, /healthItemTierHTML\(perItemEntries, groupEntries\)/, '应渲染下层页签栏');
+  assert.match(paint, /\(panels\[HEALTH_ITEM_TAB\] \|\| ''\)/, '下层按当前页签渲染对应表格');
+  assert.match(paint, /HEALTH_OPTS\.cards/, '总体概览的摘要卡片受布局选项控制');
+  assert.match(paint, /<div class="health-charts">' \+ chartsHTML/, '图表受布局选项控制');
+  // 页签里不再有图标
+  assert.equal(/ho-tab-ico|<svg/.test(APP.slice(APP.indexOf('function healthTabButton('), APP.indexOf('function renderHealthPerItem('))), false, '页签不应带图标');
+  // 切页签走缓存：数据没变，绝不重新统计
+  const open = bodyOf('async function openHealthOverview()');
+  assert.match(open, /HEALTH_TAB = tab\.getAttribute\('data-htab'\);[\s\S]{0,80}repaintHealthFromCache\(\);/, '切页签只重绘');
+  assert.match(open, /HEALTH_TAB = 'overview';/, '每次开窗回到总体概览页签');
+});
+
+test('交互：排序 / 翻页 / 切页签 / 列表搜索走缓存重绘，不再重算统计', () => {
+  const open = bodyOf('async function openHealthOverview()');
+  // 排序 / 翻页 / 切页签 / 搜索 四处交互都必须调用 repaintHealthFromCache()
+  // （统计选项已改成独立窗口，其重绘在 openHealthOptions 里；下层页签切换与第二个搜索框是新增的两处）
+  assert.equal((open.match(/repaintHealthFromCache\(\);/g) || []).length, 6,
+    '排序 / 翻页 / 上下层页签切换 / 两个列表的搜索 都应重绘而非重算');
+  // renderHealthBody（重新统计）只允许出现在筛选 change 处理器里（外加首次打开那次）；
+  // 点击类的排序 / 翻页 / 切页签 / 搜索一律重绘。
+  const changeBlock = open.slice(open.indexOf("backdrop.addEventListener('change'"), open.indexOf("backdrop.addEventListener('mousedown'"));
+  assert.equal((open.match(/renderHealthBody\(/g) || []).length,
+    (changeBlock.match(/renderHealthBody\(/g) || []).length + 1,
+    '除首次打开外，只有筛选变更（date / channel / 平台 / 产品分类 / 产品）才重新统计');
+  assert.match(open, /renderHealthBody\('ALL', 'ALL'\);/, '首次打开按全部日期 / 渠道统计');
   // 缓存本身：新一轮计算开始时失效，算完写入。
   const render = bodyOf('async function renderHealthBody(date, channel)');
   assert.match(render, /HEALTH_CACHE = null;/, '开始新一轮计算时应让旧缓存失效');
-  assert.match(render, /HEALTH_CACHE = \{ key: healthCacheKey\(date, channel\), result: h \};/, '算完应写入缓存');
+  assert.match(render, /HEALTH_CACHE = \{ key: healthCacheKey\(HEALTH_DATE, HEALTH_CHANNEL\), result: h \};/, '算完应写入缓存（用归一后的筛选值）');
   // 缓存命中判定必须同时比对日期与渠道（否则切了筛选却拿旧结果）。
-  assert.match(APP, /function healthCacheKey\(date, channel\) \{ return String\(date\) \+ '\|' \+ String\(channel\); \}/);
+  assert.match(APP, /function healthCacheKey\(date, channel\) \{ return String\(date\) \+ '\|' \+ String\(channel\) \+ '\|' \+ healthPlanSig\(\) \+ '\|' \+ healthFilterSig\(\); \}/, '缓存键带统计计划与筛选');
   assert.match(APP, /if \(!HEALTH_CACHE \|\| HEALTH_CACHE\.key !== healthCacheKey\(HEALTH_DATE, HEALTH_CHANNEL\)\) \{/);
 });
 
@@ -99,11 +211,26 @@ test('Worker 数据复用：items 仅在输入变化时重新下发（避免每�
   assert.match(APP, /HEALTH_SENT\.instance = -1;/);
 });
 
-test('样式：A/B/C 等宽不换行、通过绿 / 失败红、页脚区间与计数徽章', () => {
-  assert.match(HTML, /\.hp-item-val \{[^}]*font-variant-numeric: tabular-nums/, 'A/B/C 应等宽，避免抖动');
-  assert.match(HTML, /\.hp-item-val \{[^}]*white-space: nowrap/, 'A/B/C 不应折行');
-  assert.match(HTML, /\.hp-item-val \.hp-num\.pass \{ color: var\(--pass\); \}/, '通过色');
-  assert.match(HTML, /\.hp-item-val \.hp-num\.fail \{ color: var\(--fail\); \}/, '失败色');
+test('样式：表格布局、搜索框、两段堆叠条、详情按钮', () => {
+  assert.match(HTML, /\.hp-head \{ display: flex; align-items: center; justify-content: flex-start;/, '搜索行布局');
+  assert.match(HTML, /\.hp-search \{[^}]*border-radius: 999px/, '搜索框为胶囊形');
+  assert.match(HTML, /\.ho-tab\.active \{ color: var\(--accent\); font-weight: 700;/, '当前页签高亮');
+  assert.match(HTML, /\.ho-tab\.active::after \{[^}]*height: 3px; background: var\(--accent\);/, '当前页签下划线');
+  assert.match(HTML, /\.ho-tier2 \{[^}]*border-top: 1px dashed var\(--border\);/, '下层页签与上层分隔');
+  assert.match(HTML, /\.modal\.modal-health \{ max-width: 1260px;/, '健康总览窗口更宽（5 个筛选要挤在一行）');
+  assert.match(HTML, /\.health-charts \{[^}]*max-height: 300px; overflow-y: auto;/, '图表区限高并内滚动');
+  assert.match(HTML, /\.ho-panel \{ min-height: 140px; \}/, '页签面板');
+  assert.match(HTML, /\.hp-table \{ width: 100%; border-collapse: collapse;/, '表格式结果');
+  assert.match(HTML, /\.hp-table \.hp-col-num, \.hp-table \.hp-col-rate \{ text-align: center; \}/, '数值列表头居中');
+  assert.match(HTML, /\.hp-table td\.hp-num, \.hp-table td\.hp-item-pct[^{]*\{ text-align: center; \}/, '数值单元格与表头同对齐');
+  assert.match(HTML, /\.hp-stack \{[^}]*display: flex;/, '堆叠条应横向拼两段');
+  assert.match(HTML, /\.hp-seg\.pass \{ background: var\(--pass\); \}/);
+  assert.match(HTML, /\.hp-seg\.fail \{ background: var\(--fail\); \}/);
+  assert.match(HTML, /\.hp-table \.hp-num\.pass \{ color: var\(--pass\); \}/);
+  assert.match(HTML, /\.hp-table \.hp-num\.fail \{ color: var\(--fail\); \}/);
+  assert.match(HTML, /\.hp-item-pct\.pass \{ color: var\(--pass\); \}/);
+  assert.match(HTML, /\.hp-item-pct\.fail \{ color: var\(--fail\); \}/);
+  assert.match(HTML, /\.hp-item-open \{[^}]*border-radius: 999px/, '详情按钮为胶囊形');
   assert.match(HTML, /\.hp-item-meta \{[^}]*text-align: right/, '区间页脚右对齐');
-  assert.match(HTML, /\.health-fold \.hf-count \{[^}]*border-radius: 999px/, '总数徽章样式');
+  assert.match(HTML, /\.hf-count \{[^}]*border-radius: 999px/, '总数徽章样式');
 });

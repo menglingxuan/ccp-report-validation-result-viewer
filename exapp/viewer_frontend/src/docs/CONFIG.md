@@ -49,6 +49,7 @@ REPORT_VIEWER_CONFIG=prod node server.js
 | `urls` | 对象 | 数据 / 忽略规则 / 批次索引 / 扫描接口的路径 |
 | `ui` | 对象 | 界面默认项 |
 | `features` | 对象 | 24 个功能开关 |
+| `healthOptions` | 对象 | 健康总览「统计选项」的默认值（统计方式 / 结果布局 / 显示哪些过滤器），见 §10 |
 | `limits` | 对象 | 分页与数量上限 |
 | `batches` | 对象 | 最近批次面板的行为配置 |
 | `columns` | 对象 | 默认列可见性 |
@@ -279,3 +280,49 @@ localStorage（偏好 / 上次批次 / 置顶 / 忽略与收藏镜像）与 Inde
 | `remarks` | 说明 | 说明 | `field.remarks` |
 
 > `eoEl`/`aoEl`/`eoCvtEl`/`aoCvtEl`/`vdtEl`/`eoUnconverted`/`aoUnconverted` 为数据快速预览列，默认隐藏，可通过「列选择」或 `columns.default` 开启。
+
+## 10. `healthOptions`
+
+健康总览「统计选项」窗口的**默认值**。用户在窗口里点「应用」后，选择会写进浏览器 localStorage（键 `reportValidationHealthOpts.v1`，带租户前缀）并**优先于本配置**；窗口里的「恢复默认」把**草稿**恢复成本块配置的默认值（仍需点「应用」才生效，与其它勾选一致）。
+
+| 键 | 默认值 | 说明 |
+|---|---|---|
+| `mode` | `fields` | 统计方式：`fields` 逐字段 / `items` 逐 item（一个 item 只算一次，含任一失败字段即算失败） |
+| `cards` | `true` | 摘要卡片（Item 数 / 字段总数 / 通过率 / 警告 / 错误） |
+| `charts.overall` | `true` | 整体通过率环图 |
+| `charts.channel` | `true` | 渠道通过率对比 |
+| `charts.failDist` | `true` | 失败分布（按渠道） |
+| `charts.productCat` | `true` | 产品分类通过率对比 |
+| `charts.product` | `true` | 产品通过率对比 |
+| `charts.platform` | `true` | 平台通过率对比 |
+| `dist` | `true` | 「错误·警告分布」页签（还须 `features.healthDist` 开启） |
+| `items` | `true` | 下层「Item 详细列表」 |
+| `items2` | `true` | 下层「Item 详细列表 2」：按**平台 Trade ID**（`platformOriTradeId`）合并统计，同一平台 Trade ID 的多个 item 合成一行（字段数 / 通过 / 失败相加，无平台 Trade ID 的 item 自成一组）；prod 默认 `false` |
+| `filters.date` | `true` | 筛选行显示「报告日期」 |
+| `filters.channel` | `true` | 筛选行显示「报告渠道」 |
+| `filters.platform` | `true` | 筛选行显示「平台」 |
+| `filters.category` | `false` | 筛选行显示「产品分类」 |
+| `filters.product` | `false` | 筛选行显示「产品」 |
+| `show` | 见下 | **统计选项窗口里哪些项对用户可见**（结构与上面的选项一一对应，省略 = 全部可见） |
+
+`show` 子块（完整结构与选项相同，这里只列键名）：
+
+| 键 | 默认值 | 说明 |
+|---|---|---|
+| `show.mode` | `true` | 显示「统计方式」分组 |
+| `show.cards` | `true` | 显示「摘要卡片」 |
+| `show.charts.overall` / `.channel` / `.failDist` / `.productCat` / `.product` / `.platform` | `true` | 逐张图表的开关是否可见 |
+| `show.dist` | `true` | 显示「错误·警告分布」 |
+| `show.items` | `true` | 显示「Item 详细列表」 |
+| `show.items2` | `true` | 显示「Item 详细列表 2」 |
+| `show.filters.date` / `.channel` / `.platform` / `.category` / `.product` | `true` | 五个过滤器开关是否可见 |
+
+要点：
+
+- **未启用的过滤器 = 不存在**：既不显示在筛选行，也不参与统计（内部按「全部」处理）；用户把它关掉时其已选值会重置为「全部」，不会留下「看不见却仍在过滤」的鬼状态。
+- **`show` 里的 `false` = 对用户隐藏（管理员锁定）**：该项不再出现在「统计选项」窗口里，但仍按 `healthOptions` 里的值生效；`show.filters.date = false` 与 `filters.date` 是两件事——前者让用户看不到这个开关，后者让这个过滤器根本不存在。
+- **整组自动隐藏**：某个分组（统计方式 / 过滤器 / 结果布局，以及结果布局下的 摘要 / 图表 / 明细 子组）一个可见项都不剩时，整组连同标题都不渲染；连整窗一个可见项都没有时，「统计选项」按钮本身也不显示。
+- 「结果布局至少 2 项」的下限会随可见项收缩（`min(2, 可见项数)`），所以把可选项缩到很少时用户仍能应用。
+- 未被统计选项开启的部分**不参与计算**（`healthComputePlan()`），关掉图表 / 分布 / 明细能省掉对应的工作量；已开启部分的数字与全量计算完全一致。
+- 该块省略时使用内置默认值（即上表），只写部分键时其余沿用默认值。
+- **各配置的差异**：`config.json` / `config-dev.json` / `config-test.json` 三项内容相同（`show` 不写 = 全部可见）；`config-prod.json` 额外把 `charts.failDist`、`dist`、`items2` 置 `false`（失败分布图、错误·警告分布页签、「Item 详细列表 2」默认不启用），并用 `show` 把「过滤器」整组、`show.charts.failDist`、`show.dist`、`show.items2` 都置 `false`（这些在统计选项里不显示，用户改不了）——筛选行的日期 / 渠道 / 平台照旧可用。

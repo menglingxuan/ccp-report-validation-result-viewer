@@ -418,8 +418,10 @@ test('日志锚点：合成键用 id，因此跨 item / 改名都不影响定位
 /* ---------------- 7. 健康总览的渠道图表：口径必须与 header 一致（只算启用渠道） ---------------- */
 
 test('健康总览渠道图表：只统计启用渠道，且渠道清单由数据得出（不写死 CHANNELS）', () => {
-  const start = APP.indexOf('function healthChartsHTML(');
-  assert.notEqual(start, -1, '未找到 healthChartsHTML');
+  // 渠道 / 产品 / 产品分类三张图共用同一个汇总函数 healthGroupStats（同一份启用口径）：
+  // 断言就落在这个函数上，避免三处各写一遍循环而步调不一致。
+  const start = APP.indexOf('function healthGroupStats(');
+  assert.notEqual(start, -1, '未找到 healthGroupStats');
   // 取函数体（花括号配平），只在这个作用域内断言。
   let i = APP.indexOf('{', start);
   let depth = 0, end = -1;
@@ -427,14 +429,42 @@ test('健康总览渠道图表：只统计启用渠道，且渠道清单由数�
     if (APP[i] === '{') depth++;
     else if (APP[i] === '}') { depth--; if (depth === 0) { end = i; break; } }
   }
-  assert.ok(end > start, 'healthChartsHTML 花括号未闭合');
+  assert.ok(end > start, 'healthGroupStats 花括号未闭合');
   const body = APP.slice(start, end);
   // ① 必须经 enabledChannelsOf 取渠道（与 computeHealthPure / 字段表 / 侧栏卡片同一口径）。
-  assert.match(body, /enabledChannelsOf\(it\)\.forEach\(/, '渠道图表应按启用渠道展开');
+  assert.match(body, /enabledChannelsOf\(it\)\.forEach\(/, '图表汇总应按启用渠道展开');
   // ② 不允许再直接遍历 it.channels（那会把禁用渠道的字段也计入，渠道失败数之和 ≠ header 失败数）。
   assert.equal(/\(it\.channels \|\| \[\]\)\.forEach|it\.channels\.forEach/.test(body), false,
-    '渠道图表不应直接遍历 it.channels（禁用渠道会被误计）');
-  // ③ 渠道清单来自数据（chStats），而不是写死的 CHANNELS 三项。
-  assert.match(body, /Object\.keys\(chStats\)\.map\(/, '渠道清单应由数据得出');
-  assert.equal(/CHANNELS\.filter/.test(body), false, '不应再用写死的 CHANNELS 过滤');
+    '不应直接遍历 it.channels（禁用渠道会被误计）');
+  // ③ 维度清单来自数据（Object.keys(stats)），而不是写死的 CHANNELS 三项。
+  assert.match(body, /Object\.keys\(stats\)\.map\(/, '维度清单应由数据得出');
+  assert.equal(/CHANNELS\.filter/.test(APP.slice(APP.indexOf('function healthChartsHTML('), APP.indexOf('function healthChartsHTML(') + 2000)), false, '不应再用写死的 CHANNELS 过滤');
+});
+
+test('健康总览：按产品 / 产品分类汇总的图表（与渠道同口径）', () => {
+  const start = APP.indexOf('function healthChartsHTML(');
+  assert.notEqual(start, -1, '未找到 healthChartsHTML');
+  const body = APP.slice(start, start + 3200);
+  // 四个维度都走同一个汇总函数（并传入当前统计方式）→ 口径不会各写一遍而偏掉。
+  assert.match(body, /healthGroupStats\(h, channel, function \(it, ch\) \{ return ch\.name; \}, mode\)/, '渠道维度');
+  assert.match(body, /healthGroupStats\(h, channel, function \(it\) \{ return it\.product \|\| ''; \}, mode\)/, '产品维度取 item.product');
+  assert.match(body, /healthGroupStats\(h, channel, function \(it\) \{ return it\.productCategory \|\| ''; \}, mode\)/, '产品分类维度取 item.productCategory');
+  // 四张图表卡片（标题在 card() 调用里）
+  assert.match(body, /t\('chartProductRate'\)/, '应有产品通过率卡片');
+  assert.match(body, /t\('chartProductCatRate'\)/, '应有产品分类通过率卡片');
+  assert.match(body, /t\('chartPlatformRate'\)/, '应有平台通过率卡片（第 6 张，3×2 排满不留空格）');
+  assert.match(body, /healthGroupStats\(h, channel, function \(it\) \{ return it\.platform \|\| ''; \}, mode\)/, '平台维度取 item.platform');
+  // 卡片顺序：整体 → 渠道通过率 → 失败分布（同维度相邻）→ 产品分类 → 产品 → 平台
+  const order = ['chartOverall', 'chartChannelRate', 'chartFailDist', 'chartProductCatRate', 'chartProductRate', 'chartPlatformRate'];
+  let lastAt = -1;
+  order.forEach((k) => {
+    const at = body.indexOf("t('" + k + "')");
+    assert.ok(at > lastAt, '图表卡片顺序不对：' + k);
+    lastAt = at;
+  });
+  // 分组过多时按字段总数取前 N，其余并成「其它」（不静默丢数据）
+  const groups = APP.slice(APP.indexOf('function healthGroupBars('), APP.indexOf('function healthChartsHTML('));
+  assert.match(groups, /sort\(function \(a, b\) \{ return b\.total - a\.total; \}\)/, '按字段总数降序取主要分组');
+  assert.match(groups, /HEALTH_CHART_GROUPS_MAX/, '分组数有上限');
+  assert.match(groups, /t\('chartOtherGroup'\)/, '超出的分组合并为「其它」');
 });

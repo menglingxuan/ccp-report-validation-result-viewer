@@ -144,6 +144,79 @@
           "homeButton": { "type": "boolean", "description": "是否在顶栏帮助按钮旁显示「主页」按钮（回到站点根并重新加载，不带查询参数与深链接）。dev/test/config.json 默认 true，prod 默认 false。" }
       }
     },
+    "healthOptions": {
+      "type": "object",
+      "description": "健康总览「统计选项」的默认值（用户点「应用」后的选择存在 localStorage，优先于本配置；「恢复默认」回到本配置）。",
+      "properties": {
+        "mode": { "type": "string", "enum": ["fields", "items"], "description": "默认统计方式：fields 逐字段 / items 逐 item。", "default": "fields" },
+        "cards": { "type": "boolean", "description": "是否显示摘要卡片。", "default": true },
+        "charts": {
+          "type": "object",
+          "description": "六张图表的默认显隐（整体 / 渠道 / 失败分布 / 产品分类 / 产品 / 平台）。",
+          "properties": {
+            "overall": { "type": "boolean", "default": true },
+            "channel": { "type": "boolean", "default": true },
+            "failDist": { "type": "boolean", "default": true },
+            "productCat": { "type": "boolean", "default": true },
+            "product": { "type": "boolean", "default": true },
+            "platform": { "type": "boolean", "default": true }
+          },
+          "additionalProperties": false
+        },
+        "dist": { "type": "boolean", "description": "是否显示「错误·警告分布」页签。", "default": true },
+        "items": { "type": "boolean", "description": "是否显示下层「Item 详细列表」。", "default": true },
+        "items2": { "type": "boolean", "description": "是否显示「Item 详细列表 2」（按平台 Trade ID 合并统计：同一平台 Trade ID 的多个 item 合成一行）。", "default": true },
+        "filters": {
+          "type": "object",
+          "description": "健康总览筛选行显示哪些下拉（未启用 = 不显示，也不参与统计，按「全部」处理）。",
+          "properties": {
+            "date": { "type": "boolean", "description": "报告日期。", "default": true },
+            "channel": { "type": "boolean", "description": "报告渠道。", "default": true },
+            "platform": { "type": "boolean", "description": "平台。", "default": true },
+            "category": { "type": "boolean", "description": "产品分类。", "default": false },
+            "product": { "type": "boolean", "description": "产品。", "default": false }
+          },
+          "additionalProperties": false
+        },
+        "show": {
+          "type": "object",
+          "description": "统计选项窗口里哪些项对用户可见（结构与上面的选项一一对应；省略 = 全部可见）。隐藏的项仍按配置值生效（相当于管理员锁定），整组都不可见时整组连同标题不渲染；全部不可见时连「统计选项」按钮也不显示。",
+          "properties": {
+            "mode": { "type": "boolean", "description": "统计方式分组。", "default": true },
+            "cards": { "type": "boolean", "description": "摘要卡片。", "default": true },
+            "charts": {
+              "type": "object",
+              "description": "六张图表逐张可见性。",
+              "properties": {
+                "overall": { "type": "boolean", "default": true },
+                "channel": { "type": "boolean", "default": true },
+                "failDist": { "type": "boolean", "default": true },
+                "productCat": { "type": "boolean", "default": true },
+                "product": { "type": "boolean", "default": true },
+                "platform": { "type": "boolean", "default": true }
+              },
+              "additionalProperties": false
+            },
+            "dist": { "type": "boolean", "description": "错误·警告分布。", "default": true },
+            "items": { "type": "boolean", "description": "Item 详细列表。", "default": true },
+            "items2": { "type": "boolean", "description": "Item 详细列表 2（按平台 Trade ID 合并）。", "default": true },
+            "filters": {
+              "type": "object",
+              "description": "五个过滤器开关的可见性。",
+              "properties": {
+                "date": { "type": "boolean", "default": true },
+                "channel": { "type": "boolean", "default": true },
+                "platform": { "type": "boolean", "default": true },
+                "category": { "type": "boolean", "default": true },
+                "product": { "type": "boolean", "default": true }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        }
+      }
+    },
     "batches": {
       "type": "object",
       "description": "最近批次面板的行为配置。",

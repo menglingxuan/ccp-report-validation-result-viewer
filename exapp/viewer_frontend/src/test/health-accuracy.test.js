@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  computeHealthPure, itemStatsPure, rateLabel, enabledChannelsOf,
+  computeHealthPure, itemStatsPure, rateLabel, ratePct, rateText2, enabledChannelsOf,
 } from '../public/core.js';
 
 const SRC_DIR = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -106,7 +106,7 @@ test('perItem 带 loaded 标记：未懒加载的 item 不再被静默当成 0 �
   assert.equal(h.perItem[1].loaded, false, '缺 channels 数组 = 未加载');
   assert.equal(h.perItem[1].total, 0);
   // 界面：未加载时给出提示（否则「侧栏说失败、健康总览 100%」无法解释）
-  assert.match(APP, /const unloadedN = h\.perItem\.filter\(function \(p\) \{ return p\.loaded === false; \}\)\.length;/);
+  assert.match(APP, /const unloadedN = h\.unloaded != null \? h\.unloaded : h\.perItem\.filter\(function \(p\) \{ return p\.loaded === false; \}\)\.length;/, '未加载计数优先用 core 的 unloaded');
   assert.match(APP, /class="health-miss"/);
   LANGS.forEach((lang) => {
     assert.match(I18N[lang].healthUnloadedWarn, /\{n\}/, lang + '.healthUnloadedWarn 需要 {n}');
@@ -114,13 +114,48 @@ test('perItem 带 loaded 标记：未懒加载的 item 不再被静默当成 0 �
   assert.match(HTML, /\.health-miss \{[^}]*background: var\(--warn-bg\)/, '提示条应有醒目样式');
 });
 
+test('通过率 99.xx% 不得显示成 100%（文字与图形宽度都算）', () => {
+  // 文字：有失败且四舍五入会到 100 时保留一位小数
+  assert.equal(rateLabel(996, 4, 1000), '99.6%');
+  assert.equal(rateLabel(2999, 1, 3000), '99.9%');
+  assert.equal(rateLabel(9999, 1, 10000), '99.9%');
+  assert.equal(rateLabel(1, 0, 1), '100%', '真·全部通过才显示 100%');
+  assert.equal(rateLabel(0, 0, 0), '0%');
+  // 视觉宽度：不取整（否则环形/条形会被画成满格）
+  assert.equal(ratePct(996, 1000), 99.6);
+  assert.equal(ratePct(9999, 10000), 99.99);
+  assert.equal(ratePct(1, 1), 100);
+  assert.equal(ratePct(0, 0), 0);
+  assert.ok(ratePct(999, 1000) < 100, '绝大多数通过也不给满格');
+  // 两位小数的表格通过率同样只允许真·100%
+  assert.equal(rateText2(99999, 100000), '99.99%');
+  assert.equal(rateText2(999999, 1000000), '99.99%');
+  assert.equal(rateText2(78, 78), '100.00%', '零失败才给 100.00%');
+  assert.equal(rateText2(0, 0), '0.00%');
+  // 代码侧：所有环形 / 条形宽度用 ratePct，文字用 rateLabel
+  assert.match(APP, /import|\bcomputeHealthPure, mergeHealthResults, HEALTH_CHUNK_SIZE, globalSearchPure, rateLabel, ratePct,/, 'app 应引入 ratePct');
+  assert.match(APP, /const totals = healthTotals\(h\);/);
+  assert.match(APP, /background:conic-gradient\(var\(--pass\) ' \+ totals\.pct \+ '%/, '健康总览环图宽度用精确比例');
+  assert.match(APP, /class="chart-ring-val">' \+ healthRateText\(totals\.passed, totals\.failed, totals\.total\)/, '健康总览环图文字走 rateLabel');
+  assert.match(APP, /conic-gradient\(var\(--pass\) ' \+ pctAll \+ '%/, '侧栏统计图环图宽度用精确比例');
+  assert.match(APP, /class="chart-ring-val">' \+ healthRateText\(passed, failed, total\)/, '侧栏统计图环图文字走 rateLabel');
+  assert.match(APP, /value: rateLabel\(s\.passed, s\.failed, s\.total\)/, '迷你摘要的通过率也走 rateLabel');
+  assert.match(APP, /const rateText = rateLabel\(passedItems, failedItems, all\.length\);/, '侧栏 item 计数通过率走 rateLabel');
+  assert.match(APP, /const rateText = rateLabel\(s\.passed, s\.failed, s\.total\);/, '侧栏 item 行通过率走 rateLabel');
+  assert.match(APP, /style="width:' \+ s\.pct \+ '%"/, '侧栏进度条宽度用精确比例');
+  // 不允许再把 round 后的百分比直接拼成文字 / 宽度
+  assert.equal(/Math\.round\([^)]*100\)\.toString\(\) \+ '%'/.test(APP), false);
+  assert.equal(/rate \+ '%'\)/.test(APP), false, '不应再用 round 过的 rate 拼百分比文字');
+});
+
 test('界面通过率统一走 rateLabel（统计卡 / 环图 / 渠道条 / 各 item 行）', () => {
   assert.match(APP, /const healthRateText = rateLabel;/, '应复用 core.js 的 rateLabel');
   const paint = APP.slice(APP.indexOf('function paintHealthBody(h)'), APP.indexOf('function paintHealthBody(h)') + 2200);
-  assert.match(paint, /healthRateText\(h\.passed, h\.failed, h\.total\)/, '通过率卡片');
-  assert.match(APP, /chart-ring-val">' \+ healthRateText\(h\.passed, h\.failed, h\.total\)/, '环图文字');
+  assert.match(paint, /healthRateText\(totals\.passed, totals\.failed, totals\.total\)/, '通过率卡片（按当前统计口径）');
+  assert.match(APP, /chart-ring-val">' \+ healthRateText\(totals\.passed, totals\.failed, totals\.total\)/, '环图文字（按当前统计口径取总计）');
   assert.match(APP, /healthRateText\(c\.passed, c\.failed, c\.total\)/, '渠道通过率条');
-  assert.match(APP, /healthRateText\(passedN, p\.failed, p\.total\)/, '各 item 行的 A/B/C');
+  // 每个 item 行在表里固定两位小数（同样不会把 99.6% 显示成 100%）
+  assert.match(APP, /rateText2\(passedN, p\.total\)/, '各 item 行的通过率（两位小数）');
   // 不允许再直接拼「有失败的 100%」的原始 h.rate/p.rate 文本
   assert.equal(/chart-ring-val">' \+ h\.rate \+ '%/.test(APP), false, '环图不应直接用 round 过的 h.rate');
 });

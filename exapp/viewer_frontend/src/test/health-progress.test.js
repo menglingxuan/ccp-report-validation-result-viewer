@@ -90,7 +90,7 @@ test('app：进度条接线（加载 → 计算 → 完成），且大开窗不�
   assert.match(APP, /ensureAllLoaded\(function \(pg\) \{ notify\(\{ phase: 'load', done: pg\.done, total: pg\.total \}\)[^)]*\)/,
     '多文件加载应上报 load 阶段的 { done, total }');
   // items 只在必要时下发（切日期/渠道时复用 Worker 里那份，避免每次结构化克隆整份数据）。
-  assert.match(APP, /const payload = \{ date: date, channel: channel, ignoreConfig: IGNORE_CONFIG \};/);
+  assert.match(APP, /const payload = \{ date: date, channel: channel, ignoreConfig: IGNORE_CONFIG, plan: plan, filters: healthFilters\(\) \};/, '健康统计请求应带上计算计划与筛选');
   assert.match(APP, /if \(!sameInput\) payload\.items = DATA\.items;/);
   assert.match(APP, /await workerCall\('health', payload, 8000, notify\)/);
   // ③ 同步回退分块 + 每块让步（否则进度条与界面一起卡死）。
