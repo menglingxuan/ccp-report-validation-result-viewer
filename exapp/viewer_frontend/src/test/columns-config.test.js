@@ -28,14 +28,17 @@ test('配置文件：userTag 全启用；type 仅 prod 禁用', () => {
   });
 });
 
-test('配置文件：表达式类列保持原有开关（prod 只放开 aoEl / eoUnconverted）', () => {
+test('配置文件：表达式类列保持原有开关（prod 只放开 aoEl / eoUnconverted / aoUnconverted）', () => {
   const prod = CONFIGS['config-prod.json'].columns.selector;
-  ['eoEl', 'eoCvtEl', 'aoCvtEl', 'vdtEl', 'aoUnconverted'].forEach((k) => {
+  ['eoEl', 'eoCvtEl', 'aoCvtEl', 'vdtEl'].forEach((k) => {
     assert.equal(prod[k], false, 'prod 应禁用 ' + k);
   });
-  ['aoEl', 'eoUnconverted'].forEach((k) => {
+  // prod 开放的三列：AO 的 XPath 列 + 两列未转换值（AO-U 可选，但仍默认隐藏）
+  ['aoEl', 'eoUnconverted', 'aoUnconverted'].forEach((k) => {
     assert.equal(prod[k], true, 'prod 应启用 ' + k);
   });
+  assert.equal(CONFIGS['config-prod.json'].columns.default.aoUnconverted, false,
+    'prod 的 AO-U 列只是「可选」，默认仍隐藏（可通过「列选择」手动打开）');
   const dev = CONFIGS['config-dev.json'].columns.selector;
   ['aoEl', 'eoEl', 'eoCvtEl', 'aoCvtEl', 'vdtEl', 'eoUnconverted', 'aoUnconverted'].forEach((k) => {
     assert.equal(dev[k], true, 'dev 应启用 ' + k);
@@ -83,5 +86,6 @@ test('文档：CONFIG.md 说明 selector 的禁用语义与 prod 默认值', () 
   const doc = fs.readFileSync(path.join(SRC_DIR, 'docs/CONFIG.md'), 'utf8');
   assert.match(doc, /`selector`：列是否在本次部署中\*\*启用\*\*/, 'CONFIG.md 应说明 selector 语义');
   assert.match(doc, /`false` 的列既不出现在「列选择」菜单中，也不渲染/, 'CONFIG.md 应说明 false 不渲染');
-  assert.match(doc, /`config-prod\.json` 在表达式类列之外还禁用 `type`/, 'CONFIG.md 应记录 prod 的 type 默认值');
+  assert.match(doc, /`config-prod\.json` 只放开 `aoEl`、`eoUnconverted`、`aoUnconverted` 三列/, 'CONFIG.md 应记录 prod 放开的表达式类列');
+  assert.match(doc, /`config-prod\.json`[\s\S]{0,120}禁用 `type`（`false`）/, 'CONFIG.md 应记录 prod 的 type 默认值');
 });

@@ -249,7 +249,7 @@ localStorage（偏好 / 上次批次 / 置顶 / 忽略与收藏镜像）与 Inde
 - `labels`：列显示名覆盖（键为列名，值为字面量或 `{语言: 显示名}` 多语对象），未配置时回退到 i18n 默认标签。
 - `selector`：列是否在本次部署中**启用**（`true` / `false`），未配置的列默认启用。**`false` 的列既不出现在「列选择」菜单中，也不渲染**（避免留下无法关闭的列；同时覆盖历史预置与深链接 `cols=` 中的旧值）。
   - 可用列名同 `columns.default`；本仓库的 `config.json` / `config-dev.json` / `config-test.json` 显式声明表达式类列（`aoEl`/`eoEl`/`eoCvtEl`/`aoCvtEl`/`vdtEl`/`eoUnconverted`/`aoUnconverted`）与 `userTag`/`type` 均为 `true`；
-  - `config-prod.json` 在表达式类列之外还禁用 `type`（`false`），`userTag` 保持 `true`。
+  - `config-prod.json` 只放开 `aoEl`、`eoUnconverted`、`aoUnconverted` 三列（其余表达式类列 `eoEl`/`eoCvtEl`/`aoCvtEl`/`vdtEl` 置 `false`），并禁用 `type`（`false`），`userTag` 保持 `true`。注意 `selector` 只决定「能不能选」，`columns.default` 里 `aoUnconverted` 仍为 `false`，所以该列在 prod 默认隐藏、需要用户自己在「列选择」里打开。
 - `tag`：是否在 `aoEl` 单元格显示 XPath/CSV 标签（默认 `false`）。
 - `widths`：列宽配置（键为列名，值为 `{def,min,max,resizable}`，单位 px，`def`=默认宽 / `min`=最小宽 / `max`=最大宽 / `resizable`=是否允许拖拽调整列宽，默认 `true`），未配置的列使用内置默认值。
 - `userTag`：用户标签「值 → 显示」配置，含 `raw`（是否只显示原值，普通文本）与 `labels`（值 → 显示标签映射，值为字面量或 `{语言: 显示标签}` 多语对象，标签样式）。
