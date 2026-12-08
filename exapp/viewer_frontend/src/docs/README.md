@@ -147,6 +147,7 @@
   - `Item 详细列表 2（共 M 组）`：**按平台 Trade ID**（`item.platformOriTradeId`）合并——同一平台 Trade ID 下的多个 item 合成一行，字段数 / 通过 / 失败直接相加、通过率按合计算，另带「Item 数」列；**没有平台 Trade ID 的 item 自成一组**（用自身 item id 当键），不会把不相关的 item 乱归并。行悬停可看组内 item id（最多 20 个），有自己的搜索框（按平台 Trade ID 或组内 item id）与分页。分组逻辑在 `core.js` 的 `healthGroupsPure()`（纯函数），回归测试：`test/health-item2.test.js`。
   两个列表都可在「统计选项 → 结果布局 → 明细」里单独关掉（配置 `healthOptions.items` / `items2`，可见性 `show.items` / `show.items2`）。
 - **「统计选项」按钮常驻主题色**：筛选行右侧的入口按钮不再「浅底蓝字 + 悬停才变实色」，而是始终为实心主题色（蓝底白字），与顶栏主按钮同一观感。
+- **健康总览的底色体系（跨主题一致）**：卡片 / 页签 / 分隔线不再直接用 `--surface-2`、`--border` 这些"绝对"色值，而是在 `.modal-health` 上用 `color-mix()` 从主题变量推出：`--ho-card`（`--surface` 混 `--text`，深色主题里比弹窗底色略亮、浅色主题里略深）、`--ho-line`（`--border` 混 `--surface`，更柔）、`--ho-hover`（`--accent` 淡染）。原因：在 dark / midnight / graphite / violet / sunset / neon / aurora 这些深色系主题里，`--surface-2` 比弹窗底色深很多，摘要卡与未选中页签会被画成一个个"黑洞"，而图表卡又用 `--surface` 显得完全透明——两类卡看着不像同一层。现在 12 个主题共用一套推导规则，不需要逐个调色；`.chart-card` / `.chart-ring` 同时被侧栏「统计图表」面板复用，因此写成 `var(--ho-card, var(--surface))` 的带兜底形式，那里保持原样。
 - **统计前先看开关：未开启的统计项不计算**：健康总览原来是「一次性全算」（字段总数 + 逐 item 失败数 + 消息条数 + 类型×渠道聚合），哪怕图表和分布页签全关了也照跑；数据量大时这些是白花的 CPU 与等待时间。现在统计开始前由 `healthComputePlan()` 从**当前选项**推导一份计算计划（`{ fields, perItem, counts, agg }`），逐层传下去：
   - `fields`：汇总字段总数 / 通过 / 失败——只有「摘要卡片」或任一图表开着、且不是按 item 口径时才需要；
   - `perItem`：逐 item 的 `{ failed, total, rate, warnings, errors }`——只有「Item 详细列表」/「Item 详细列表 2」或按 item 统计时才需要；

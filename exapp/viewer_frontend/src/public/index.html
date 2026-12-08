@@ -1336,11 +1336,13 @@
 
     /* 统计图表（纯 CSS） */
     .charts { margin-top: 10px; display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
-    .chart-card { border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; background: var(--surface); }
+    /* 图表卡同时被侧栏「统计图表」面板与健康总览使用：健康总览里用 ho-card（随主题推出的层次），
+       其它位置没有这些变量时回退到原来的 surface / border。 */
+    .chart-card { border: 1px solid var(--ho-line, var(--border)); border-radius: 10px; padding: 12px 14px; background: var(--ho-card, var(--surface)); }
     .chart-title { font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 10px; }
     .chart-ring-row { display: flex; align-items: center; gap: 16px; }
     .chart-ring { width: 84px; height: 84px; border-radius: 50%; position: relative; flex: 0 0 auto; }
-    .chart-ring::after { content: ''; position: absolute; inset: 12px; background: var(--surface); border-radius: 50%; }
+    .chart-ring::after { content: ''; position: absolute; inset: 12px; background: var(--ho-card, var(--surface)); border-radius: 50%; }
     .chart-ring-val { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-family: var(--mono); font-weight: 700; font-size: 16px; z-index: 1; }
     .chart-bar-row { margin: 8px 0; }
     .chart-bar-label { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
@@ -1357,9 +1359,12 @@
     .hp-table { width: 100%; border-collapse: collapse; font-size: 12px; }
     .hp-table thead th {
       text-align: left; font-weight: 600; color: var(--muted); font-size: 11px;
-      padding: 4px 8px; border-bottom: 1px solid var(--border); white-space: nowrap;
+      padding: 4px 8px; border-bottom: 1px solid var(--ho-line); white-space: nowrap;
+      /* 全局 th 规则是 --surface-2：在深色主题里会变成一条比面板深很多的"黑带"，
+         这里跟着卡片层次走（与摘要卡 / 图表卡同一层）。 */
+      background: var(--ho-card);
     }
-    .hp-table tbody td { padding: 6px 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+    .hp-table tbody td { padding: 6px 8px; border-bottom: 1px solid var(--ho-line); vertical-align: middle; }
     .hp-table tbody tr:last-child td { border-bottom: none; }
     .hp-table tbody tr:hover { background: var(--hover); }
     .hp-table .hp-col-num, .hp-table .hp-col-rate { text-align: center; }
@@ -1381,21 +1386,21 @@
     .hp-item-pct { font-family: var(--mono); font-variant-numeric: tabular-nums; font-weight: 700; white-space: nowrap; }
     .hp-item-pct.pass { color: var(--pass); }
     .hp-item-pct.fail { color: var(--fail); }
-    .hp-item-open { border: 1px solid var(--border); background: var(--surface); color: var(--accent); border-radius: 999px; padding: 3px 10px; font-size: 12px; cursor: pointer; white-space: nowrap; }
+    .hp-item-open { border: 1px solid var(--ho-line); background: var(--ho-card); color: var(--accent); border-radius: 999px; padding: 3px 10px; font-size: 12px; cursor: pointer; white-space: nowrap; }
     .hp-item-open:hover { border-color: var(--accent); background: var(--accent-bg); }
     .hp-item-meta { margin-top: 8px; font-size: 11px; color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
     .hf-count { font-family: var(--mono); font-size: 11px; color: var(--muted); background: var(--hover); border-radius: 999px; padding: 1px 8px; }
     .health-fold .hf-count { font-family: var(--mono); font-size: 11px; color: var(--muted); background: var(--hover); border-radius: 999px; padding: 1px 8px; }
     /* 页签式布局：上下两层（上层 = 汇总视图，下层 = 逐个 item 明细） */
-    .ho-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 14px; border-bottom: 1px solid var(--border); }
+    .ho-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 14px; border-bottom: 1px solid var(--ho-line); }
     .ho-tab {
       position: relative; display: inline-flex; align-items: center; gap: 8px;
-      padding: 9px 14px; font: inherit; font-size: 13px; color: var(--text);
-      background: var(--surface-2); border: 1px solid var(--border); border-bottom: none;
+      padding: 9px 14px; font: inherit; font-size: 13px; color: var(--muted);
+      background: transparent; border: 1px solid var(--ho-line); border-bottom: none;
       border-radius: 10px 10px 0 0; cursor: pointer; white-space: nowrap;
     }
-    .ho-tab:hover { color: var(--accent); border-color: var(--accent); }
-    .ho-tab.active { color: var(--accent); font-weight: 700; background: var(--surface); border-color: var(--border); }
+    .ho-tab:hover { color: var(--accent); border-color: var(--accent); background: var(--ho-hover); }
+    .ho-tab.active { color: var(--accent); font-weight: 700; background: var(--surface); border-color: var(--ho-line); }
     .ho-tab.active::after { content: ''; position: absolute; left: 0; right: 0; bottom: -1px; height: 3px; background: var(--accent); border-radius: 3px 3px 0 0; }
     .ho-tab-count { font-size: 12px; font-weight: 400; color: var(--muted); }
     .ho-tab.active .ho-tab-count { color: var(--accent); }
@@ -1446,15 +1451,26 @@
       height: 12px; margin: 8px 0 4px; cursor: ns-resize;
       border-radius: 999px; background: transparent;
     }
-    .ho-splitter-grip { width: 46px; height: 3px; border-radius: 2px; background: var(--border); transition: background .15s; }
+    .ho-splitter-grip { width: 46px; height: 3px; border-radius: 2px; background: var(--ho-line); transition: background .15s; }
     .ho-splitter:hover .ho-splitter-grip, body.ho-resizing .ho-splitter-grip { background: var(--accent); }
     body.ho-resizing { cursor: ns-resize; user-select: none; -webkit-user-select: none; }
     /* 下层页签：与上层隔开一段，并带一条上分隔线，层级一眼能分清 */
-    .ho-tier2 { margin-top: 8px; padding-top: 4px; border-top: 1px dashed var(--border); }
+    .ho-tier2 { margin-top: 8px; padding-top: 4px; border-top: 1px dashed var(--ho-line); }
     .ho-tabs-sub { margin-bottom: 12px; }
-    .ho-tabs-sub .ho-tab { background: var(--surface-2); }
+    /* 健康总览的底色层次：全部从主题变量推导，而不是写死 --surface-2。
+       写死的后果：深色系主题（dark / midnight / graphite / violet / sunset / neon / aurora）里
+       --surface-2 比弹窗底色深很多，卡片与未选中页签会变成一个个"黑洞"；浅色系主题里
+       又几乎看不出层次。改成与正文字色 / 背景色混合后，深色主题里卡片"往上浮"、
+       浅色主题里轻微压深，12 个主题不需要各自调色。 */
+    .modal.modal-health {
+      --ho-card: color-mix(in srgb, var(--surface) 95%, var(--text));
+      --ho-line: color-mix(in srgb, var(--border) 72%, var(--surface));
+      --ho-hover: color-mix(in srgb, var(--accent) 10%, var(--surface));
+    }
     /* 健康总览窗口：比普通详情弹窗宽，容得下 5 张图表卡与 7 列表格 */
     .modal.modal-health { max-width: 1260px; max-height: 92vh; }
+    /* 头部/底部分隔线跟着同一套推导色，避免深色主题下突然出现一条硬灰线 */
+    .modal-health .modal-head { border-bottom-color: var(--ho-line); }
     /* Item 详细列表的搜索行 */
     .hp-head { display: flex; align-items: center; justify-content: flex-start; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
     .chart-bar { height: 10px; background: var(--bar-bg); border-radius: 999px; overflow: hidden; }
@@ -1483,17 +1499,18 @@
        否则满屏 0 与「无记录」看起来像统计坏了。 */
     .health-nomatch {
       margin-bottom: 12px; padding: 8px 12px; border-radius: 8px;
-      border: 1px solid var(--border); background: var(--surface-2); color: var(--muted);
+      border: 1px solid var(--ho-line); background: var(--ho-card); color: var(--muted);
       font-size: 12px;
-    }    .health-card { border: 1px solid var(--border); border-radius: 10px; padding: 9px 12px; background: var(--surface-2); }
+    }
+    .health-card { border: 1px solid var(--ho-line); border-radius: 10px; padding: 9px 12px; background: var(--ho-card); }
     .health-card .h-label { font-size: 12px; color: var(--muted); }
     .health-card .h-value { font-size: 19px; font-weight: 600; margin-top: 1px; font-family: var(--mono); }
     .health-card .h-value.ok { color: var(--pass); }
     .health-card .h-value.bad { color: var(--fail); }
     .health-card .h-value.warn { color: var(--warn); }
     .health-table { width: 100%; border-collapse: collapse; font-size: 13px; margin-bottom: 16px; table-layout: fixed; }
-    .health-table th, .health-table td { padding: 7px 10px; border-bottom: 1px solid var(--border); text-align: left; }
-    .health-table th { background: var(--surface-2); color: var(--muted); font-size: 12px; font-weight: 600; }
+    .health-table th, .health-table td { padding: 7px 10px; border-bottom: 1px solid var(--ho-line); text-align: left; }
+    .health-table th { background: var(--ho-card); color: var(--muted); font-size: 12px; font-weight: 600; }
     .health-table th:nth-child(1), .health-table td:nth-child(1) { width: 46%; }
     .health-table th:nth-child(2), .health-table td:nth-child(2) { width: 32%; }
     .health-table th:nth-child(3), .health-table td:nth-child(3) { width: 22%; }

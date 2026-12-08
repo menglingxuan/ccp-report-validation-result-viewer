@@ -216,7 +216,7 @@ test('样式：表格布局、搜索框、两段堆叠条、详情按钮', () =>
   assert.match(HTML, /\.hp-search \{[^}]*border-radius: 999px/, '搜索框为胶囊形');
   assert.match(HTML, /\.ho-tab\.active \{ color: var\(--accent\); font-weight: 700;/, '当前页签高亮');
   assert.match(HTML, /\.ho-tab\.active::after \{[^}]*height: 3px; background: var\(--accent\);/, '当前页签下划线');
-  assert.match(HTML, /\.ho-tier2 \{[^}]*border-top: 1px dashed var\(--border\);/, '下层页签与上层分隔');
+  assert.match(HTML, /\.ho-tier2 \{[^}]*border-top: 1px dashed var\(--ho-line\);/, '下层页签与上层分隔');
   assert.match(HTML, /\.modal\.modal-health \{ max-width: 1260px;/, '健康总览窗口更宽（5 个筛选要挤在一行）');
   assert.match(HTML, /\.health-charts \{[^}]*max-height: 300px; overflow-y: auto;/, '图表区限高并内滚动');
   assert.match(HTML, /\.ho-panel \{ min-height: 140px; \}/, '页签面板');
