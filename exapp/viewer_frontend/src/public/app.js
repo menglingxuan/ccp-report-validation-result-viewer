@@ -7410,6 +7410,14 @@ export function parseHash(raw) {
     // 便于单测覆盖：字段数上千时 99.6% 会被 round 成 100%，看起来像「有 failed 却 100%」。
     const healthRateText = rateLabel;
 
+    // 「未比较 Item」（数据里的 skippedItems）**根本不在 items 里**，一个字段都不会进入统计。
+    // 不说明的话，「侧栏说未比较 3 个、健康总览里一个也看不到」会被当成统计漏算。
+    // 计数是**批次级**的：skippedItems 没有报告日期 / 平台 / 产品分类信息，
+    // 无法跟着过滤器变，所以不假装它变（与侧栏「未比较 Item」卡片的数字一致）。
+    function healthSkippedCount() {
+      return ((DATA && DATA.skippedItems) || []).length;
+    }
+
     function paintHealthBody(h) {
       const box = document.getElementById('healthBody');
       if (!box) return;
@@ -7421,6 +7429,8 @@ export function parseHash(raw) {
       // 表现为「侧栏卡片说有失败、健康总览却看不到它」——必须明确告知，而不是默默少算。
       // 计数由 core 直接给出（不受「只算需要的部分」影响）。
       const unloadedN = h.unloaded != null ? h.unloaded : h.perItem.filter(function (p) { return p.loaded === false; }).length;
+      // 未比较（被跳过）的 item 数：它们完全没进统计，必须在概览上方明说（口径见 healthSkippedCount）。
+      const skippedN = healthSkippedCount();
       // Item 列表的过滤结果只算一次：页签上的数字与表格里的「共 N 个」必须完全一致。
       const perItemEntries = healthPerItemEntries(h);
       // 按平台 Trade ID 合并的明细（「Item 详细列表 2」），关掉时不算
@@ -7458,6 +7468,8 @@ export function parseHash(raw) {
       };
       box.innerHTML =
         (unloadedN ? '<div class="health-miss">' + esc(t('healthUnloadedWarn').replace('{n}', String(unloadedN))) + '</div>' : '') +
+        // 未比较的 item 一个字段都不进统计：在「总体概览」上方明确说出来（计数为 0 时整条不渲染）
+        (skippedN ? '<div class="health-skip">' + esc(t('healthSkippedAlert').replace('{n}', String(skippedN))) + '</div>' : '') +
         // 筛选组合下一条 item 都没命中：明说，而不是满屏 0 与「无记录」
         (!h.items.length ? '<div class="health-nomatch">' + esc(t('healthNoMatch')) + '</div>' : '') +
         // 上层：汇总视图（可用分隔条拖动改高度，设了高度后内容在层内滚动）

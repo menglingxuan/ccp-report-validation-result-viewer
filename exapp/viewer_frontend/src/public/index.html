@@ -1487,11 +1487,17 @@
 
     /* 健康总览 */
     .health-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; margin-bottom: 10px; }
-    /* 健康总览：有 item 文件没加载上时的提示条（否则会「默默少算」，看起来像统计错了）。 */
-    .health-miss {
-      margin-bottom: 12px; padding: 8px 12px; border-radius: 8px;
-      border: 1px solid var(--warn); background: var(--warn-bg); color: var(--warn);
-      font-size: 12px; font-weight: 600;
+    /* 健康总览：有 item 文件没加载上 / 有 item 被跳过（未比较）时的提示条——两者都是
+       「有东西没进统计」，用同一套视觉（否则会「默默少算」，看起来像统计错了）。
+       配色策略：底色用主题自己的 --warn-bg 与卡片底色按比例调（浅色是淡米黄、深色是
+       暗暖褐，两种主题下都明显区别于中性卡片，又不会像纯 --warn 那样刺眼）；
+       四条边一视同仁，只留淡而暖的一层细边，不做侧边强调条。 */
+    .health-miss, .health-skip {
+      margin-bottom: 10px; padding: 4px 10px; border-radius: 6px;
+      border: 1px solid color-mix(in srgb, var(--warn) 26%, var(--ho-line));
+      background: color-mix(in srgb, var(--warn-bg) 72%, var(--ho-card));
+      color: color-mix(in srgb, var(--warn) 72%, var(--text));
+      font-size: 12px; line-height: 1.5;
     }
     /* 筛选（日期 / 渠道 / 平台 / 产品分类 / 产品）组合下没有 item：中性提示，
        否则满屏 0 与「无记录」看起来像统计坏了。 */

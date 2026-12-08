@@ -111,7 +111,37 @@ test('perItem 带 loaded 标记：未懒加载的 item 不再被静默当成 0 �
   LANGS.forEach((lang) => {
     assert.match(I18N[lang].healthUnloadedWarn, /\{n\}/, lang + '.healthUnloadedWarn 需要 {n}');
   });
-  assert.match(HTML, /\.health-miss \{[^}]*background: var\(--warn-bg\)/, '提示条应有醒目样式');
+  assert.match(HTML, /\.health-miss, \.health-skip \{[^}]*background: color-mix\(in srgb, var\(--warn-bg\) 72%, var\(--ho-card\)\)/, '提示条应有柔和的告警底色');
+});
+
+test('未比较 Item：批次里存在 skippedItems 时，在概览上方给出 alert', () => {
+  // 只抽 helper 求值（它只读 DATA），避免再拄一份实现
+  const helperSrc = APP.slice(APP.indexOf('function healthSkippedCount()'), APP.indexOf('function paintHealthBody(h)'));
+  const count = (DATA) => new Function('DATA', helperSrc + '\nreturn healthSkippedCount;')(DATA)();
+  // 计数是批次级的（skippedItems 没有日期 / 平台 / 产品分类信息），与侧栏卡片数字一致
+  assert.equal(count({ skippedItems: [{ channel: 'JSFA' }, { channel: 'CFTC' }, { channel: 'HKTR' }] }), 3);
+  assert.equal(count({}), 0, '没有 skippedItems 时为 0');
+  assert.equal(count(null), 0, 'DATA 为空也安全');
+
+  const paint = APP.slice(APP.indexOf('function paintHealthBody(h)'), APP.indexOf('function repaintHealthFromCache()'));
+  const at = paint.indexOf('healthSkippedAlert');
+  assert.ok(at !== -1, '应渲染未比较提示');
+  assert.ok(at < paint.indexOf('ho-tier1'), '提示条在层级容器（即「总体概览」页签）之前');
+  assert.match(paint, /\(skippedN \? '<div class="health-skip">'/, '计数为 0 时整条不渲染');
+  assert.match(paint, /const skippedN = healthSkippedCount\(\);/, '计数在重绘时取');
+
+  LANGS.forEach((lang) => {
+    assert.match(I18N[lang].healthSkippedAlert, /\{n\}/, lang + '.healthSkippedAlert 需要 {n}');
+  });
+  assert.equal(I18N['zh-CN'].healthSkippedAlert, '注意：当前批次包含 {n} 个未比较 Item，它们将不被纳入统计。');
+  // 提示条要矮而柔（它是说明，不是错误）：小内边距 + 由 --warn 稀释出来的底色
+  assert.match(HTML, /\.health-miss, \.health-skip \{[^}]*padding: 4px 10px/, '提示条内边距要矮');
+  assert.match(HTML, /\.health-miss, \.health-skip \{[^}]*background: color-mix\(in srgb, var\(--warn-bg\) 72%, var\(--ho-card\)\)/, '底色由主题色稀释（深色主题一样柔和）');
+  // 四条边一视同仁：不要侧边强调条（用户明确否掉的方案）
+  const ruleStart = HTML.indexOf('.health-miss, .health-skip {');
+  const noticeRule = HTML.slice(ruleStart, HTML.indexOf('}', ruleStart));
+  assert.ok(ruleStart !== -1, '应存在提示条样式');
+  assert.equal(/border-left/.test(noticeRule), false, '不应再加左侧强调边框');
 });
 
 test('通过率 99.xx% 不得显示成 100%（文字与图形宽度都算）', () => {
@@ -150,7 +180,8 @@ test('通过率 99.xx% 不得显示成 100%（文字与图形宽度都算）', (
 
 test('界面通过率统一走 rateLabel（统计卡 / 环图 / 渠道条 / 各 item 行）', () => {
   assert.match(APP, /const healthRateText = rateLabel;/, '应复用 core.js 的 rateLabel');
-  const paint = APP.slice(APP.indexOf('function paintHealthBody(h)'), APP.indexOf('function paintHealthBody(h)') + 2200);
+  // 整个 paintHealthBody（不按字数截断：函数里加几行注释就会让固定长度切片取不到卡片）
+  const paint = APP.slice(APP.indexOf('function paintHealthBody(h)'), APP.indexOf('function repaintHealthFromCache()'));
   assert.match(paint, /healthRateText\(totals\.passed, totals\.failed, totals\.total\)/, '通过率卡片（按当前统计口径）');
   assert.match(APP, /chart-ring-val">' \+ healthRateText\(totals\.passed, totals\.failed, totals\.total\)/, '环图文字（按当前统计口径取总计）');
   assert.match(APP, /healthRateText\(c\.passed, c\.failed, c\.total\)/, '渠道通过率条');
