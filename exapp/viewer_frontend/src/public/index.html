@@ -1381,11 +1381,9 @@
     .hp-seg.pass { background: var(--pass); }
     .hp-seg.fail { background: var(--fail); }
     .hp-table .hp-num { font-family: var(--mono); font-variant-numeric: tabular-nums; font-weight: 700; }
-    .hp-table .hp-num.pass { color: var(--pass); }
-    .hp-table .hp-num.fail { color: var(--fail); }
+    /* 通过 / 失败 两列与「字段总数」同色（中性色）；红绿只保留在「通过率」列与堆叠条上。 */
     .hp-item-pct { font-family: var(--mono); font-variant-numeric: tabular-nums; font-weight: 700; white-space: nowrap; }
-    .hp-item-pct.pass { color: var(--pass); }
-    .hp-item-pct.fail { color: var(--fail); }
+    /* 通过率与其它数值同色（中性）；红绿只保留在「分布」堆叠条上，颜色不再重复编码同一个含义。 */
     .hp-item-open { border: 1px solid var(--ho-line); background: var(--ho-card); color: var(--accent); border-radius: 999px; padding: 3px 10px; font-size: 12px; cursor: pointer; white-space: nowrap; }
     .hp-item-open:hover { border-color: var(--accent); background: var(--accent-bg); }
     .hp-item-meta { margin-top: 8px; font-size: 11px; color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
@@ -1551,6 +1549,8 @@
     .health-sortable { cursor: pointer; user-select: none; }
     .health-sortable:hover { color: var(--accent); }
     .health-sortable .sort-arrow { font-size: 10px; color: var(--accent); margin-left: 3px; }
+    /* 当前排序列：比其它表头重一点（其它表头是 --muted） */
+    .hp-table thead th.hp-sortable.sorted { color: var(--text); }
     .health-fold {
       display: inline-flex; align-items: center; gap: 6px;
       margin: 0 0 8px; font-size: 13px; font-weight: 600;

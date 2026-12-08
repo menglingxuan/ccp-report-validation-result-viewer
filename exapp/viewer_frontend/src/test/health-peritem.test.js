@@ -68,11 +68,12 @@ test('「Item 详细列表」：搜索行 + 表格式结果，百分比两位小
     assert.ok(at > last, '表头顺序不对：' + k);
     last = at;
   });
-  // 单元格：通过 / 失败 / 总数 / 通过率 / 堆叠条 / 详情
-  assert.match(body, /<td class="hp-num pass">' \+ passedN/, '通过列（绿）');
-  assert.match(body, /<td class="hp-num fail">' \+ p\.failed/, '失败列（红）');
+  // 单元格：通过 / 失败 / 总数 同色（中性色），再是通过率 / 堆叠条 / 详情
+  assert.match(body, /<td class="hp-num mono">' \+ passedN/, '通过列与字段总数同色');
+  assert.match(body, /<td class="hp-num mono">' \+ p\.failed/, '失败列与字段总数同色');
   assert.match(body, /<td class="hp-num mono">' \+ p\.total/, '字段总数列');
-  assert.match(body, /class="hp-item-pct ' \+ rateCls \+ '">' \+ rateText2\(passedN, p\.total\)/, '通过率列');
+  assert.equal(/hp-num pass|hp-num fail/.test(APP), false, '数值列不再单独着红绿');
+  assert.match(body, /class="hp-item-pct">' \+ rateText2\(passedN, p\.total\)/, '通过率列（与其它数值同色）');
   assert.match(body, /class="hp-seg pass" style="width:' \+ passPct/, '绿段 = 通过占比');
   assert.match(body, /class="hp-seg fail" style="width:' \+ failPct/, '红段 = 失败占比');
   assert.equal(/hp-seg warn/.test(body), false, '不应有警告色段（item 无 WARN 结果类型）');
@@ -80,7 +81,7 @@ test('「Item 详细列表」：搜索行 + 表格式结果，百分比两位小
   // 两位小数 + 百分比颜色（100% 绿，否则红）；且只有真·100% 才显示 100.00%（见 core.js rateText2）
   assert.match(APP, /rateLabel, ratePct, rateText2,/, 'app 应从 core 引入 rateText2');
   assert.match(CORE, /export function rateText2\(passed, total\) \{\s*\r?\n\s*if \(!total\) return '0\.00%';\s*\r?\n\s*const pct = passed \/ total \* 100;\s*\r?\n\s*if \(passed < total && pct\.toFixed\(2\) === '100\.00'\)/, '通过率两位小数且有失败时不给 100.00%');
-  assert.match(body, /const rateCls = ok \? 'pass' : 'fail';/);
+  assert.equal(/rateCls/.test(APP), false, '通过率不再按红/绿分色（红绿只留给分布堆叠条）');
   // 悬停说明、区间页脚、分页、空结果
   assert.match(body, /t\('passed'\) \+ ' ' \+ passedN \+ ' \/ ' \+ t\('failed'\)/, '悬停说明');
   assert.match(body, /hp-item-meta/);
@@ -226,10 +227,10 @@ test('样式：表格布局、搜索框、两段堆叠条、详情按钮', () =>
   assert.match(HTML, /\.hp-stack \{[^}]*display: flex;/, '堆叠条应横向拼两段');
   assert.match(HTML, /\.hp-seg\.pass \{ background: var\(--pass\); \}/);
   assert.match(HTML, /\.hp-seg\.fail \{ background: var\(--fail\); \}/);
-  assert.match(HTML, /\.hp-table \.hp-num\.pass \{ color: var\(--pass\); \}/);
-  assert.match(HTML, /\.hp-table \.hp-num\.fail \{ color: var\(--fail\); \}/);
-  assert.match(HTML, /\.hp-item-pct\.pass \{ color: var\(--pass\); \}/);
-  assert.match(HTML, /\.hp-item-pct\.fail \{ color: var\(--fail\); \}/);
+  assert.match(HTML, /\.hp-table \.hp-num \{[^}]*font-family: var\(--mono\);/, '数值列统一用等宽字体');
+  assert.equal(/\.hp-table \.hp-num\.(pass|fail)/.test(HTML), false, '数值列不再有自己的颜色规则（与字段总数一致）');
+  assert.match(HTML, /\.hp-item-pct \{[^}]*font-family: var\(--mono\);/, '通过率用等宽字体');
+  assert.equal(/\.hp-item-pct\.(pass|fail)/.test(HTML), false, '通过率不再有自己的颜色规则（与其它数值一致）');
   assert.match(HTML, /\.hp-item-open \{[^}]*border-radius: 999px/, '详情按钮为胶囊形');
   assert.match(HTML, /\.hp-item-meta \{[^}]*text-align: right/, '区间页脚右对齐');
   assert.match(HTML, /\.hf-count \{[^}]*border-radius: 999px/, '总数徽章样式');

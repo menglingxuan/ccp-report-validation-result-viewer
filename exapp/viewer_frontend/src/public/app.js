@@ -6574,7 +6574,11 @@ export function parseHash(raw) {
     const HEALTH_PAGE_SIZE = 20;
     // 「Item 详细列表」默认每页 10 条（表格行高更小、一屏能全看到，翻页也更频繁）。
     const HEALTH_PERITEM_PAGE_SIZE = 10;
-    const HEALTH_SORT = { err: { key: 'count', dir: -1 }, warn: { key: 'count', dir: -1 } };
+    const HEALTH_SORT = {
+      err: { key: 'count', dir: -1 }, warn: { key: 'count', dir: -1 },
+      // 两张 Item 明细表默认都按「失败」降序（最该看的排最前）；可点表头改排序列 / 方向。
+      peritem: { key: 'failed', dir: -1 }, items2: { key: 'failed', dir: -1 },
+    };
     const HEALTH_PAGE = { err: 1, warn: 1, peritem: 1, items2: 1 };
     // **页签式布局**：概览 / Item 详细列表 / 错误分布 / 警告分布（后两个受 features.healthDist 控制）。
     // 原实现把所有区块（统计卡 + 图表 + 明细表 + 两张分布表）纵向堆在一页里，item 一多就要
@@ -6590,6 +6594,32 @@ export function parseHash(raw) {
     function healthSortArrow(sort, key) {
       if (sort.key !== key) return '⇅';
       return sort.dir === 1 ? '▲' : '▼';
+    }
+    // 数值列（默认降序）——其余（Item ID / 平台 Trade ID）默认升序。
+    const HEALTH_SORT_NUM_KEYS = { count: 1, items: 1, passed: 1, failed: 1, total: 1, rate: 1 };
+    // 两张 Item 明细表**始终**保持一个排序列（不会退化成"无排序"）：
+    // 它们的默认顺序就是「失败降序」，清掉排序反而让人以为点了没反应。
+    const HEALTH_SORT_STICKY = { peritem: 1, items2: 1 };
+    // 一行（item 或合并组）在某列上的排序值。
+    // 注意：perItem 行里**没有** passed 字段（只有 failed / total），通过数得现算，
+    // 否则按「通过」排序会把整列当成 undefined，点上去像没反应。通过率同理按数值比。
+    function healthItemSortVal(row, key) {
+      if (key === 'passed') return row.total - row.failed;
+      if (key === 'rate') return row.total ? (row.total - row.failed) / row.total : 0;
+      return row[key];
+    }
+    function sortHealthItemRows(list, sort) {
+      if (!sort || !sort.key) return list;
+      const dir = sort.dir === -1 ? -1 : 1;
+      return list.sort(function (a, b) {
+        const va = healthItemSortVal(a, sort.key), vb = healthItemSortVal(b, sort.key);
+        if (typeof va === 'string' || typeof vb === 'string') {
+          const r = String(va).localeCompare(String(vb));
+          return r === 0 ? 0 : r * dir;
+        }
+        if (va === vb) return 0;
+        return (va < vb ? -1 : 1) * dir;
+      });
     }
     function healthPagerHTML(kind, pages, page) {
       if (pages <= 1) return '';
@@ -6774,15 +6804,16 @@ export function parseHash(raw) {
     // 过滤 + 排序（页签计数与表格共用，只算一次）：
     //  - 丢掉 total === 0 的 item（按渠道筛选后它在本作用域内一个字段都没有，列出来只是噪声）；
     //  - 按搜索词过滤（只匹配 item id / 平台 Trade ID）；
-    //  - 失败数降序（最该看的排最前）。
+    //  - 按表头选择排序（默认失败降序；点表头切换升/降，见 HEALTH_SORT.peritem）。
     function healthPerItemEntries(h) {
       const q = HEALTH_ITEM_SEARCH.trim().toLowerCase();
       const pidOf = platformIdLookup(!!q);
-      return h.perItem.filter(function (p) {
+      const list = h.perItem.filter(function (p) {
         if (!(p.total > 0)) return false;
         if (!q) return true;
         return p.id.toLowerCase().indexOf(q) !== -1 || pidOf(p.id).toLowerCase().indexOf(q) !== -1;
-      }).sort(function (a, b) { return b.failed - a.failed; });
+      });
+      return sortHealthItemRows(list, HEALTH_SORT.peritem);
     }
     // **上下两层页签**：
     //   上层 = 跨 item 的汇总视图（总体概览 / 错误分布 / 警告分布）；
@@ -7165,21 +7196,27 @@ export function parseHash(raw) {
         ' placeholder="' + esc(t('healthItemSearch')) + '" aria-label="' + esc(t('healthItemSearch')) + '">' +
         '</div>';
       // **表格式**统计结果：Item | 通过 | 失败 | 字段总数 | 通过率(两位小数) | 分布 | 详情
-      const th = function (label, cls) { return '<th' + (cls ? ' class="' + cls + '"' : '') + '>' + esc(label) + '</th>'; };
+      // 表头可排序（点击切换升/降序，只重绘不重算）；「分布」「详情」不参与排序。
+      const sort = HEALTH_SORT.peritem;
+      const th = function (label, cls, key) {
+        const c = 'hp-sortable' + (cls ? ' ' + cls : '') + (sort.key === key ? ' sorted' : '');
+        if (!key) return '<th' + (cls ? ' class="' + cls + '"' : '') + '>' + esc(label) + '</th>';
+        return '<th class="health-sortable ' + c + '" data-kind="peritem" data-sort="' + key + '">' + esc(label) +
+          ' <span class="sort-arrow">' + healthSortArrow(sort, key) + '</span></th>';
+      };
       const rows = pageRows.map(function (p) {
         const passedN = p.total - p.failed;
-        const ok = p.failed === 0;
-        const rateCls = ok ? 'pass' : 'fail';
         const passPct = p.total ? (passedN / p.total) * 100 : 0;
         const failPct = p.total ? (p.failed / p.total) * 100 : 0;
         const tip = t('passed') + ' ' + passedN + ' / ' + t('failed') + ' ' + p.failed +
           ' / ' + t('fieldsTotal') + ' ' + p.total + ' · ' + t('passRate') + ' ' + rateText2(passedN, p.total);
         return '<tr class="hp-item-row" title="' + esc(tip) + '">' +
           '<td class="hp-item-id mono">' + esc(p.id) + '</td>' +
-          '<td class="hp-num pass">' + passedN + '</td>' +
-          '<td class="hp-num fail">' + p.failed + '</td>' +
+          // 通过 / 失败 / 字段总数 / 通过率 四列统一用中性色，红绿只留给「分布」堆叠条（数值本身不带语义色）
+          '<td class="hp-num mono">' + passedN + '</td>' +
+          '<td class="hp-num mono">' + p.failed + '</td>' +
           '<td class="hp-num mono">' + p.total + '</td>' +
-          '<td class="hp-item-pct ' + rateCls + '">' + rateText2(passedN, p.total) + '</td>' +
+          '<td class="hp-item-pct">' + rateText2(passedN, p.total) + '</td>' +
           // 堆叠条只有「通过（绿）+ 失败（红）」两段：item 结果只有 PASSED / 非 PASSED，没有「警告」类型。
           '<td class="hp-dist"><span class="hp-stack" aria-hidden="true">' +
             '<i class="hp-seg pass" style="width:' + passPct + '%"></i>' +
@@ -7194,8 +7231,9 @@ export function parseHash(raw) {
         : '';
       html += '<div class="hp-table-wrap">' +
         '<table class="hp-table"><thead><tr>' +
-          th(t('colItemId'), 'hp-col-id') + th(t('passed'), 'hp-col-num') + th(t('failed'), 'hp-col-num') +
-          th(t('fieldsTotal'), 'hp-col-num') + th(t('passRate'), 'hp-col-rate') + th(t('healthColDist'), 'hp-col-dist') + th('', 'hp-col-act') +
+          th(t('colItemId'), 'hp-col-id', 'id') + th(t('passed'), 'hp-col-num', 'passed') + th(t('failed'), 'hp-col-num', 'failed') +
+          th(t('fieldsTotal'), 'hp-col-num', 'total') + th(t('passRate'), 'hp-col-rate', 'rate') +
+          th(t('healthColDist'), 'hp-col-dist') + th('', 'hp-col-act') +
         '</tr></thead><tbody>' +
         (rows || '<tr><td colspan="7" class="empty">' + esc(t('healthItemNoMatch')) + '</td></tr>') +
         '</tbody></table></div>' +
@@ -7209,12 +7247,14 @@ export function parseHash(raw) {
      * 不会把不相关的 item 乱归并。分组逻辑在 core.js 的 healthGroupsPure()（纯函数、可单测）。 */
     function healthItem2Entries(h) {
       const q = HEALTH_ITEM2_SEARCH.trim().toLowerCase();
-      const list = healthGroupsPure(h.perItem);
-      if (!q) return list;
-      return list.filter(function (g) {
-        if (g.id.toLowerCase().indexOf(q) !== -1) return true;
-        return g.ids.some(function (id) { return id.toLowerCase().indexOf(q) !== -1; });
-      });
+      let list = healthGroupsPure(h.perItem);
+      if (q) {
+        list = list.filter(function (g) {
+          if (g.id.toLowerCase().indexOf(q) !== -1) return true;
+          return g.ids.some(function (id) { return id.toLowerCase().indexOf(q) !== -1; });
+        });
+      }
+      return sortHealthItemRows(list, HEALTH_SORT.items2);
     }
     function renderHealthPerItem2(h, groups) {
       const list = groups || healthItem2Entries(h);
@@ -7226,20 +7266,26 @@ export function parseHash(raw) {
         '<input type="search" class="hp-search" id="healthItem2Search" value="' + esc(HEALTH_ITEM2_SEARCH) + '"' +
         ' placeholder="' + esc(t('healthItem2Search')) + '" aria-label="' + esc(t('healthItem2Search')) + '">' +
         '</div>';
-      const th = function (label, cls) { return '<th' + (cls ? ' class="' + cls + '"' : '') + '>' + esc(label) + '</th>'; };
+      // 表头可排序（平台 Trade ID 与各数值列；「分布」不参与排序）
+      const sort = HEALTH_SORT.items2;
+      const th = function (label, cls, key) {
+        if (!key) return '<th' + (cls ? ' class="' + cls + '"' : '') + '>' + esc(label) + '</th>';
+        const c = 'hp-sortable' + (cls ? ' ' + cls : '') + (sort.key === key ? ' sorted' : '');
+        return '<th class="health-sortable ' + c + '" data-kind="items2" data-sort="' + key + '">' + esc(label) +
+          ' <span class="sort-arrow">' + healthSortArrow(sort, key) + '</span></th>';
+      };
       const rows = pageRows.map(function (g) {
         const passPct = g.total ? (g.passed / g.total) * 100 : 0;
         const failPct = g.total ? (g.failed / g.total) * 100 : 0;
-        const rateCls = g.failed === 0 ? 'pass' : 'fail';
         // 组内 item 悬停可看（最多 20 个）：合并后仍能看到这一行是哪些 item 加出来的
         const tip = g.ids.join('  ');
         return '<tr class="hp-item-row" title="' + esc(tip) + '">' +
           '<td class="hp-item-id mono">' + esc(g.id) + '</td>' +
           '<td class="hp-num mono">' + g.items + '</td>' +
-          '<td class="hp-num pass">' + g.passed + '</td>' +
-          '<td class="hp-num fail">' + g.failed + '</td>' +
+          '<td class="hp-num mono">' + g.passed + '</td>' +
+          '<td class="hp-num mono">' + g.failed + '</td>' +
           '<td class="hp-num mono">' + g.total + '</td>' +
-          '<td class="hp-item-pct ' + rateCls + '">' + rateText2(g.passed, g.total) + '</td>' +
+          '<td class="hp-item-pct">' + rateText2(g.passed, g.total) + '</td>' +
           '<td class="hp-dist"><span class="hp-stack" aria-hidden="true">' +
             '<i class="hp-seg pass" style="width:' + passPct + '%"></i>' +
             '<i class="hp-seg fail" style="width:' + failPct + '%"></i>' +
@@ -7251,9 +7297,9 @@ export function parseHash(raw) {
         : '';
       html += '<div class="hp-table-wrap">' +
         '<table class="hp-table"><thead><tr>' +
-          th(t('healthColPlatformTrade'), 'hp-col-id') + th(t('healthColItems'), 'hp-col-num') +
-          th(t('passed'), 'hp-col-num') + th(t('failed'), 'hp-col-num') + th(t('fieldsTotal'), 'hp-col-num') +
-          th(t('passRate'), 'hp-col-rate') + th(t('healthColDist'), 'hp-col-dist') +
+          th(t('healthColPlatformTrade'), 'hp-col-id', 'id') + th(t('healthColItems'), 'hp-col-num', 'items') +
+          th(t('passed'), 'hp-col-num', 'passed') + th(t('failed'), 'hp-col-num', 'failed') + th(t('fieldsTotal'), 'hp-col-num', 'total') +
+          th(t('passRate'), 'hp-col-rate', 'rate') + th(t('healthColDist'), 'hp-col-dist') +
         '</tr></thead><tbody>' +
         (rows || '<tr><td colspan="7" class="empty">' + esc(t('healthItem2NoMatch')) + '</td></tr>') +
         '</tbody></table></div>' +
@@ -7519,8 +7565,10 @@ export function parseHash(raw) {
           const s = HEALTH_SORT[kind];
           if (s.key === key) {
             if (s.dir === 1) s.dir = -1;
-            else if (s.dir === -1) { s.key = ''; s.dir = 1; }
-          } else { s.key = key; s.dir = key === 'count' ? -1 : 1; }
+            // 两张 Item 明细表始终保留排序列（默认失败降序），只在升/降之间切换；
+            // 分布表则是三态：降 → 升 → 取消排序。
+            else if (s.dir === -1) { if (HEALTH_SORT_STICKY[kind]) s.dir = 1; else { s.key = ''; s.dir = 1; } }
+          } else { s.key = key; s.dir = HEALTH_SORT_NUM_KEYS[key] ? -1 : 1; }
           HEALTH_PAGE[kind] = 1;
           repaintHealthFromCache(); // 只是重新排序，数据没变 → 不重算
           return;
