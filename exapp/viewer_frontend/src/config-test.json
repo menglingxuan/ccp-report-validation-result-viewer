@@ -70,7 +70,7 @@
     },
     "dist": true,
     "items": true,
-    "items2": true,
+    "itemsPlatform": true,
     "filters": {
       "date": true,
       "channel": true,

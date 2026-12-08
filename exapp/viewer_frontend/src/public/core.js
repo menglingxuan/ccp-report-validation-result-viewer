@@ -1471,7 +1471,14 @@ export function computeHealthPure(items, date, channel, ignoreConfig, plan, filt
     if (P.fields) { total += pTotal; passed += pPassed; failed += pFailed; }
     // 消息循环没跑时 pWarn / pErr 恒为 0，直接累加即可（不需要再判断一次）。
     warnings += pWarn; errors += pErr;
-    if (perItem) perItem.push({ id: it.tradeId, pid: it.platformOriTradeId || '', failed: pFailed, total: pTotal, rate: pTotal ? Math.round(pPassed / pTotal * 100) : 0, warnings: pWarn, errors: pErr, loaded: Array.isArray(it.channels) });
+    if (perItem) perItem.push({
+      id: it.tradeId, pid: it.platformOriTradeId || '',
+      failed: pFailed, total: pTotal, rate: pTotal ? Math.round(pPassed / pTotal * 100) : 0,
+      warnings: pWarn, errors: pErr, loaded: Array.isArray(it.channels),
+      // 平台 Trade ID 分组要用的 item 属性（「按平台 TradeId 统计」）：三个属性相同才允许合成一组，
+      // 校验在 `platformGroupConflicts` 里做，这里只是把它们带到明细行上，避免再去查 DATA.items。
+      platform: it.platform || '', category: it.productCategory || '', product: it.product || '',
+    });
   });
   const rate = total ? Math.round(passed / total * 100) : 0;
   return { items: list, perItem: perItem || [], total: total, passed: passed, failed: failed, warnings: warnings, errors: errors, rate: rate, errAgg: errAgg, warnAgg: warnAgg, unloaded: unloaded };
@@ -1484,7 +1491,9 @@ export function computeHealthPure(items, date, channel, ignoreConfig, plan, filt
  * - 只统计「在本作用域内有字段」的 item（total > 0，与 Item 详细列表同口径）；
  * - 没有平台 Trade ID 的 item **自成一组**（用自身 item id 当键），不会互相乱归并；
  * - 结果按失败数降序（最该看的排前面），失败数相同按平台 Trade ID 升序，保证顺序稳定；
- * - `ids` 带上组内 item id（最多 20 个，用于悬停提示），`items` 为组内 item 数。
+ * - `ids` 带上组内 item id（最多 20 个，用于悬停提示），`items` 为组内 item 数；
+ * - `passItems` / `failItems` = **组级**通过 / 失败（组内任一字段失败即整组失败），
+ *   与「按平台 TradeId 统计」的卡片口径完全一致（字段列的 passed / failed 保持不变）。
  */
 export function healthGroupsPure(perItem) {
   const map = new Map();
@@ -1492,11 +1501,12 @@ export function healthGroupsPure(perItem) {
     if (!p || !(p.total > 0)) return;
     const key = p.pid || p.id;
     let g = map.get(key);
-    if (!g) { g = { id: key, items: 0, total: 0, passed: 0, failed: 0, ids: [] }; map.set(key, g); }
+    if (!g) { g = { id: key, items: 0, total: 0, passed: 0, failed: 0, passItems: 0, failItems: 0, ids: [] }; map.set(key, g); }
     g.items++;
     g.total += p.total;
     g.failed += p.failed;
     g.passed += p.total - p.failed;
+    if (p.failed > 0) g.failItems++; else g.passItems++;
     if (g.ids.length < 20) g.ids.push(p.id);
   });
   const list = Array.from(map.values());
@@ -1505,6 +1515,44 @@ export function healthGroupsPure(perItem) {
     return a.id < b.id ? -1 : (a.id > b.id ? 1 : 0);
   });
   return list;
+}
+
+/**
+ * 「按平台 TradeId 统计」的**前置校验**：同一个平台 Trade ID 下的多个 item 必须是同一个标的，
+ * 也就是 `platform` / `productCategory` / `product` 三项完全一致。不一致时按平台合并出来的"组"
+ * 没有业务含义（一半属 A 产品、一半属 B 产品），必须报错（并在该统计方式下阻断统计）。
+ *
+ * 注意：没有平台 Trade ID 的 item 自成一组（键是 item id），不参与本校验；单条 item 的组也不算冲突。
+ *
+ * @param {Array} items 参与统计前的 item 清单（本作用域内的）
+ * @returns {Array<{pid:string, items:number, conflicts:Array<{key:string, values:string[]}>}>}
+ *   只返回**真的冲突**的组：`items` 为组内 item 数；`conflicts[].key` 是 `platform`/`category`/`product`，
+ *   `values` 已去重并排序（提示文案直接拼即可）。
+ */
+export function platformGroupConflicts(items) {
+  const DIMS = [['platform', 'platform'], ['category', 'productCategory'], ['product', 'product']];
+  const map = new Map();
+  (items || []).forEach(function (it) {
+    const pid = it && it.platformOriTradeId;
+    if (!pid) return;
+    let g = map.get(pid);
+    if (!g) { g = { pid: pid, items: 0, vals: { platform: [], category: [], product: [] } }; map.set(pid, g); }
+    g.items++;
+    DIMS.forEach(function (d) {
+      const v = it[d[1]] == null ? '' : String(it[d[1]]);
+      if (g.vals[d[0]].indexOf(v) === -1) g.vals[d[0]].push(v);
+    });
+  });
+  const out = [];
+  map.forEach(function (g) {
+    if (g.items < 2) return;
+    const conflicts = DIMS.map(function (d) { return [d[0], g.vals[d[0]]]; })
+      .filter(function (x) { return x[1].length > 1; })
+      .map(function (x) { return { key: x[0], values: x[1].slice().sort() }; });
+    if (conflicts.length) out.push({ pid: g.pid, items: g.items, conflicts: conflicts });
+  });
+  out.sort(function (a, b) { return a.pid < b.pid ? -1 : (a.pid > b.pid ? 1 : 0); });
+  return out;
 }
 
 /* ---------- 健康总览分块计算（为大数据提供进度回报） ----------

@@ -108,11 +108,11 @@ test('界面侧：计划由「结果布局 + 统计方式 + 特性开关」推�
     }
     throw new Error('花括号未闭合');
   })();
-  assert.match(plan, /const itemMode = healthItemMode\(\);/, '读统计方式');
+  assert.match(plan, /const itemMode = healthPerItemMode\(\);/, '读统计方式（item 级与平台组级都要 perItem）');
   assert.match(plan, /const chartAny = HEALTH_CHARTS\.some\(healthChartOn\);/, '读图表开关');
   assert.match(plan, /const aggOn = !!\(APP_FEATURES\.healthDist && HEALTH_OPTS\.dist\);/, '分布页签开关');
   assert.match(plan, /fields: !itemMode && \(HEALTH_OPTS\.cards \|\| chartAny\)/, '字段汇总只为卡片/图表而算');
-  assert.match(plan, /perItem: !!\(HEALTH_OPTS\.items \|\| HEALTH_OPTS\.items2 \|\| itemMode\)/, '逐 item 只为明细（含按平台 Trade ID 合并的列表）/ 按 item 统计而算');
+  assert.match(plan, /perItem: !!\(HEALTH_OPTS\.items \|\| HEALTH_OPTS\.itemsPlatform \|\| itemMode\)/, '逐 item 只为明细（含按平台 Trade ID 合并的列表）/ 按 item 统计而算');
   assert.match(plan, /counts: !!HEALTH_OPTS\.cards/, '消息条数只为摘要卡而算');
   assert.match(plan, /agg: aggOn/, '聚合只为分布页签而算');
   // 传参链路：worker payload → worker.js → computeHealthChunked

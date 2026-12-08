@@ -156,7 +156,7 @@ test('页签式布局：上层汇总页签 + 下层 Item 明细页签', () => {
   assert.match(sub, /ho-tabs-sub/, '下层是独立一条页签栏');
   assert.match(sub, /tabs\.push\(\{ key: 'items', label: t\('healthPerItem'\)/, '下层页签是 Item 详细列表');
   assert.match(sub, /healthPerItemTotal/, '带「共 N 个」');
-  assert.match(sub, /if \(HEALTH_OPTS\.items2\) tabs\.push\(\{ key: 'items2'/, '开启时多一个「Item 详细列表 2」页签');
+  assert.match(sub, /if \(HEALTH_OPTS\.itemsPlatform\) tabs\.push\(\{ key: 'items2'/, '开启时多一个「Item 详细列表（平台）」页签');
   assert.match(sub, /healthPerItem2Tip/, '页签带「按平台 Trade ID 合并」的提示');
   // 上下两层都渲染：面板内容跟随上层页签，明细表常驻下层
   const paint = bodyOf('function paintHealthBody(h)');
@@ -178,8 +178,8 @@ test('交互：排序 / 翻页 / 切页签 / 列表搜索走缓存重绘，不�
   const open = bodyOf('async function openHealthOverview()');
   // 排序 / 翻页 / 切页签 / 搜索 四处交互都必须调用 repaintHealthFromCache()
   // （统计选项已改成独立窗口，其重绘在 openHealthOptions 里；下层页签切换与第二个搜索框是新增的两处）
-  assert.equal((open.match(/repaintHealthFromCache\(\);/g) || []).length, 6,
-    '排序 / 翻页 / 上下层页签切换 / 两个列表的搜索 都应重绘而非重算');
+  assert.equal((open.match(/repaintHealthFromCache\(\);/g) || []).length, 7,
+    '提示条关闭 / 排序 / 翻页 / 上下层页签切换 / 两个列表的搜索 都应重绘而非重算');
   // renderHealthBody（重新统计）只允许出现在筛选 change 处理器里（外加首次打开那次）；
   // 点击类的排序 / 翻页 / 切页签 / 搜索一律重绘。
   const changeBlock = open.slice(open.indexOf("backdrop.addEventListener('change'"), open.indexOf("backdrop.addEventListener('mousedown'"));

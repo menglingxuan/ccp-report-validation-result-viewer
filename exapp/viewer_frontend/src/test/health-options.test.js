@@ -56,7 +56,7 @@ test('持久化：配置默认值 + localStorage 叠加（带租户前缀，坏�
   assert.match(load, /return normalizeHealthOpts\(raw, base\);/, 'localStorage 叠加在配置默认值上');
   assert.match(load, /catch \(e\) \{ raw = null; \}/, '解析失败不影响使用（按配置默认值）');
   const norm = bodyOf('function normalizeHealthOpts(raw, base)');
-  assert.match(norm, /if \(raw\.mode === 'fields' \|\| raw\.mode === 'items'\) o\.mode = raw\.mode;/, '只接受合法模式');
+  assert.match(norm, /if \(raw\.mode === 'fields' \|\| raw\.mode === 'items' \|\| raw\.mode === 'platforms'\) o\.mode = raw\.mode;/, '只接受合法模式');
   assert.match(norm, /HEALTH_CHARTS\.forEach\(function \(k\) \{ if \(typeof raw\.charts\[k\] === 'boolean'\) o\.charts\[k\] = raw\.charts\[k\]; \}\);/, '逐张图表读回');
   assert.match(norm, /HEALTH_FILTER_KEYS\.forEach\(function \(k\) \{ if \(typeof raw\.filters\[k\] === 'boolean'\) o\.filters\[k\] = raw\.filters\[k\]; \}\);/, '过滤器开关读回');
   assert.equal(/typeof raw\.charts\[k\]/.test(APP), true, '只认布尔值，其它忽略');
@@ -145,7 +145,7 @@ test('结果布局至少 2 项：不足时应用按钮置灰 + 即时提示', ()
 test('生效：改动只写草稿，应用时存盘；换口径才重新统计', () => {
   const apply = bodyOf('function applyHealthOptsChange(opts, el)');
   assert.match(apply, /if \(el\.name === 'healthStatMode'\) \{/, '统计方式 change');
-  assert.match(apply, /opts\.mode = el\.value === 'items' \? 'items' : 'fields';/, '非法值回退 fields');
+  assert.match(apply, /opts\.mode = el\.value === 'items' \? 'items' : \(el\.value === 'platforms' \? 'platforms' : 'fields'\);/, '非法值回退 fields');
   assert.match(apply, /opts\[el\.getAttribute\('data-hoopt'\)\] = !!el\.checked;/, '布局开关写入草稿');
   assert.match(apply, /opts\.charts\[el\.getAttribute\('data-hochart'\)\] = !!el\.checked;/, '图表开关写入草稿');
   assert.equal(/saveHealthOpts|repaintHealthFromCache|renderHealthBody/.test(apply), false, '写草稿时不存盘不重绘');
@@ -159,18 +159,20 @@ test('生效：改动只写草稿，应用时存盘；换口径才重新统计',
 
 test('按 item 统计：总数与各维度都按 item 计一次', () => {
   const totals = bodyOf('function healthTotals(h)');
-  assert.match(totals, /if \(!healthItemMode\(\)\) return \{ total: h\.total, passed: h\.passed, failed: h\.failed, pct: ratePct\(h\.passed, h\.total\), unit: 'fields' \};/, '字段级直接用汇总');
+  assert.match(totals, /if \(!healthPerItemMode\(\)\) return \{ total: h\.total, passed: h\.passed, failed: h\.failed, pct: ratePct\(h\.passed, h\.total\), unit: 'fields' \};/, '字段级直接用汇总');
   assert.match(totals, /const list = h\.perItem\.filter\(function \(p\) \{ return p\.total > 0; \}\);/, '只算作用域内有字段的 item');
   assert.match(totals, /const failed = list\.filter\(function \(p\) \{ return p\.failed > 0; \}\)\.length;/, '含任一失败字段即算失败 item');
   assert.match(totals, /unit: 'items'/, '标记口径');
   const group = bodyOf('function healthGroupStats(h, channel, keyOf, mode)');
-  assert.match(group, /const itemMode = mode === 'items';/, '支持 item 口径');
-  assert.match(group, /const id = it\.tradeId \|\| it\.id \|\| \('#' \+ idx\);/, 'item 口径按 id 去重');
+  assert.match(group, /const itemMode = mode === 'items' \|\| mode === 'platforms';/, '支持 item / platforms 口径');
+  assert.match(group, /const id = byPid\s*\r?\n\s*\? \(it\.platformOriTradeId \|\| it\.tradeId \|\| \('#' \+ idx\)\)\s*\r?\n\s*: \(it\.tradeId \|\| it\.id \|\| \('#' \+ idx\)\);/, 'item 口径按 id 去重（platforms 按平台 Trade ID）');
   assert.match(group, /m\.set\(id, m\.get\(id\) === true \|\| failed > 0\);/, '多渠道不重复计数，任一失败即失败');
   // 概览的卡片 / 环图 / 图表都按当前口径渲染
   const paint = bodyOf('function paintHealthBody(h)');
   assert.match(paint, /const totals = healthTotals\(h\);/, '概览取当前口径总计');
   assert.match(paint, /t\('healthItemsPassed'\)/, 'item 口径下第二张卡改为「通过 Item」');
+  assert.match(paint, /t\('healthPlatformItems'\)/, 'platforms 口径下前两张卡改为「Item 数(平台) / 通过 Item(平台)」');
+  assert.match(paint, /t\('healthPlatformItemsPassed'\)/, 'platforms 口径的正向卡片');
   const charts = bodyOf('function healthChartsHTML(h, channel)');
   assert.match(charts, /const totals = healthTotals\(h\);/, '环图按当前口径');
   assert.match(charts, /const chList = healthGroupStats\(h, channel, function \(it, ch\) \{ return ch\.name; \}, mode\);/, '图表传入口径');
@@ -181,7 +183,7 @@ test('布局生效：摘要卡 / 图表 / 分布页签 / Item 明细都受控', 
   const paint = bodyOf('function paintHealthBody(h)');
   assert.match(paint, /const cardsHTML = HEALTH_OPTS\.cards/, '摘要卡受控');
   assert.match(paint, /\(cardsHTML \+ \(chartsHTML \? '<div class="health-charts">' \+ chartsHTML \+ '<\/div>' : ''\)\)/, '图表受控');
-  assert.match(paint, /\(\(HEALTH_OPTS\.items \|\| HEALTH_OPTS\.items2\)/, '两个 Item 列表与分隔条整块受控');
+  assert.match(paint, /\(\(HEALTH_OPTS\.items \|\| HEALTH_OPTS\.itemsPlatform\)/, '两个 Item 列表与分隔条整块受控');
   assert.match(paint, /t\('healthNothingShown'\)/, '全部关掉时有提示');
   const tabs = bodyOf('function healthTabsHTML(h, entries)');
   assert.match(tabs, /const distOn = APP_FEATURES\.healthDist && HEALTH_OPTS\.dist;/, '分布页签受布局选项控制');

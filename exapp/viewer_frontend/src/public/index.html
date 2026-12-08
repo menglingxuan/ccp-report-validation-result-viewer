@@ -1487,18 +1487,33 @@
 
     /* 健康总览 */
     .health-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; margin-bottom: 10px; }
-    /* 健康总览：有 item 文件没加载上 / 有 item 被跳过（未比较）时的提示条——两者都是
-       「有东西没进统计」，用同一套视觉（否则会「默默少算」，看起来像统计错了）。
+    /* 健康总览：有 item 文件没加载上 / 有 item 被跳过（未比较）/ 属性冲突或统计出错时的提示条。
        配色策略：底色用主题自己的 --warn-bg 与卡片底色按比例调（浅色是淡米黄、深色是
        暗暖褐，两种主题下都明显区别于中性卡片，又不会像纯 --warn 那样刺眼）；
-       四条边一视同仁，只留淡而暖的一层细边，不做侧边强调条。 */
+       四条边一视同仁，只留淡而暖的一层细边，不做侧边强调条。
+       `.health-err` 是同一套布局的"错误/阻断"配色（换成 fail 色系）。 */
     .health-miss, .health-skip {
+      display: flex; align-items: center; gap: 8px;
       margin-bottom: 10px; padding: 4px 10px; border-radius: 6px;
       border: 1px solid color-mix(in srgb, var(--warn) 26%, var(--ho-line));
       background: color-mix(in srgb, var(--warn-bg) 72%, var(--ho-card));
       color: color-mix(in srgb, var(--warn) 72%, var(--text));
       font-size: 12px; line-height: 1.5;
     }
+    .health-miss.health-err {
+      border-color: color-mix(in srgb, var(--fail) 26%, var(--ho-line));
+      background: color-mix(in srgb, var(--fail-bg) 72%, var(--ho-card));
+      color: color-mix(in srgb, var(--fail) 78%, var(--text));
+    }
+    /* 提示条正文吃掉剩余宽度，✕ 贴在右端；关闭按钮低调但可键盘聚焦 */
+    .health-miss .hn-text, .health-skip .hn-text { flex: 1 1 auto; min-width: 0; }
+    .health-miss .hn-close, .health-skip .hn-close {
+      flex: 0 0 auto; margin-left: 4px; padding: 1px 5px; border: 0; border-radius: 4px;
+      background: transparent; color: inherit; opacity: .6; cursor: pointer;
+      font-size: 12px; line-height: 1.4;
+    }
+    .health-miss .hn-close:hover, .health-skip .hn-close:hover { opacity: 1; background: color-mix(in srgb, currentColor 14%, transparent); }
+    .health-miss .hn-close:focus-visible, .health-skip .hn-close:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
     /* 筛选（日期 / 渠道 / 平台 / 产品分类 / 产品）组合下没有 item：中性提示，
        否则满屏 0 与「无记录」看起来像统计坏了。 */
     .health-nomatch {

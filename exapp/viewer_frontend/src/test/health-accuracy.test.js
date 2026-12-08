@@ -127,7 +127,8 @@ test('未比较 Item：批次里存在 skippedItems 时，在概览上方给出 
   const at = paint.indexOf('healthSkippedAlert');
   assert.ok(at !== -1, '应渲染未比较提示');
   assert.ok(at < paint.indexOf('ho-tier1'), '提示条在层级容器（即「总体概览」页签）之前');
-  assert.match(paint, /\(skippedN \? '<div class="health-skip">'/, '计数为 0 时整条不渲染');
+  // 提示条由 healthNoticeHTML 统一渲染：kind='skip' + 可临时关闭（dismissKey）
+  assert.match(paint, /skippedN \? healthNoticeHTML\('skip', t\('healthSkippedAlert'\)\.replace\('\{n\}', String\(skippedN\)\), 'skip'\) : ''/, '计数为 0 时整条不渲染');
   assert.match(paint, /const skippedN = healthSkippedCount\(\);/, '计数在重绘时取');
 
   LANGS.forEach((lang) => {

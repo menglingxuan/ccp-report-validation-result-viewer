@@ -1,4 +1,4 @@
-// 「Item 详细列表 2」：按平台 Trade ID 合并统计。
+// 「Item 详细列表（平台）」：按平台 Trade ID 合并统计。
 //
 // 需求：同一个平台 Trade ID（item.platformOriTradeId）下的多个 item 合成一行，
 // 字段数 / 通过 / 失败直接相加，通过率按合计算；没有平台 Trade ID 的 item 自成一组。
@@ -15,6 +15,19 @@ const read = (p) => fs.readFileSync(p, 'utf8');
 const APP = read(path.join(PUBLIC_DIR, 'app.js'));
 const I18N = JSON.parse(read(path.join(PUBLIC_DIR, 'i18n.json')));
 const LANGS = ['zh-CN', 'zh-HK', 'en'];
+
+// 取 app.js 里某个函数的完整源码（按花括号配对，避免被后面的代码截断）。
+function bodyOf(sig) {
+  const start = APP.indexOf(sig);
+  assert.notEqual(start, -1, '未找到：' + sig);
+  let i = APP.indexOf('{', start);
+  let depth = 0;
+  for (; i < APP.length; i++) {
+    if (APP[i] === '{') depth++;
+    else if (APP[i] === '}') { depth--; if (depth === 0) return APP.slice(start, i + 1); }
+  }
+  throw new Error('花括号未闭合：' + sig);
+}
 
 const field = (id, ok) => ({ id: id, name: 'f' + id, result: ok ? 'PASSED' : 'FAILED' });
 const item = (id, pid, fields) => ({
@@ -74,12 +87,12 @@ test('healthGroupsPure：作用域内 0 字段的 item 不列（与 Item 详细�
 });
 
 test('界面：统计选项里有「Item 详细列表 2」，下层多一个页签，按平台 Trade ID 合并', () => {
-  assert.match(APP, /items2: true,/, '默认开启');
-  assert.match(APP, /show: \{[\s\S]{0,400}items2: true,/, '默认在统计选项里可见');
+  assert.match(APP, /itemsPlatform: true,/, '默认开启');
+  assert.match(APP, /show: \{[\s\S]{0,400}itemsPlatform: true,/, '默认在统计选项里可见');
   const form = APP.slice(APP.indexOf('function healthOptsFormHTML(opts)'), APP.indexOf('function openHealthOptions()'));
-  assert.match(form, /boxOpt\('items2', t\('healthPerItem2'\)\)/, '明细分组里有这个开关');
+  assert.match(form, /boxOpt\('itemsPlatform', t\('healthPerItem2'\)\)/, '明细分组里有这个开关');
   // 计划：开这个统计项时才需要逐 item 数据
-  assert.match(APP, /perItem: !!\(HEALTH_OPTS\.items \|\| HEALTH_OPTS\.items2 \|\| itemMode\)/, '需要 perItem');
+  assert.match(APP, /perItem: !!\(HEALTH_OPTS\.items \|\| HEALTH_OPTS\.itemsPlatform \|\| itemMode\)/, '需要 perItem');
   // 下层页签：两个可切换项，切页签只重绘不重算
   const sub = APP.slice(APP.indexOf('function healthItemTierHTML('), APP.indexOf('// 上下两层之间的拖动分隔'));
   assert.match(sub, /key: 'items2'/, '新增页签');
@@ -93,15 +106,48 @@ test('界面：统计选项里有「Item 详细列表 2」，下层多一个页�
   assert.match(table, /rateText2\(g\.passed, g\.total\)/, '通过率两位小数、与其它表一致');
   assert.match(table, /id="healthItem2Search"/, '独立搜索框');
   assert.match(table, /healthPagerHTML\('items2'/, '独立分页');
-  assert.match(APP, /const groupEntries = HEALTH_OPTS\.items2 \? healthItem2Entries\(h\) : \[\];/, '关掉时不算');
+  assert.match(APP, /const groupEntries = HEALTH_OPTS\.itemsPlatform \? healthItem2Entries\(h\) : \[\];/, '关掉时不算');
 });
 
-test('文案：三语言齐备（Item 详细列表 2 / 列名 / 搜索框）', () => {
+test('文案：三语言齐备（Item 详细列表（平台）/ 列名 / 搜索框）', () => {
   LANGS.forEach((lang) => {
     ['healthPerItem2', 'healthPerItem2Total', 'healthPerItem2Tip',
       'healthColPlatformTrade', 'healthColItems', 'healthItem2Search', 'healthItem2NoMatch'].forEach((k) => {
       assert.ok(I18N[lang][k], lang + '.' + k + ' 缺失');
     });
   });
-  assert.match(I18N['zh-CN'].healthPerItem2, /Item 详细列表 2/);
+  assert.match(I18N['zh-CN'].healthPerItem2, /Item 详细列表（平台）/);
+  assert.match(I18N['zh-HK'].healthPerItem2, /Item 詳細列表（平台）/);
+  assert.match(I18N['en'].healthPerItem2, /\(platform\)/);
+});
+
+test('配置键名：items2 → itemsPlatform（四份配置 + schema 同步，旧键名仍兼容）', () => {
+  ['config.json', 'config-dev.json', 'config-test.json', 'config-prod.json'].forEach((f) => {
+    const cfg = JSON.parse(read(path.join(SRC_DIR, f)));
+    const ho = cfg.healthOptions;
+    assert.equal(typeof ho.itemsPlatform, 'boolean', f + ' 应带 itemsPlatform');
+    assert.equal(ho.items2, undefined, f + ' 不应再有旧键名 items2');
+    if (ho.show) {
+      assert.equal(typeof ho.show.itemsPlatform, 'boolean', f + ' show.itemsPlatform');
+      assert.equal(ho.show.items2, undefined, f + ' show 里不应再有旧键名');
+    }
+  });
+  const schema = JSON.parse(read(path.join(PUBLIC_DIR, 'config.schema.json')));
+  assert.ok(schema.properties.healthOptions.properties.itemsPlatform, 'schema 应声明 itemsPlatform');
+  assert.equal(schema.properties.healthOptions.properties.items2, undefined, 'schema 不再声明旧键名');
+  assert.ok(schema.properties.healthOptions.properties.show.properties.itemsPlatform, 'schema.show 同步');
+});
+
+test('兼容：旧 localStorage / 旧配置里的 items2 仍能读回（新键优先）', () => {
+  const src = bodyOf('function normalizeHealthOpts(raw, base)');
+  const norm = new Function('HEALTH_CHARTS', 'HEALTH_FILTER_KEYS', src + '\nreturn normalizeHealthOpts;')(['overall'], ['date']);
+  const base = () => ({
+    mode: 'fields', cards: true, charts: { overall: true }, dist: true, items: true, itemsPlatform: true,
+    filters: { date: true },
+    show: { mode: true, cards: true, charts: { overall: true }, dist: true, items: true, itemsPlatform: true, filters: { date: true } },
+  });
+  assert.equal(norm({ items2: false }, base()).itemsPlatform, false, '旧键名 items2 仍生效');
+  assert.equal(norm({ itemsPlatform: false, items2: true }, base()).itemsPlatform, false, '同时存在时以新键为准');
+  assert.equal(norm({ show: { items2: false } }, base()).show.itemsPlatform, false, 'show 也兼容旧键名');
+  assert.equal(norm({ show: { itemsPlatform: false, items2: true } }, base()).show.itemsPlatform, false, 'show 新键优先');
 });

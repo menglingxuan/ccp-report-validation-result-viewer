@@ -26,6 +26,8 @@
       computeHealthPure, mergeHealthResults, HEALTH_CHUNK_SIZE, globalSearchPure, rateLabel, ratePct, rateText2,
       // 「Item 详细列表 2」：按平台 Trade ID 合并同一组 items 的统计
       healthGroupsPure,
+      // 「按平台 TradeId 统计」的前置校验：同一平台 Trade ID 下 platform / 产品分类 / 产品必须一致
+      platformGroupConflicts,
       normalizeDescriptionEx, parseMarkdownTable, inlineMarkdown, filterTableRows, sortTableRows, paginateRows, cycleSort,
       filterRowsByRules, FILTER_EMPTY,
       descExToolsVisible, pageItems, fitColWidths,
@@ -6577,7 +6579,8 @@ export function parseHash(raw) {
     const HEALTH_SORT = {
       err: { key: 'count', dir: -1 }, warn: { key: 'count', dir: -1 },
       // 两张 Item 明细表默认都按「失败」降序（最该看的排最前）；可点表头改排序列 / 方向。
-      peritem: { key: 'failed', dir: -1 }, items2: { key: 'failed', dir: -1 },
+      // items2 的键名带 Fields 后缀：它同时有「组级通过/失败」与「字段级通过/失败」两套列。
+      peritem: { key: 'failed', dir: -1 }, items2: { key: 'failedFields', dir: -1 },
     };
     const HEALTH_PAGE = { err: 1, warn: 1, peritem: 1, items2: 1 };
     // **页签式布局**：概览 / Item 详细列表 / 错误分布 / 警告分布（后两个受 features.healthDist 控制）。
@@ -6596,7 +6599,7 @@ export function parseHash(raw) {
       return sort.dir === 1 ? '▲' : '▼';
     }
     // 数值列（默认降序）——其余（Item ID / 平台 Trade ID）默认升序。
-    const HEALTH_SORT_NUM_KEYS = { count: 1, items: 1, passed: 1, failed: 1, total: 1, rate: 1 };
+    const HEALTH_SORT_NUM_KEYS = { count: 1, items: 1, passed: 1, failed: 1, total: 1, rate: 1, passItems: 1, failItems: 1, passedFields: 1, failedFields: 1 };
     // 两张 Item 明细表**始终**保持一个排序列（不会退化成"无排序"）：
     // 它们的默认顺序就是「失败降序」，清掉排序反而让人以为点了没反应。
     const HEALTH_SORT_STICKY = { peritem: 1, items2: 1 };
@@ -6604,6 +6607,9 @@ export function parseHash(raw) {
     // 注意：perItem 行里**没有** passed 字段（只有 failed / total），通过数得现算，
     // 否则按「通过」排序会把整列当成 undefined，点上去像没反应。通过率同理按数值比。
     function healthItemSortVal(row, key) {
+      // 合并组的「通过字段数 / 失败字段数」就是行上的 passed / failed（避免再加两份冗余字段）
+      if (key === 'passedFields') return row.passed;
+      if (key === 'failedFields') return row.failed;
       if (key === 'passed') return row.total - row.failed;
       if (key === 'rate') return row.total ? (row.total - row.failed) / row.total : 0;
       return row[key];
@@ -6673,11 +6679,14 @@ export function parseHash(raw) {
     // 读者只会怀疑统计坏了。已启用渠道的展开统一走 core.js 的 enabledChannelsOf（同一份判断）。
     //   keyOf(item, channel) -> 维度值（空串表示跳过）
     //   mode: 'fields'（默认）逐字段累加；'items' 逐 item 计一次（同一 item 在同一维度值下
-    //   只算一次，任一渠道有失败即算该 item 失败）——「按 item 统计」的口径。
+    //   只算一次，任一渠道有失败即算该 item 失败）——「按 item 统计」的口径；
+    //   'platforms' 按平台 Trade ID 计一次（同一 pid 在同一维度值下只算一次，组内任一 item
+    //   有失败字段即算该组失败）——「按平台 TradeId 统计」的口径，与列表 2 一致。
     function healthGroupStats(h, channel, keyOf, mode) {
-      const itemMode = mode === 'items';
+      const itemMode = mode === 'items' || mode === 'platforms';
+      const byPid = mode === 'platforms';
       const stats = {};
-      const seen = itemMode ? {} : null; // key -> Map(itemId -> 是否有失败)
+      const seen = itemMode ? {} : null; // key -> Map(统计单元 -> 是否有失败)
       h.items.forEach(function (it, idx) {
         enabledChannelsOf(it).forEach(function (entry) {
           const ch = entry.ch;
@@ -6695,10 +6704,12 @@ export function parseHash(raw) {
             st.failed += failed;
             return;
           }
-          // item 口径：作用域内一个字段都没有的渠道不计；同一 item 只计一次（多渠道不重复计数）
+          // item 口径：作用域内一个字段都没有的渠道不计；同一统计单元只计一次（多渠道不重复计数）
           if (!total) return;
           const m = seen[key] || (seen[key] = new Map());
-          const id = it.tradeId || it.id || ('#' + idx);
+          const id = byPid
+            ? (it.platformOriTradeId || it.tradeId || ('#' + idx))
+            : (it.tradeId || it.id || ('#' + idx));
           m.set(id, m.get(id) === true || failed > 0);
         });
       });
@@ -6741,11 +6752,28 @@ export function parseHash(raw) {
       return '<div class="chart-bars">' + rows.join('') + '</div>';
     }
 
-    // 当前统计口径下的总计：fields = 字段级（直接用 h 的汇总）；
-    // items = item 级（作用域内有字段的 item 计数，含任一失败字段即为失败 item）。
+    // 当前统计口径下的总计：
+    //   fields    = 字段级（直接用 h 的汇总）；
+    //   items     = item 级（作用域内有字段的 item 计数，含任一失败字段即为失败 item）；
+    //   platforms = 平台 Trade ID 组级（同一个 platformOriTradeId 合成一个统计单元，
+    //               组内任一 item 任一字段失败即该组失败，与「Item 详细列表 2」完全同口径）。
     function healthTotals(h) {
-      if (!healthItemMode()) return { total: h.total, passed: h.passed, failed: h.failed, pct: ratePct(h.passed, h.total), unit: 'fields' };
+      if (!healthPerItemMode()) return { total: h.total, passed: h.passed, failed: h.failed, pct: ratePct(h.passed, h.total), unit: 'fields' };
       const list = h.perItem.filter(function (p) { return p.total > 0; });
+      if (healthPlatformMode()) {
+        // 按组归并：键与 healthGroupsPure 一致（有平台 Trade ID 用 pid，否则 item 自己成组）
+        const map = new Map();
+        list.forEach(function (p) {
+          const key = p.pid || p.id;
+          const g = map.get(key) || { total: 0, failed: 0 };
+          g.total += p.total; g.failed += p.failed;
+          map.set(key, g);
+        });
+        let total = 0, failed = 0;
+        map.forEach(function (g) { total++; if (g.failed > 0) failed++; });
+        const passed = total - failed;
+        return { total: total, passed: passed, failed: failed, pct: ratePct(passed, total), unit: 'platforms' };
+      }
       const failed = list.filter(function (p) { return p.failed > 0; }).length;
       const total = list.length;
       const passed = total - failed;
@@ -6766,8 +6794,8 @@ export function parseHash(raw) {
       // 每条目≈一条条形（约 34px），据此算环图直径，并限制在 72–124px（字号 / 环宽跟着缩，用 CSS 变量）。
       const ringSize = Math.max(72, Math.min(124, chList.length * 34));
       const ring = '<div class="chart-ring" style="--ho-ring:' + ringSize + 'px;background:conic-gradient(var(--pass) ' + totals.pct + '%, var(--bar-bg) ' + totals.pct + '% 100%)"><div class="chart-ring-val">' + healthRateText(totals.passed, totals.failed, totals.total) + '</div></div>';
-      // 环图右侧的三行说明：按当前口径换标签（字段总数 / Item 总数）
-      const metaLabel = totals.unit === 'items' ? t('healthItems') : t('fieldsTotal');
+      // 环图右侧的三行说明：按当前口径换标签（字段总数 / Item 总数 / 平台 Item 数）
+      const metaLabel = totals.unit === 'platforms' ? t('healthPlatformItems') : (totals.unit === 'items' ? t('healthItems') : t('fieldsTotal'));
       const ringMeta = '<div class="chart-ring-meta">' + esc(metaLabel) + ' <b>' + totals.total + '</b><br>' + t('passed') + ' <b>' + totals.passed + '</b><br>' + t('failed') + ' <b>' + totals.failed + '</b></div>';
       const failBars = chList.map(function (c) {
         return healthChartRow(c.name, String(c.failed), ratePct(c.failed, c.total), 'fail');
@@ -6836,12 +6864,12 @@ export function parseHash(raw) {
         return healthTabButton(x.key, x.label, x.count, x.key === HEALTH_TAB, 1);
       }).join('') + '</div>';
     }
-    // 下层页签栏：逐个 item 的明细（Item 详细列表）+ 按平台 Trade ID 合并的「Item 详细列表 2」。
+    // 下层页签栏：逐个 item 的明细（Item 详细列表）+ 按平台 Trade ID 合并的「Item 详细列表（平台）」。
     // 两者都可在「统计选项 → 结果布局 → 明细」里关掉；只剩一个时页签栏就只一项。
     function healthItemTierHTML(entries, groups) {
       const tabs = [];
       if (HEALTH_OPTS.items) tabs.push({ key: 'items', label: t('healthPerItem'), count: t('healthPerItemTotal').replace('{n}', String(entries.length)), tip: null });
-      if (HEALTH_OPTS.items2) tabs.push({ key: 'items2', label: t('healthPerItem2'), count: t('healthPerItem2Total').replace('{n}', String((groups || []).length)), tip: t('healthPerItem2Tip') });
+      if (HEALTH_OPTS.itemsPlatform) tabs.push({ key: 'items2', label: t('healthPerItem2'), count: t('healthPerItem2Total').replace('{n}', String((groups || []).length)), tip: t('healthPerItem2Tip') });
       // 选项变了（某个列表被关掉）时，当前页签可能已不存在：回落到第一个可用的
       if (!tabs.some(function (x) { return x.key === HEALTH_ITEM_TAB; })) HEALTH_ITEM_TAB = tabs.length ? tabs[0].key : 'items';
       return '<div class="ho-tabs ho-tabs-sub" role="tablist">' + tabs.map(function (x) {
@@ -6854,7 +6882,9 @@ export function parseHash(raw) {
     /* ---------- 统计选项：统计方式 + 结果布局（持久化到 localStorage） ---------- */
     // 统计方式：
     //   fields（默认）= 逐字段统计，通过率 = 通过字段 / 字段总数（与字段表 / 侧栏卡片同口径）；
-    //   items         = 逐 item 统计，一个 item 只算一次，含任一失败字段即算该 item 失败。
+    //   items         = 逐 item 统计，一个 item 只算一次，含任一失败字段即算该 item 失败；
+    //   platforms     = 按平台 Trade ID 统计，同一 platformOriTradeId 的多个 item 合成一个统计单元，
+    //                   组内任一 item 任一字段失败即该组失败（与「Item 详细列表 2」同口径）。
     // 结果布局：摘要卡片 / 6 张图表（可逐张关）/ 错误·警告分布 / Item 详细列表；默认全开。
     // 过滤器：健康总览筛选行的五个下拉是否显示（默认只给「报告日期 / 报告渠道 / 平台」，
     // 产品分类与产品按需开启）；未启用的筛选项既不显示，也不参与统计（按「全部」处理）。
@@ -6869,8 +6899,9 @@ export function parseHash(raw) {
       charts: { overall: true, channel: true, failDist: true, productCat: true, product: true, platform: true },
       dist: true,
       items: true,
-      // 「Item 详细列表 2」：按平台 Trade ID 合并统计（同一平台 Trade ID 的多个 item 算一行）
-      items2: true,
+      // 「Item 详细列表（平台）」：按平台 Trade ID 合并统计（同一平台 Trade ID 的多个 item 算一行）。
+      // 键名用 itemsPlatform（与界面文案一致）；运行期内部标识（页签 / 分页 / 排序键）仍是 'items2'。
+      itemsPlatform: true,
       filters: { date: true, channel: true, platform: true, category: false, product: false },
       // 统计选项窗口里哪些项**对用户可见（可改）**：结构与上面完全对应，省略 = 全部可见。
       // 隐藏的项仍按配置值生效（相当于管理员锁定），整组都没可见项时整组（含标题）不渲染。
@@ -6880,7 +6911,7 @@ export function parseHash(raw) {
         charts: { overall: true, channel: true, failDist: true, productCat: true, product: true, platform: true },
         dist: true,
         items: true,
-        items2: true,
+        itemsPlatform: true,
         filters: { date: true, channel: true, platform: true, category: true, product: true },
       }
     };
@@ -6891,12 +6922,12 @@ export function parseHash(raw) {
       return {
         mode: d.mode, cards: d.cards,
         charts: Object.assign({}, d.charts),
-        dist: d.dist, items: d.items, items2: d.items2,
+        dist: d.dist, items: d.items, itemsPlatform: d.itemsPlatform,
         filters: Object.assign({}, d.filters),
         show: {
           mode: d.show.mode, cards: d.show.cards,
           charts: Object.assign({}, d.show.charts),
-          dist: d.show.dist, items: d.show.items, items2: d.show.items2,
+          dist: d.show.dist, items: d.show.items, itemsPlatform: d.show.itemsPlatform,
           filters: Object.assign({}, d.show.filters),
         },
       };
@@ -6906,8 +6937,10 @@ export function parseHash(raw) {
     function normalizeHealthOpts(raw, base) {
       const o = base || healthOptsDefault();
       if (!raw || typeof raw !== 'object') return o;
-      if (raw.mode === 'fields' || raw.mode === 'items') o.mode = raw.mode;
-      ['cards', 'dist', 'items', 'items2'].forEach(function (k) { if (typeof raw[k] === 'boolean') o[k] = raw[k]; });
+      if (raw.mode === 'fields' || raw.mode === 'items' || raw.mode === 'platforms') o.mode = raw.mode;
+      ['cards', 'dist', 'items', 'itemsPlatform'].forEach(function (k) { if (typeof raw[k] === 'boolean') o[k] = raw[k]; });
+      // 兼容旧键名 items2（改名前的 localStorage / 配置）：新键缺省时才回退，不覆盖新值。
+      if (typeof raw.itemsPlatform !== 'boolean' && typeof raw.items2 === 'boolean') o.itemsPlatform = raw.items2;
       if (raw.charts && typeof raw.charts === 'object') {
         HEALTH_CHARTS.forEach(function (k) { if (typeof raw.charts[k] === 'boolean') o.charts[k] = raw.charts[k]; });
       }
@@ -6917,7 +6950,8 @@ export function parseHash(raw) {
       // show 与上面的结构完全对应：同样只认布尔值
       const sh = (raw.show && typeof raw.show === 'object') ? raw.show : null;
       if (sh) {
-        ['mode', 'cards', 'dist', 'items', 'items2'].forEach(function (k) { if (typeof sh[k] === 'boolean') o.show[k] = sh[k]; });
+        ['mode', 'cards', 'dist', 'items', 'itemsPlatform'].forEach(function (k) { if (typeof sh[k] === 'boolean') o.show[k] = sh[k]; });
+        if (typeof sh.itemsPlatform !== 'boolean' && typeof sh.items2 === 'boolean') o.show.itemsPlatform = sh.items2;
         if (sh.charts && typeof sh.charts === 'object') {
           HEALTH_CHARTS.forEach(function (k) { if (typeof sh.charts[k] === 'boolean') o.show.charts[k] = sh.charts[k]; });
         }
@@ -6940,8 +6974,11 @@ export function parseHash(raw) {
     function saveHealthOpts() {
       try { localStorage.setItem(storageKey(HEALTH_OPT_KEY), JSON.stringify(HEALTH_OPTS)); } catch (e) {}
     }
-    // 当前统计口径：fields = 字段级，items = item 级
+    // 当前统计口径：fields = 字段级，items = item 级，platforms = 平台 Trade ID 组级
     function healthItemMode() { return HEALTH_OPTS.mode === 'items'; }
+    function healthPlatformMode() { return HEALTH_OPTS.mode === 'platforms'; }
+    // 需要 perItem（逐 item 的 failed/total）的口径：item 级与平台组级都靠它汇总
+    function healthPerItemMode() { return healthItemMode() || healthPlatformMode(); }
     function healthChartOn(key) { return !!HEALTH_OPTS.charts[key]; }
     // 筛选行某个下拉是否启用（缺省启用；只有显式 false 才隐藏）
     function healthFilterOn(k) { return !HEALTH_OPTS.filters || HEALTH_OPTS.filters[k] !== false; }
@@ -6960,12 +6997,12 @@ export function parseHash(raw) {
     //   agg    : 错误/警告分布页签（按「类型 × 渠道」聚合，消息多时最贵）
     // 都关掉时只保留 unloaded 计数（一句话；用于「数据没加载全」的提示）。
     function healthComputePlan() {
-      const itemMode = healthItemMode();
+      const itemMode = healthPerItemMode();
       const chartAny = HEALTH_CHARTS.some(healthChartOn);
       const aggOn = !!(APP_FEATURES.healthDist && HEALTH_OPTS.dist);
       return {
         fields: !itemMode && (HEALTH_OPTS.cards || chartAny),
-        perItem: !!(HEALTH_OPTS.items || HEALTH_OPTS.items2 || itemMode),
+        perItem: !!(HEALTH_OPTS.items || HEALTH_OPTS.itemsPlatform || itemMode),
         counts: !!HEALTH_OPTS.cards,
         agg: aggOn,
       };
@@ -6982,7 +7019,7 @@ export function parseHash(raw) {
       HEALTH_CHARTS.forEach(function (k) { if (o.charts[k]) n++; });
       if (o.dist) n++;
       if (o.items) n++;
-      if (o.items2) n++;
+      if (o.itemsPlatform) n++;
       return n;
     }
 
@@ -7011,7 +7048,7 @@ export function parseHash(raw) {
       return HEALTH_CHARTS.some(function (k) { return k !== 'failDist' && healthChartShown(o, k); });
     }
     function healthOptsShowDetail(o) {
-      return healthOptShown(o, 'items') || healthOptShown(o, 'items2') || healthOptShown(o, 'dist') || healthChartShown(o, 'failDist');
+      return healthOptShown(o, 'items') || healthOptShown(o, 'itemsPlatform') || healthOptShown(o, 'dist') || healthChartShown(o, 'failDist');
     }
     function healthOptsShowLayout(o) {
       return healthOptsShowSummary(o) || healthOptsShowCharts(o) || healthOptsShowDetail(o);
@@ -7027,7 +7064,7 @@ export function parseHash(raw) {
       HEALTH_CHARTS.forEach(function (k) { if (healthChartShown(o, k)) visible++; });
       if (healthOptShown(o, 'dist')) visible++;
       if (healthOptShown(o, 'items')) visible++;
-      if (healthOptShown(o, 'items2')) visible++;
+      if (healthOptShown(o, 'itemsPlatform')) visible++;
       return Math.min(HEALTH_LAYOUT_MIN, visible);
     }
 
@@ -7064,6 +7101,7 @@ export function parseHash(raw) {
             '<div class="ho-opt-grid">' +
               '<label class="ho-opt"><input type="radio" name="healthStatMode" value="fields"' + (o.mode === 'fields' ? ' checked' : '') + '> ' + esc(t('healthModeFields')) + '</label>' +
               '<label class="ho-opt"><input type="radio" name="healthStatMode" value="items"' + (o.mode === 'items' ? ' checked' : '') + '> ' + esc(t('healthModeItems')) + '</label>' +
+              '<label class="ho-opt"><input type="radio" name="healthStatMode" value="platforms"' + (o.mode === 'platforms' ? ' checked' : '') + '> ' + esc(t('healthModePlatforms')) + '</label>' +
             '</div>' +
           '</section>';
       }
@@ -7094,7 +7132,7 @@ export function parseHash(raw) {
             // 明细：Item 列表在最前（最常用），再是失败分布（图）与错误·警告分布（表）
             sub(t('healthOptCatDetail'),
               boxOpt('items', t('healthPerItem')) +
-              boxOpt('items2', t('healthPerItem2')) +
+              boxOpt('itemsPlatform', t('healthPerItem2')) +
               chartOpt('failDist', t('chartFailDist')) +
               boxOpt('dist', warningsEnabled() ? t('healthLayoutDist') : t('healthTabErrors'))) +
           '</section>';
@@ -7169,7 +7207,7 @@ export function parseHash(raw) {
     function applyHealthOptsChange(opts, el) {
       if (!opts || !el) return false;
       if (el.name === 'healthStatMode') {
-        opts.mode = el.value === 'items' ? 'items' : 'fields';
+        opts.mode = el.value === 'items' ? 'items' : (el.value === 'platforms' ? 'platforms' : 'fields');
       } else if (el.hasAttribute('data-hoopt')) {
         opts[el.getAttribute('data-hoopt')] = !!el.checked;
       } else if (el.hasAttribute('data-hochart')) {
@@ -7242,9 +7280,10 @@ export function parseHash(raw) {
       return html;
     }
     /* ---------- 「Item 详细列表 2」：按平台 Trade ID 合并统计 ----------
-     * 同一平台 Trade ID（item.platformOriTradeId）下的多个 item 合成一行：字段数 / 通过 / 失败直接相加，
-     * 通过率按合计算，另加一列「Item 数」。没有平台 Trade ID 的 item 自成一组（用自身 item id 当键），
-     * 不会把不相关的 item 乱归并。分组逻辑在 core.js 的 healthGroupsPure()（纯函数、可单测）。 */
+     * 同一平台 Trade ID（item.platformOriTradeId）下的多个 item 合成一行：字段数 / 通过字段数 / 失败字段数
+     * 直接相加，通过率按合计算；另有「Item 数」与**组级**的「通过 / 失败」（组内任一字段失败即整组失败）。
+     * 没有平台 Trade ID 的 item 自成一组（用自身 item id 当键），不会把不相关的 item 乱归并。
+     * 分组逻辑在 core.js 的 healthGroupsPure()（纯函数、可单测）。 */
     function healthItem2Entries(h) {
       const q = HEALTH_ITEM2_SEARCH.trim().toLowerCase();
       let list = healthGroupsPure(h.perItem);
@@ -7266,12 +7305,13 @@ export function parseHash(raw) {
         '<input type="search" class="hp-search" id="healthItem2Search" value="' + esc(HEALTH_ITEM2_SEARCH) + '"' +
         ' placeholder="' + esc(t('healthItem2Search')) + '" aria-label="' + esc(t('healthItem2Search')) + '">' +
         '</div>';
-      // 表头可排序（平台 Trade ID 与各数值列；「分布」不参与排序）
+      // 表头可排序（平台 Trade ID 与各数值列；「分布」不参与排序）。tip 用于解释组级与字段级列的区别。
       const sort = HEALTH_SORT.items2;
-      const th = function (label, cls, key) {
-        if (!key) return '<th' + (cls ? ' class="' + cls + '"' : '') + '>' + esc(label) + '</th>';
+      const th = function (label, cls, key, tip) {
+        const tipAttr = tip ? ' title="' + esc(tip) + '"' : '';
+        if (!key) return '<th' + (cls ? ' class="' + cls + '"' : '') + tipAttr + '>' + esc(label) + '</th>';
         const c = 'hp-sortable' + (cls ? ' ' + cls : '') + (sort.key === key ? ' sorted' : '');
-        return '<th class="health-sortable ' + c + '" data-kind="items2" data-sort="' + key + '">' + esc(label) +
+        return '<th class="health-sortable ' + c + '" data-kind="items2" data-sort="' + key + '"' + tipAttr + '>' + esc(label) +
           ' <span class="sort-arrow">' + healthSortArrow(sort, key) + '</span></th>';
       };
       const rows = pageRows.map(function (g) {
@@ -7282,6 +7322,10 @@ export function parseHash(raw) {
         return '<tr class="hp-item-row" title="' + esc(tip) + '">' +
           '<td class="hp-item-id mono">' + esc(g.id) + '</td>' +
           '<td class="hp-num mono">' + g.items + '</td>' +
+          // 组级通过 / 失败：组内任一 item 任一字段失败即该组失败（与「按平台 TradeId 统计」同口径）
+          '<td class="hp-num mono">' + g.passItems + '</td>' +
+          '<td class="hp-num mono">' + g.failItems + '</td>' +
+          // 字段级通过 / 失败：组内相加，与「字段总数 / 通过率」自洽
           '<td class="hp-num mono">' + g.passed + '</td>' +
           '<td class="hp-num mono">' + g.failed + '</td>' +
           '<td class="hp-num mono">' + g.total + '</td>' +
@@ -7298,10 +7342,14 @@ export function parseHash(raw) {
       html += '<div class="hp-table-wrap">' +
         '<table class="hp-table"><thead><tr>' +
           th(t('healthColPlatformTrade'), 'hp-col-id', 'id') + th(t('healthColItems'), 'hp-col-num', 'items') +
-          th(t('passed'), 'hp-col-num', 'passed') + th(t('failed'), 'hp-col-num', 'failed') + th(t('fieldsTotal'), 'hp-col-num', 'total') +
+          // 组级两列用悬停提示说清“任一项失败即整组失败”；字段级两列名字带「字段数」以免与组级混淆
+          th(t('passed'), 'hp-col-num', 'passItems', t('healthColGroupPassTip')) +
+          th(t('failed'), 'hp-col-num', 'failItems', t('healthColGroupFailTip')) +
+          th(t('healthColPassFields'), 'hp-col-num', 'passedFields') + th(t('healthColFailFields'), 'hp-col-num', 'failedFields') +
+          th(t('fieldsTotal'), 'hp-col-num', 'total') +
           th(t('passRate'), 'hp-col-rate', 'rate') + th(t('healthColDist'), 'hp-col-dist') +
         '</tr></thead><tbody>' +
-        (rows || '<tr><td colspan="7" class="empty">' + esc(t('healthItem2NoMatch')) + '</td></tr>') +
+        (rows || '<tr><td colspan="9" class="empty">' + esc(t('healthItem2NoMatch')) + '</td></tr>') +
         '</tbody></table></div>' +
         range +
         healthPagerHTML('items2', pages, HEALTH_PAGE.items2);
@@ -7418,6 +7466,55 @@ export function parseHash(raw) {
       return ((DATA && DATA.skippedItems) || []).length;
     }
 
+    // 提示条的"临时关闭"状态：只在本轮打开期间有效（关掉健康总览再打开会重新提示）。
+    // 不落盘是刻意的：这类提示是"这批数据不完整"的事实，永久隐藏等于让用户永远看不见它。
+    let HEALTH_NOTICE_OFF = {};
+    // 本作用域内的「平台 Trade ID 属性冲突」清单（见 platformGroupConflicts）。
+    // 由 renderHealthBody 在统计前算一次，重绘时直接用（换筛选 / 换选项都会重新走 render）。
+    let HEALTH_CONFLICTS = [];
+
+    // 提示条：数据不全（miss）/ 未比较（skip）/ 阻断与统计出错（err），共用一套视觉（见 index.html）。
+    //   dismissKey 有值时才给 ✕：阻断与错误条关掉之后就只剩空数据，没有意义，所以不给。
+    function healthNoticeHTML(kind, text, dismissKey) {
+      if (dismissKey && HEALTH_NOTICE_OFF[dismissKey]) return '';
+      const open = kind === 'skip' ? '<div class="health-skip">'
+        : (kind === 'err' ? '<div class="health-miss health-err">' : '<div class="health-miss">');
+      return open + '<span class="hn-text">' + esc(text) + '</span>' +
+        (dismissKey
+          ? '<button type="button" class="hn-close" data-hdismiss="' + dismissKey + '" aria-label="' + esc(t('healthNoticeClose')) + '" title="' + esc(t('healthNoticeClose')) + '">✕</button>'
+          : '') +
+        '</div>';
+    }
+
+    // 冲突提示文案：列出前 3 处（平台 Trade ID + 冲突的属性取值），其余折叠成「等 N 处」。
+    // 阻断（按平台 TradeId 统计）与提示（其它口径）用两条不同的主文案。
+    function healthConflictText(list) {
+      const dimName = function (k) {
+        // 复用筛选行已有的标签，避免同一概念出现两套译名
+        return t(k === 'platform' ? 'sidebarPlatform' : (k === 'category' ? 'healthProductCategory' : 'sidebarProduct'));
+      };
+      const detail = list.slice(0, 3).map(function (c) {
+        const dims = c.conflicts.map(function (x) { return dimName(x.key) + '=' + x.values.map(function (v) { return v === '' ? t('healthDimEmpty') : v; }).join(' / '); }).join('，');
+        return c.pid + '（' + dims + '）';
+      }).join('；');
+      const more = list.length > 3 ? t('healthPidConflictMore').replace('{n}', String(list.length - 3)) : '';
+      const key = healthPlatformMode() ? 'healthPidConflictBlocked' : 'healthPidConflictWarn';
+      return t(key).replace('{n}', String(list.length)).replace('{detail}', detail + more);
+    }
+
+    // 「统计中止 / 统计出错」的统一呈现：顶部提示条 + 下方各统计区呈空态。
+    // 页签保留（计数为 0），这样用户仍能看出原来的结构，而不是面对一块空白。
+    function paintHealthEmpty(noticeHTML) {
+      const box = document.getElementById('healthBody');
+      if (!box) return;
+      HEALTH_CACHE = null; // 下一次交互必须重新统计（错误/阻断都不该被缓存）
+      box.innerHTML = (noticeHTML || '') +
+        '<div class="ho-tier1' + (HEALTH_SPLIT_H ? ' sized' : '') + '"' + (HEALTH_SPLIT_H ? ' style="height:' + HEALTH_SPLIT_H + 'px"' : '') + '>' +
+          healthTabsHTML({ errAgg: {}, warnAgg: {}, perItem: [] }, []) +
+          '<div class="ho-panel" role="tabpanel"><div class="empty">' + esc(t('healthStatsAborted')) + '</div></div>' +
+        '</div>';
+    }
+
     function paintHealthBody(h) {
       const box = document.getElementById('healthBody');
       if (!box) return;
@@ -7434,25 +7531,33 @@ export function parseHash(raw) {
       // Item 列表的过滤结果只算一次：页签上的数字与表格里的「共 N 个」必须完全一致。
       const perItemEntries = healthPerItemEntries(h);
       // 按平台 Trade ID 合并的明细（「Item 详细列表 2」），关掉时不算
-      const groupEntries = HEALTH_OPTS.items2 ? healthItem2Entries(h) : [];
+      const groupEntries = HEALTH_OPTS.itemsPlatform ? healthItem2Entries(h) : [];
       // 下层当前页签：选项里关掉的页签回落到第一个可用项
-      if (!(HEALTH_ITEM_TAB === 'items' && HEALTH_OPTS.items) && !(HEALTH_ITEM_TAB === 'items2' && HEALTH_OPTS.items2)) {
+      if (!(HEALTH_ITEM_TAB === 'items' && HEALTH_OPTS.items) && !(HEALTH_ITEM_TAB === 'items2' && HEALTH_OPTS.itemsPlatform)) {
         HEALTH_ITEM_TAB = HEALTH_OPTS.items ? 'items' : 'items2';
       }
-      // 当前统计口径下的总计（fields = 字段级；items = item 级）
+      // 当前统计口径下的总计（fields = 字段级；items = item 级；platforms = 平台 Trade ID 组级）
       const totals = healthTotals(h);
       // 概览的成分为「摘要卡片 + 若干图表」，都可在「统计选项 → 结果布局」里关掉
       const chartsHTML = healthChartsHTML(h, HEALTH_CHANNEL);
+      const card = function (label, value, cls) {
+        return '<div class="health-card"><div class="h-label">' + esc(label) + '</div><div class="h-value' + (cls ? ' ' + cls : '') + '">' + value + '</div></div>';
+      };
+      // 卡片口径跟着统计方式走（分子分母必须自洽，否则「通过率」与旁边的数对不上）：
+      //   fields    ：Item 数 / 字段总数 / 通过率
+      //   items     ：Item 数 / 通过 Item / 通过率
+      //   platforms ：平台 Item 数 / 通过平台 Item 数 / 通过率（都是"组"的计数）
       const cardsHTML = HEALTH_OPTS.cards
         ? '<div class="health-grid">' +
-            '<div class="health-card"><div class="h-label">' + t('healthItems') + '</div><div class="h-value">' + h.items.length + '</div></div>' +
-            // 按 item 统计时，第二张卡换成「通过 Item」，否则字段总数与 item 级通过率对不上
-            (totals.unit === 'items'
-              ? '<div class="health-card"><div class="h-label">' + t('healthItemsPassed') + '</div><div class="h-value ok">' + totals.passed + '</div></div>'
-              : '<div class="health-card"><div class="h-label">' + t('fieldsTotal') + '</div><div class="h-value">' + totals.total + '</div></div>') +
-            '<div class="health-card"><div class="h-label">' + t('passRate') + '</div><div class="h-value ok">' + healthRateText(totals.passed, totals.failed, totals.total) + '</div></div>' +
-            (warningsEnabled() ? '<div class="health-card"><div class="h-label">' + t('warnings') + '</div><div class="h-value warn">' + h.warnings + '</div></div>' : '') +
-            '<div class="health-card"><div class="h-label">' + t('errors') + '</div><div class="h-value bad">' + h.errors + '</div></div>' +
+            (totals.unit === 'platforms'
+              ? card(t('healthPlatformItems'), totals.total) + card(t('healthPlatformItemsPassed'), totals.passed, 'ok')
+              : card(t('healthItems'), h.items.length) +
+                (totals.unit === 'items'
+                  ? card(t('healthItemsPassed'), totals.passed, 'ok')
+                  : card(t('fieldsTotal'), totals.total))) +
+            card(t('passRate'), healthRateText(totals.passed, totals.failed, totals.total), 'ok') +
+            (warningsEnabled() ? card(t('warnings'), h.warnings, 'warn') : '') +
+            card(t('errors'), h.errors, 'bad') +
           '</div>'
         : '';
       // 页签内容：总体概览（摘要卡 + 图表）/ 错误分布 / 警告分布
@@ -7460,16 +7565,19 @@ export function parseHash(raw) {
         overview: (cardsHTML + (chartsHTML ? '<div class="health-charts">' + chartsHTML + '</div>' : '')) || '<div class="empty">' + esc(t('healthNothingShown')) + '</div>',
         // 下层（及任意层级都会用到的）Item 明细表：逐个 item / 按平台 Trade ID 合并
         items: HEALTH_OPTS.items ? renderHealthPerItem(h, perItemEntries) : '',
-        items2: HEALTH_OPTS.items2 ? renderHealthPerItem2(h, groupEntries) : '',
+        items2: HEALTH_OPTS.itemsPlatform ? renderHealthPerItem2(h, groupEntries) : '',
         // 两张「分布（类型 × 渠道）」表同时受 features.healthDist 与「统计选项 → 结果布局」控制；
         // 警告分布表额外受 warnings 约束（警告整体关掉时这张表本来也不存在）。
         err: ((APP_FEATURES.healthDist && HEALTH_OPTS.dist) ? renderHealthAggTable('err', h.errAgg, true, t('healthErrByType')) : ''),
         warn: ((warningsEnabled() && APP_FEATURES.healthDist && HEALTH_OPTS.dist) ? renderHealthAggTable('warn', h.warnAgg, false, t('healthWarnByType')) : '')
       };
       box.innerHTML =
-        (unloadedN ? '<div class="health-miss">' + esc(t('healthUnloadedWarn').replace('{n}', String(unloadedN))) + '</div>' : '') +
+        // 顶部提示条（顺序：数据没加载全 → 未比较 → 平台 Trade ID 属性冲突）。
+        // 前两条只是说明，可以临时关掉；冲突条关掉之后只剩空数据/错口径，所以不给 ✕。
+        (unloadedN ? healthNoticeHTML('miss', t('healthUnloadedWarn').replace('{n}', String(unloadedN)), 'miss') : '') +
         // 未比较的 item 一个字段都不进统计：在「总体概览」上方明确说出来（计数为 0 时整条不渲染）
-        (skippedN ? '<div class="health-skip">' + esc(t('healthSkippedAlert').replace('{n}', String(skippedN))) + '</div>' : '') +
+        (skippedN ? healthNoticeHTML('skip', t('healthSkippedAlert').replace('{n}', String(skippedN)), 'skip') : '') +
+        (HEALTH_CONFLICTS.length ? healthNoticeHTML('err', healthConflictText(HEALTH_CONFLICTS)) : '') +
         // 筛选组合下一条 item 都没命中：明说，而不是满屏 0 与「无记录」
         (!h.items.length ? '<div class="health-nomatch">' + esc(t('healthNoMatch')) + '</div>' : '') +
         // 上层：汇总视图（可用分隔条拖动改高度，设了高度后内容在层内滚动）
@@ -7478,7 +7586,7 @@ export function parseHash(raw) {
           '<div class="ho-panel" role="tabpanel">' + (panels[HEALTH_TAB] || '') + '</div>' +
         '</div>' +
         // 上下层分隔条 + 下层明细：两个 Item 列表都关掉时整块不渲染
-        ((HEALTH_OPTS.items || HEALTH_OPTS.items2)
+        ((HEALTH_OPTS.items || HEALTH_OPTS.itemsPlatform)
           ? '<div class="ho-splitter" id="healthSplitter" role="separator" aria-orientation="horizontal" aria-label="' + esc(t('healthSplitTip')) + '" title="' + esc(t('healthSplitTip')) + '">' +
               '<span class="ho-splitter-grip" aria-hidden="true"></span></div>' +
             '<div class="ho-tier2">' + healthItemTierHTML(perItemEntries, groupEntries) +
@@ -7512,6 +7620,21 @@ export function parseHash(raw) {
       const seq = ++HEALTH_RENDER_SEQ;
       const box = document.getElementById('healthBody');
       HEALTH_CACHE = null; // 新一轮筛选：旧结果立即失效
+      // 平台 Trade ID 一致性预校验：先用「空计划」跑一遍拿本作用域的 item 清单（不过字段、不看消息，
+      // 代价就是一次过滤），冲突存在且当前是「按平台 TradeId 统计」时直接报错并**不进行统计**。
+      try {
+        const scopeItems = computeHealthPure(DATA.items || [], HEALTH_DATE, HEALTH_CHANNEL, IGNORE_CONFIG,
+          { fields: false, perItem: false, counts: false, agg: false }, healthFilters()).items || [];
+        HEALTH_CONFLICTS = platformGroupConflicts(scopeItems);
+      } catch (e) {
+        HEALTH_CONFLICTS = [];
+      }
+      if (HEALTH_CONFLICTS.length && healthPlatformMode()) {
+        // 阻断：连进度遮罩都不必开（上一轮若还留着则直接收起）
+        healthProgressFail();
+        paintHealthEmpty(healthNoticeHTML('err', healthConflictText(HEALTH_CONFLICTS)));
+        return;
+      }
       const run = healthProgressShow();
       let h;
       try {
@@ -7521,7 +7644,8 @@ export function parseHash(raw) {
       } catch (e) {
         if (seq !== HEALTH_RENDER_SEQ) return;
         healthProgressFail();
-        if (box) box.innerHTML = '<div class="empty">' + esc(String((e && e.message) || e)) + '</div>';
+        // 统计出错同样走「提示条 + 空态」：比只塞一句错误文本更能说明"下面为什么是空的"
+        paintHealthEmpty(healthNoticeHTML('err', t('healthStatsError').replace('{msg}', String((e && e.message) || e))));
         return;
       }
       if (seq !== HEALTH_RENDER_SEQ) return; // 丢弃过期渲染结果，保证显示与选择一致。
@@ -7537,6 +7661,9 @@ export function parseHash(raw) {
       // 平台 / 产品分类 / 产品沿用上次的选择，筛选行按当前选项（哪些过滤器启用）重建。
       HEALTH_DATE = 'ALL';
       HEALTH_CHANNEL = 'ALL';
+      // 每次打开都重新提示：提示条的临时关闭状态与上一轮的冲突清单一并清空
+      HEALTH_NOTICE_OFF = {};
+      HEALTH_CONFLICTS = [];
       const backdrop = document.createElement('div');
       backdrop.className = 'modal-backdrop';
       backdrop.innerHTML =
@@ -7570,6 +7697,13 @@ export function parseHash(raw) {
         if (e.target === backdrop || e.target.closest('.modal-close')) { backdrop.remove(); return; }
         // 「统计选项」→ 打开独立设置窗口（叠在本弹窗之上，自己处理关闭）
         if (e.target.closest('#healthOptsBtn')) { openHealthOptions(); return; }
+        // 提示条的临时关闭（只影响本轮打开期间的显示）
+        const dn = e.target.closest('[data-hdismiss]');
+        if (dn) {
+          HEALTH_NOTICE_OFF[dn.getAttribute('data-hdismiss')] = true;
+          repaintHealthFromCache();
+          return;
+        }
         const hs = e.target.closest('.health-sortable');
         if (hs) {
           const kind = hs.getAttribute('data-kind');

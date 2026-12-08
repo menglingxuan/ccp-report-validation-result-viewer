@@ -36,6 +36,12 @@ test('排序值：perItem 行没有 passed 字段 → 用 total - failed 现算'
   assert.equal(S.healthItemSortVal(r, 'failed'), 3);
   assert.equal(S.healthItemSortVal(r, 'total'), 10);
   assert.equal(S.healthItemSortVal(r, 'id'), 'A');
+  // 合并表的「通过字段数 / 失败字段数」就是行上的 passed / failed（组级两列直接用 row.passItems / failItems）
+  const g = { id: 'PT-1', items: 2, passItems: 1, failItems: 1, passed: 30, failed: 4, total: 34 };
+  assert.equal(S.healthItemSortVal(g, 'passedFields'), 30);
+  assert.equal(S.healthItemSortVal(g, 'failedFields'), 4);
+  assert.equal(S.healthItemSortVal(g, 'passItems'), 1);
+  assert.equal(S.healthItemSortVal(g, 'failItems'), 1);
 });
 
 test('排序值：通过率按数值比（不按 "13.64%" 这类字符串）', () => {
@@ -72,11 +78,13 @@ test('排序：没有排序列时原样返回（不改变顺序、不抛错）',
 
 test('默认状态：两张明细表默认失败降序，且被列为"常驻排序列"', () => {
   assert.deepEqual(S.HEALTH_SORT.peritem, { key: 'failed', dir: -1 });
-  assert.deepEqual(S.HEALTH_SORT.items2, { key: 'failed', dir: -1 });
+  // 合并表同时有「组级」与「字段级」两套列，默认按字段失败数降序（与改版前完全一致）
+  assert.deepEqual(S.HEALTH_SORT.items2, { key: 'failedFields', dir: -1 });
   assert.ok(S.HEALTH_SORT_STICKY.peritem && S.HEALTH_SORT_STICKY.items2, '明细表常驻排序列');
   assert.ok(!S.HEALTH_SORT_STICKY.err && !S.HEALTH_SORT_STICKY.warn, '分布表仍是三态');
   // 数值列默认降序，其余默认升序
-  ['items', 'passed', 'failed', 'total', 'rate', 'count'].forEach((k) => assert.ok(S.HEALTH_SORT_NUM_KEYS[k], k + ' 应算数值列'));
+  ['items', 'passed', 'failed', 'total', 'rate', 'count', 'passItems', 'failItems', 'passedFields', 'failedFields']
+    .forEach((k) => assert.ok(S.HEALTH_SORT_NUM_KEYS[k], k + ' 应算数值列'));
   ['id'].forEach((k) => assert.ok(!S.HEALTH_SORT_NUM_KEYS[k], k + ' 是字符串列'));
 });
 
@@ -112,8 +120,8 @@ test('表头：两张表的可排序列都带 data-kind / data-sort，分布列�
   const it2Table = APP.slice(APP.indexOf('function renderHealthPerItem2('), APP.indexOf("/* ---------- 健康总览进度条"));
   assert.match(it2Table, /data-kind="items2"/, '合并表 kind');
   assert.match(it2Table, /if \(!key\) return '<th'/, '分布列不排序');
-  ['id', 'items', 'passed', 'failed', 'total', 'rate'].forEach((k) => {
-    assert.ok(head(it2Table).includes("'" + k + "')"), '合并表该列可排序：' + k);
+  ['id', 'items', 'passItems', 'failItems', 'passedFields', 'failedFields', 'total', 'rate'].forEach((k) => {
+    assert.ok(head(it2Table).includes("'" + k + "'"), '合并表该列可排序：' + k);
   });
 });
 

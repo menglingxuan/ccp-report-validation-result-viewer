@@ -55,7 +55,7 @@ test('门禁：页签 / 统计 / 筛选 / 圆点 / 健康总览 / 忽略配置�
   assert.match(APP, /!warningsEnabled\(\) && state\.itemFilter === 'WARN'/, 'render() 应回退幽灵筛选');
   assert.match(APP, /\(p\.st === 'WARN' && warningsEnabled\(\)\)/, '深链接 st=WARN 应受控');
   assert.match(APP, /if \(kind === 'warnings' && !warningsEnabled\(\)\) return 0;/, '字段警告圆点应受控');
-  assert.match(APP, /warningsEnabled\(\) \? '<div class="health-card">/, '健康总览警告卡应受控');
+  assert.match(APP, /warningsEnabled\(\) \? card\(t\('warnings'\), h\.warnings, 'warn'\)/, '健康总览警告卡应受控');
   assert.match(APP, /\(\(warningsEnabled\(\) && APP_FEATURES\.healthDist(?: && HEALTH_OPTS\.dist)?\) \? renderHealthAggTable\('warn'/, '健康总览警告分布表应受控');
   assert.match(APP, /return warningsEnabled\(\) \? defs : defs\.filter\(function \(kv\) \{ return kv\[0\] !== 'warn'; \}\);/, '忽略配置窗口的警告页签应受控');
 });

@@ -1476,7 +1476,7 @@ public final class ValidationJsonGenerator {
                                 .build())
                         .dist(true)
                         .items(true)
-                        .items2(true)
+                        .itemsPlatform(true)
                         .filters(ValidationConfig.Filters.builder()
                                 .date(true).channel(true).platform(true)
                                 .category(false).product(false)

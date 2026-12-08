@@ -148,7 +148,7 @@
       "type": "object",
       "description": "健康总览「统计选项」的默认值（用户点「应用」后的选择存在 localStorage，优先于本配置；「恢复默认」回到本配置）。",
       "properties": {
-        "mode": { "type": "string", "enum": ["fields", "items"], "description": "默认统计方式：fields 逐字段 / items 逐 item。", "default": "fields" },
+        "mode": { "type": "string", "enum": ["fields", "items", "platforms"], "description": "默认统计方式：fields 逐字段 / items 逐 Item ID / platforms 按平台 Trade ID 合并（同一平台 Trade ID 的多个 item 算一个统计单元，组内任一字段失败即该组失败）。", "default": "fields" },
         "cards": { "type": "boolean", "description": "是否显示摘要卡片。", "default": true },
         "charts": {
           "type": "object",
@@ -165,7 +165,7 @@
         },
         "dist": { "type": "boolean", "description": "是否显示「错误·警告分布」页签。", "default": true },
         "items": { "type": "boolean", "description": "是否显示下层「Item 详细列表」。", "default": true },
-        "items2": { "type": "boolean", "description": "是否显示「Item 详细列表 2」（按平台 Trade ID 合并统计：同一平台 Trade ID 的多个 item 合成一行）。", "default": true },
+        "itemsPlatform": { "type": "boolean", "description": "是否显示「Item 详细列表（平台）」（按平台 Trade ID 合并统计：同一平台 Trade ID 的多个 item 合成一行）。旧键名 items2 仍可识别，但新配置应使用 itemsPlatform。", "default": true },
         "filters": {
           "type": "object",
           "description": "健康总览筛选行显示哪些下拉（未启用 = 不显示，也不参与统计，按「全部」处理）。",
@@ -199,7 +199,7 @@
             },
             "dist": { "type": "boolean", "description": "错误·警告分布。", "default": true },
             "items": { "type": "boolean", "description": "Item 详细列表。", "default": true },
-            "items2": { "type": "boolean", "description": "Item 详细列表 2（按平台 Trade ID 合并）。", "default": true },
+            "itemsPlatform": { "type": "boolean", "description": "Item 详细列表（平台）（按平台 Trade ID 合并）。", "default": true },
             "filters": {
               "type": "object",
               "description": "五个过滤器开关的可见性。",

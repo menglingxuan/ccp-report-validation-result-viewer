@@ -58,7 +58,7 @@
     "homeButton": false
   },
   "healthOptions": {
-    "mode": "fields",
+    "mode": "platforms",
     "cards": true,
     "charts": {
       "overall": true,
@@ -70,7 +70,7 @@
     },
     "dist": false,
     "items": true,
-    "items2": false,
+    "itemsPlatform": true,
     "filters": {
       "date": true,
       "channel": true,
@@ -91,7 +91,7 @@
       },
       "dist": false,
       "items": true,
-      "items2": false,
+      "itemsPlatform": true,
       "filters": {
         "date": false,
         "channel": false,

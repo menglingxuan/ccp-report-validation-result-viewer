@@ -143,8 +143,8 @@ public class ValidationConfig {
         private Charts charts;
         private Boolean dist;
         private Boolean items;
-        /** Show the second detail list (merged by platform trade id). */
-        private Boolean items2;
+        /** Show the second detail list: items merged by platform trade id ({@code itemsPlatform}). */
+        private Boolean itemsPlatform;
         private Filters filters;
     }
 

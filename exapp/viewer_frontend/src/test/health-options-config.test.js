@@ -34,15 +34,16 @@ function bodyOf(sig) {
   throw new Error('花括号未闭合：' + sig);
 }
 
-test('配置文件：四个配置都显式声明 healthOptions（prod 收起过滤器分组与两张分布）', () => {
+test('配置文件：四个配置都显式声明 healthOptions（prod 默认按平台 TradeId 统计，并收起过滤器分组与两张分布）', () => {
   CONFIGS.forEach(([name, cfg]) => {
     const prod = name === 'config-prod.json';
     const ho = cfg.healthOptions;
     assert.ok(ho && typeof ho === 'object', name + ' 缺少 healthOptions');
-    assert.equal(ho.mode, 'fields', name + ' 默认按 fields');
+    // prod 面向"按平台 Trade ID 看结果"的场景，默认就是该口径；其它环境仍逐字段
+    assert.equal(ho.mode, prod ? 'platforms' : 'fields', name + ' 默认统计方式');
     assert.equal(ho.cards, true, name + ' 默认显示摘要卡');
     assert.equal(ho.items, true, name + ' 默认显示 Item 明细');
-    assert.equal(ho.items2, prod ? false : true, name + ' 「Item 详细列表 2」默认值（prod 不开）');
+    assert.equal(ho.itemsPlatform, true, name + ' 「Item 详细列表（平台）」默认启用（含 prod）');
     // prod：失败分布（图）与错误·警告分布（页签）默认关闭，其余图表照常
     assert.equal(ho.dist, prod ? false : true, name + ' dist 默认值');
     ['overall', 'channel', 'productCat', 'product', 'platform'].forEach((k) => {
@@ -57,10 +58,10 @@ test('配置文件：四个配置都显式声明 healthOptions（prod 收起过�
       assert.deepEqual(ho.show.filters, { date: false, channel: false, platform: false, category: false, product: false },
         'prod 统计选项里不显示过滤器分组');
       assert.equal(ho.show.dist, false, 'prod 不显示「错误·警告分布」选项');
-      assert.equal(ho.show.items2, false, 'prod 不显示「Item 详细列表 2」选项');
+      assert.equal(ho.show.itemsPlatform, true, 'prod 的「Item 详细列表（平台）」选项可见（用户可关）');
       assert.equal(ho.show.charts.failDist, false, 'prod 不显示「失败分布」选项');
       assert.equal(ho.show.cards, true, 'prod 其它选项照旧可见');
-      assert.equal(ho.show.mode, true, 'prod 统计方式仍可改');
+      assert.equal(ho.show.mode, true, 'prod 统计方式可见（默认已选平台口径，仍可改回逐字段）');
     } else {
       assert.equal(ho.show, undefined, name + ' 不写 show（全部可见，避免冗余配置）');
     }
@@ -70,7 +71,7 @@ test('配置文件：四个配置都显式声明 healthOptions（prod 收起过�
 test('schema：声明 healthOptions 及其默认值', () => {
   const ho = SCHEMA.properties.healthOptions;
   assert.ok(ho && ho.type === 'object', 'schema 应声明 healthOptions');
-  assert.deepEqual(ho.properties.mode.enum, ['fields', 'items']);
+  assert.deepEqual(ho.properties.mode.enum, ['fields', 'items', 'platforms']);
   assert.equal(ho.properties.mode.default, 'fields');
   assert.equal(ho.properties.cards.default, true);
   assert.equal(ho.properties.dist.default, true);
@@ -169,7 +170,7 @@ test('可见性：healthOptions.show 决定窗口里哪些项可见，整组无�
   assert.match(APP, /show: \{\s*\r?\n\s*mode: true,\s*\r?\n\s*cards: true,/, '默认 show 全开');
   const norm = bodyOf('function normalizeHealthOpts(raw, base)');
   assert.match(norm, /const sh = \(raw\.show && typeof raw\.show === 'object'\) \? raw\.show : null;/, '读 show');
-  assert.match(norm, /\['mode', 'cards', 'dist', 'items', 'items2'\]\.forEach\(function \(k\) \{ if \(typeof sh\[k\] === 'boolean'\) o\.show\[k\] = sh\[k\]; \}\);/, '读组级开关');
+  assert.match(norm, /\['mode', 'cards', 'dist', 'items', 'itemsPlatform'\]\.forEach\(function \(k\) \{ if \(typeof sh\[k\] === 'boolean'\) o\.show\[k\] = sh\[k\]; \}\);/, '读组级开关');
   assert.match(norm, /HEALTH_CHARTS\.forEach\(function \(k\) \{ if \(typeof sh\.charts\[k\] === 'boolean'\) o\.show\.charts\[k\] = sh\.charts\[k\]; \}\);/, '逐张图表可见性');
   assert.match(norm, /HEALTH_FILTER_KEYS\.forEach\(function \(k\) \{ if \(typeof sh\.filters\[k\] === 'boolean'\) o\.show\.filters\[k\] = sh\.filters\[k\]; \}\);/, '逐个过滤器可见性');
   // 可见性判定（缺省可见）
@@ -198,7 +199,7 @@ test('可见性：healthOptions.show 决定窗口里哪些项可见，整组无�
 test('schema：healthOptions.show 与选项结构一一对应', () => {
   const show = SCHEMA.properties.healthOptions.properties.show;
   assert.ok(show && show.type === 'object', 'schema 应声明 show');
-  ['mode', 'cards', 'dist', 'items', 'items2'].forEach((k) => {
+  ['mode', 'cards', 'dist', 'items', 'itemsPlatform'].forEach((k) => {
     assert.equal(show.properties[k].type, 'boolean', 'show.' + k + ' 为布尔');
     assert.equal(show.properties[k].default, true, 'show.' + k + ' 默认 true');
   });
