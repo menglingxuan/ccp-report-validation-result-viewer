@@ -58,7 +58,8 @@
     "revealPath": true,
     "descriptionEx": true,
     "clearLocalCache": true,
-    "homeButton": true
+    "homeButton": true,
+    "taskWizard": true
   },
   "healthOptions": {
     "mode": "fields",

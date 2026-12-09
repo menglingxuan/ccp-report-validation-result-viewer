@@ -12,7 +12,8 @@ const LANGS = Object.keys(I18N);
 const BASE_LANG = 'zh-CN';
 
 // 拼成一份「前端源码」文本，用于判断键是否被引用（'key' / "key" / >key< 三种写法）。
-const FRONTEND_SRC = ['app.js', 'index.html', 'core.js', 'worker.js']
+// 验证任务向导是独立模块（task-wizard.js），它的文案也必须纳入死键检查。
+const FRONTEND_SRC = ['app.js', 'index.html', 'core.js', 'worker.js', 'task-wizard.js']
   .map((f) => fs.readFileSync(path.join(PUBLIC_DIR, f), 'utf8'))
   .join('\n');
 

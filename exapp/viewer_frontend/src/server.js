@@ -32,13 +32,15 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
-import { loadConfig, resolveConfigFile, readConfigJson } from './lib/config.js';
+import { loadConfig, resolveConfigFile, readConfigJson, SRC_ROOT } from './lib/config.js';
 import { scan, sanitizeTags, MAX_BATCH_NAME_LEN, MAX_BATCH_DESC_LEN } from './lib/scanner.js';
 import { stringifyJSON } from './lib/json-write.js';
 import { reconcileFavoriteTree, FAV_ARCHIVE_PKG } from './lib/favorites.js';
 import { validateFile } from './lib/validate.js';
 // 数据导出写盘器（CSV 转义 / 最小 XLSX 打包），与前端「算行」分离，口径仍然只在前端一份。
 import { writeExportFiles } from './lib/export-writer.js';
+// 验证任务（New Validation 向导）：完全独立的模块 + 独立配置文件 task-config.json
+import { normalizeTaskConfig, sanitizeTaskConfig, TaskRunner, buildTaskArgv, quoteArgv, parseProjectIds } from './lib/task-runner.js';
 // 「在系统文件管理器中打开目录」：Launcher 用绝对路径解析（不依赖 PATH），失败会如实上抛。
 import { openInFileManager } from './lib/reveal.js';
 
@@ -117,6 +119,28 @@ const REVEAL_ENABLED = (function () {
   const rt = String(CFG.runType || '').toLowerCase();
   return rt === 'dev' || rt === 'test';
 })();
+
+/* ---------- 验证任务（Validation Task）：独立模块 + 独立配置文件 ----------
+ * 与 config.json 完全解耦：CLI 命令 / 工作目录 / 环境变量都只活在这个文件里，
+ * 下发给浏览器的只有「选项、标签、限制」这些不敏感信息（见 sanitizeTaskConfig）。
+ * 路径优先级：--task-config > REPORT_VIEWER_TASK_CONFIG > src/task-config.json。 */
+const TASK_CONFIG_FILE = (function () {
+  const custom = cliValue('--task-config') || String(process.env.REPORT_VIEWER_TASK_CONFIG || '').trim();
+  return custom ? path.resolve(custom) : path.join(SRC_ROOT, 'task-config.json');
+})();
+const TASK_CFG = (function () {
+  try {
+    if (!fs.existsSync(TASK_CONFIG_FILE)) {
+      console.warn('[report-viewer] 未找到验证任务配置，向导将保持禁用：' + TASK_CONFIG_FILE);
+      return normalizeTaskConfig({ enabled: false });
+    }
+    return normalizeTaskConfig(JSON.parse(fs.readFileSync(TASK_CONFIG_FILE, 'utf8')));
+  } catch (e) {
+    console.error('[report-viewer] 验证任务配置读取失败（向导将保持禁用）：' + TASK_CONFIG_FILE + ' → ' + (e && e.message ? e.message : e));
+    return normalizeTaskConfig({ enabled: false });
+  }
+})();
+const TASK_RUNNER = new TaskRunner(TASK_CFG, { tasksRoot: path.join(CFG.tenant.dataRoot, 'tasks') });
 
 // 原子写入：先写临时文件再 rename，避免多实例/并发写同一文件时读到半截内容。
 // 内容统一由 lib/json-write.js 的 stringifyJSON() 产出（缩进 + 结尾换行）：
@@ -815,6 +839,149 @@ function handleExportPost(req, res) {
   });
 }
 
+/* ---------- 验证任务接口（/api/task/*） ----------
+ * 浏览器只提交「向导里选了哪些项 + 文本」，命令行一律由服务端按 task-config.json 拼，
+ * 前端无法构造任意参数（这是这个模块的安全前提）。 */
+function taskSelectionFrom(data) {
+  const d = data && typeof data === 'object' ? data : {};
+  const meta = d.meta && typeof d.meta === 'object' ? d.meta : {};
+  return {
+    typeId: d.typeId,
+    date: d.date,
+    env: d.env,
+    projects: Array.isArray(d.projects) ? d.projects.join(',') : d.projects,
+    options: Array.isArray(d.options) ? d.options : [],
+    meta: { name: meta.name, desc: meta.desc, tags: meta.tags },
+    acknowledged: d.acknowledged === true,
+  };
+}
+
+function taskNeedsAck(sel) {
+  const type = TASK_CFG.taskTypes.find(function (t) { return t.id === String((sel && sel.typeId) || '').trim(); });
+  if (!type || type.steps.indexOf('warnings') === -1) return false;
+  // 类型专属提醒 + 全局里命中该类型的提醒，任一存在就需要勾选确认
+  if ((type.warnings || []).length) return true;
+  return TASK_CFG.warnings.some(function (w) { return !w.when.length || w.when.indexOf(type.id) !== -1; });
+}
+
+// preview 与 run 共用一套读取 / 校验：保证「看到的命令」就是「真正执行的命令」。
+function handleTaskPost(req, res, isRun) {
+  let body = '';
+  let len = 0;
+  let tooBig = false;
+  req.on('data', function (c) {
+    if (tooBig) return;
+    len += Buffer.isBuffer(c) ? c.length : Buffer.byteLength(String(c), 'utf8');
+    if (len > MAX_API_BODY) { tooBig = true; body = ''; return; }
+    body += String(c);
+  });
+  req.on('end', function () {
+    if (tooBig) { json(res, 413, { ok: false, error: '请求体过大（上限 ' + MAX_API_BODY + ' 字节）' }); return; }
+    let data;
+    try { data = JSON.parse(body || '{}'); } catch (e) { json(res, 400, { ok: false, error: '请求体不是合法 JSON' }); return; }
+    const sel = taskSelectionFrom(data);
+    if (!isRun) {
+      // 预览：**不完整也返回**已填部分的命令行（前端从第 2 步起常驻展示），
+      // 另外再跑一次严格校验，用 complete 告诉前端「现在能不能执行」。
+      let plan;
+      try {
+        plan = buildTaskArgv(TASK_CFG, sel, { partial: true });
+      } catch (e) {
+        json(res, 400, { ok: false, error: (e && e.message) || String(e), code: (e && e.code) || 'invalid' });
+        return;
+      }
+      let complete = true;
+      try { buildTaskArgv(TASK_CFG, sel); } catch (e) { complete = false; }
+      json(res, 200, {
+        ok: true,
+        argv: plan.argv,
+        display: quoteArgv(plan.argv),
+        complete: complete,
+        problems: plan.problems,
+        projectCount: plan.projectCount,
+        duplicateProjects: plan.duplicateProjects,
+        warnings: plan.warnings,
+      });
+      return;
+    }
+    // 执行：严格校验（缺参数 / 非法值 / 未确认提醒一律拒绝）
+    let plan;
+    try {
+      plan = buildTaskArgv(TASK_CFG, sel);
+    } catch (e) {
+      json(res, 400, { ok: false, error: (e && e.message) || String(e), code: (e && e.code) || 'invalid' });
+      return;
+    }
+    if (taskNeedsAck(sel) && sel.acknowledged !== true) {
+      json(res, 400, { ok: false, error: '请先确认执行前的提醒事项', code: 'ack' });
+      return;
+    }
+    let task;
+    try {
+      task = TASK_RUNNER.start(sel);
+    } catch (e) {
+      json(res, (e && e.code) === 'busy' ? 409 : 400, { ok: false, error: (e && e.message) || String(e), code: (e && e.code) || 'invalid' });
+      return;
+    }
+    console.log('[report-viewer] 验证任务已启动：' + task.id + ' → ' + task.display);
+    json(res, 200, { ok: true, id: task.id, display: task.display, argv: task.argv, warnings: plan.warnings });
+  });
+}
+
+// SSE：首帧发完整快照（含已产出的输出），随后按 chunk 推送原始文本（ANSI 原样保留）。
+function handleTaskStream(req, res, id) {
+  const task = TASK_RUNNER.get(id);
+  if (!task) { json(res, 404, { ok: false, error: '任务不存在或已过期' }); return; }
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Cache-Control': 'no-cache, no-transform',
+    'Connection': 'keep-alive',
+    'X-Accel-Buffering': 'no',
+    'Access-Control-Allow-Origin': '*',
+  });
+  res.write('retry: 1000\n\n');
+  const send = function (ev) {
+    try { res.write('data: ' + JSON.stringify(ev) + '\n\n'); } catch (e) {}
+  };
+  send({ type: 'snapshot', task: TASK_RUNNER.publicTask(task) });
+  if (task.status !== 'running') { try { res.end(); } catch (e) {} return; }
+  let off = null;
+  off = TASK_RUNNER.onEvent(function (ev) {
+    if (!ev || ev.id !== task.id) return;
+    send(ev);
+    if (ev.type === 'exit') {
+      if (off) off();
+      try { res.end(); } catch (e) {}
+    }
+  });
+  req.on('close', function () { if (off) off(); try { res.end(); } catch (e) {} });
+}
+
+function handleTaskCancel(req, res) {
+  let body = '';
+  req.on('data', function (c) { if (body.length < MAX_API_BODY) body += String(c); });
+  req.on('end', function () {
+    let data = {};
+    try { data = JSON.parse(body || '{}'); } catch (e) {}
+    const ok = TASK_RUNNER.cancel(data && data.id);
+    if (!ok) { json(res, 409, { ok: false, error: '没有可取消的任务（可能已结束）' }); return; }
+    json(res, 200, { ok: true });
+  });
+}
+
+// 下载终端输出（原始文本，含 ANSI；前端下载前会自行去色）
+function handleTaskLog(res, id) {
+  const task = TASK_RUNNER.get(id);
+  if (!task) { json(res, 404, { ok: false, error: '任务不存在或已过期' }); return; }
+  const text = task.output || '';
+  res.writeHead(200, {
+    'Content-Type': 'text/plain; charset=utf-8',
+    'Content-Disposition': 'attachment; filename="' + task.id + '.log"',
+    'Cache-Control': 'no-store',
+  });
+  res.end(text);
+}
+
 function handleStatus(res) {
   json(res, 200, {
     ok: true,
@@ -916,6 +1083,32 @@ const server = http.createServer(function (req, res) {
 
   if (url === '/api/reveal') {
     handleReveal(req, res);
+    return;
+  }
+
+  // ---------- 验证任务（独立模块）：配置 / 命令预览 / 执行 / 流式输出 / 取消 / 下载 ----------
+  if (url === '/api/task/config') {
+    json(res, 200, Object.assign({ ok: true }, sanitizeTaskConfig(TASK_CFG)));
+    return;
+  }
+  if (url === '/api/task/preview' || url === '/api/task/run') {
+    if (req.method !== 'POST') { json(res, 405, { ok: false, error: '仅支持 POST' }); return; }
+    handleTaskPost(req, res, url === '/api/task/run');
+    return;
+  }
+  if (url === '/api/task/stream') {
+    const id = new URL(req.url || '/', 'http://localhost').searchParams.get('id') || '';
+    handleTaskStream(req, res, id);
+    return;
+  }
+  if (url === '/api/task/cancel') {
+    if (req.method !== 'POST') { json(res, 405, { ok: false, error: '仅支持 POST' }); return; }
+    handleTaskCancel(req, res);
+    return;
+  }
+  if (url === '/api/task/log') {
+    const id = new URL(req.url || '/', 'http://localhost').searchParams.get('id') || '';
+    handleTaskLog(res, id);
     return;
   }
 

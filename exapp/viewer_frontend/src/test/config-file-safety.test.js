@@ -89,7 +89,7 @@ test('loadConfig：暴露 configFile 与 configFileError（正常文件为 null�
 /* ---------------- 3. server.js：不再静默下发空配置 ---------------- */
 
 test('server.js：启动时读一次并缓存下发配置，失败回退服务端生效配置（而非 {}）', () => {
-  assert.match(SERVER, /import \{ loadConfig, resolveConfigFile, readConfigJson \} from '\.\/lib\/config\.js';/,
+  assert.match(SERVER, /import \{[^}]*\breadConfigJson\b[^}]*\} from '\.\/lib\/config\.js';/,
     '引入容错读取函数');
   assert.match(SERVER, /const PUBLIC_CONFIG = \(function \(\) \{[\s\S]{0,400}readConfigJson\(ACTIVE_CONFIG_FILE\);/, '启动时读一次并缓存');
   assert.match(SERVER, /console\.error\('\[report-viewer\] 配置文件读取失败，\/config\.json 将下发服务端当前生效配置：'/,

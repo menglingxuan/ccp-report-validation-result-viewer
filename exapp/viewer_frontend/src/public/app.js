@@ -51,6 +51,8 @@
       // item.ctxDtls 的形状归一（数组 / 旧对象两种形态）——ctxKey 一律按 id 解析。
       ctxEntriesOf,
     } from './core.js';
+    // 验证任务向导（New Validation）：独立模块，自己的样式与配置（task-config.json）
+    import { openTaskWizard } from './task-wizard.js';
 
     const TYPE_META = {
       platformAssertion: { label: '平台断言', cls: 'tp-platform' },
@@ -135,6 +137,9 @@
       // 顶栏「清除偏好记忆」与「主页」按钮（均仅清/作用于浏览器本地；默认 dev/test 开、prod 关）。
       clearLocalCache: true,
       homeButton: true,
+      // 顶栏「New Validation」主操作入口（验证任务向导；默认 dev/test 开、prod 关）。
+      // 仅这个开关还不够：还需 task-config.json 的 enabled + cli.command 均已配置，按钮才会出现。
+      taskWizard: true,
     };
     let SIDEBAR_MODE = 'combined';
     const SIDEBAR_ROW_H = 112;
@@ -243,6 +248,7 @@
           descriptionEx: flag('descriptionEx'),
           clearLocalCache: flag('clearLocalCache'),
           homeButton: flag('homeButton'),
+          taskWizard: flag('taskWizard'),
         };
 
         // 配置自检：非 dev/test（含 runType 缺失）时，features 里**未显式配置**的项一律按关闭处理。
@@ -849,6 +855,13 @@
       if (noteEl) noteEl.textContent = t('sampleDataNote');
       document.getElementById('sidebarTitle').textContent = t('sidebarTitle');
       document.getElementById('healthBtn').textContent = t('healthBtn');
+      const taskBtnEl = document.getElementById('taskNewBtn');
+      if (taskBtnEl) {
+        // 按钮文案走 i18n：中文「新报告验证」/ 繁體「新報告驗證」/ English "New Validation"
+        taskBtnEl.textContent = t('taskNewBtn');
+        taskBtnEl.title = t('taskNewTitle');
+        taskBtnEl.setAttribute('aria-label', t('taskNewTitle'));
+      }
       const exportBtnEl = document.getElementById('exportBtn');
       if (exportBtnEl) { exportBtnEl.textContent = t('exportBtn'); exportBtnEl.title = t('exportBtn'); exportBtnEl.setAttribute('aria-label', t('exportBtn')); }
       document.getElementById('globalSearchBtn').textContent = t('globalSearch');
@@ -9492,6 +9505,35 @@ export function parseHash(raw) {
       reader.readAsText(file);
     }
 
+    /* ---------- 顶栏「New Validation」入口 ----------
+     * 向导本身是独立模块（task-wizard.js + task-wizard.css + task-config.json），
+     * 这里只负责：按 features.taskWizard + /api/task/config 决定按钮显隐、打开向导、提供「刷新数据」回调。
+     * 两道门都得过：① config.json 的 features.taskWizard（dev/test 默认开、prod 默认关，
+     * 目前暂不对 prod 开放）；② task-config.json 的 enabled + cli.command 已配置。 */
+    function bindTaskButton() {
+      const btn = document.getElementById('taskNewBtn');
+      if (!btn) return;
+      btn.title = t('taskNewTitle');
+      btn.setAttribute('aria-label', t('taskNewTitle'));
+      if (!APP_FEATURES.taskWizard) return;
+      fetch('/api/task/config', { cache: 'no-store' })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .catch(function () { return null; })
+        .then(function (cfg) {
+          if (!cfg || cfg.enabled === false || cfg.configured === false) return;
+          if (!Array.isArray(cfg.taskTypes) || !cfg.taskTypes.length) return;
+          btn.hidden = false;
+          btn.addEventListener('click', function () {
+            openTaskWizard({
+              t: t,
+              esc: esc,
+              // 执行完后（尤其是「下载报告」）让用户一键重新扫描批次索引
+              onRefresh: function () { reloadBatchesIndex(); },
+            });
+          });
+        });
+    }
+
     /* ---------- 事件绑定 ---------- */
     function bindEvents() {
       applyStaticText();
@@ -9500,6 +9542,7 @@ export function parseHash(raw) {
       document.getElementById('langSelect').addEventListener('change', function (e) { setLang(e.target.value); });
       document.getElementById('healthBtn').addEventListener('click', function () { openHealthOverview(); });
       document.getElementById('exportBtn').addEventListener('click', function () { openExportWizard(); });
+      bindTaskButton();
       document.getElementById('globalSearchBtn').addEventListener('click', function () { openGlobalSearch(); });
       document.getElementById('helpBtn').addEventListener('click', function () { openHelp(); });
       // 顶栏（与帮助按钮同风格）：清除偏好记忆（受 features.clearLocalCache 控制）与回到站点根主页。
@@ -10283,6 +10326,8 @@ export function parseHash(raw) {
           if (document.querySelector('.exp-backdrop[data-exp-busy="1"]')) return;
           // 健康总览统计进行中：同理，ESC 也不关窗
           if (document.querySelector('.modal-backdrop[data-ho-busy="1"]')) return;
+          // 验证任务执行中：ESC 不关抽屉（输出还在流，关了面板就丢了）
+          if (document.querySelector('.tw-backdrop[data-task-busy="1"]')) return;
           if (document.querySelector('.modal-backdrop')) { closeModal(); return; }
           if (POPOVER.el) { closePopover(); return; }
           return;

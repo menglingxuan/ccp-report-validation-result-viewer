@@ -303,6 +303,10 @@
         "homeButton": {
           "type": "boolean",
           "description": "是否在顶栏帮助按钮旁显示「主页」按钮（回到站点根并重新加载，不带查询参数与深链接）。dev/test/config.json 默认 true，prod 默认 false。"
+        },
+        "taskWizard": {
+          "type": "boolean",
+          "description": "是否在顶栏显示「New Validation」主操作入口（验证任务向导：下载报告 / 新的验证）。dev/test/config.json 默认 true，prod 默认 false（目前不对 prod 开放）。即使开启，仍需 task-config.json 的 enabled 与 cli.command 均已配置才会显示按钮。"
         }
       }
     },

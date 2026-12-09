@@ -1,0 +1,149 @@
+{
+  "enabled": true,
+  "cli": {
+    "command": [
+      "java",
+      "tools/DemoTaskCli.java"
+    ],
+    "cwd": "",
+    "shell": false,
+    "timeoutMs": 0,
+    "env": {}
+  },
+  "taskTypes": [
+    {
+      "id": "download",
+      "label": "下载报告",
+      "subcommand": [
+        "download"
+      ],
+      "steps": [
+        "type",
+        "date",
+        "env",
+        "warnings"
+      ],
+      "warnings": [
+        {
+          "id": "downloadOverwrite",
+          "level": "warn",
+          "text": "同名报告文件会被覆盖，请确认报告日期与目标环境。"
+        },
+        {
+          "id": "downloadVolume",
+          "level": "info",
+          "text": "下载完成后可点「刷新数据」把新报告并入批次列表。"
+        }
+      ]
+    },
+    {
+      "id": "validate",
+      "label": "新的验证",
+      "subcommand": [
+        "validate"
+      ],
+      "steps": [
+        "type",
+        "date",
+        "env",
+        "projects",
+        "options",
+        "meta",
+        "warnings"
+      ],
+      "warnings": [
+        {
+          "id": "validateScope",
+          "level": "warn",
+          "text": "请再次确认验证项目清单（环境 C 上会真实发起验证）。"
+        }
+      ]
+    }
+  ],
+  "steps": {
+    "date": {
+      "flag": "--date",
+      "defaultOffsetDays": -1
+    },
+    "env": {
+      "flag": "--env",
+      "default": "A",
+      "values": [
+        {
+          "id": "A",
+          "label": "环境 A",
+          "desc": "生产环境"
+        },
+        {
+          "id": "B",
+          "label": "环境 B",
+          "desc": "测试环境"
+        },
+        {
+          "id": "C",
+          "label": "环境 C",
+          "desc": "预生产环境"
+        }
+      ]
+    },
+    "projects": {
+      "flag": "--projects",
+      "separator": ",",
+      "required": true,
+      "maxItems": 2000
+    },
+    "meta": {
+      "name": {
+        "flag": "--task-name",
+        "maxLength": 120
+      },
+      "desc": {
+        "flag": "--task-desc",
+        "maxLength": 4000
+      },
+      "tags": {
+        "flag": "--tags",
+        "separator": ",",
+        "maxLength": 200
+      }
+    }
+  },
+  "extraOptions": [
+    {
+      "id": "force",
+      "label": "跳过前置校验（--force）",
+      "args": [
+        "--force"
+      ]
+    },
+    {
+      "id": "noCache",
+      "label": "忽略本地缓存（--no-cache）",
+      "args": [
+        "--no-cache"
+      ]
+    },
+    {
+      "id": "trace",
+      "label": "输出调试日志（--log-level trace）",
+      "args": [
+        "--log-level",
+        "trace"
+      ]
+    },
+    {
+      "id": "keepReports",
+      "label": "保留中间报告文件（--keep-reports）",
+      "args": [
+        "--keep-reports"
+      ]
+    }
+  ],
+  "warnings": [
+    {
+      "id": "longRun",
+      "level": "info",
+      "text": "执行期间不能操作查看器的其它功能，任务结束后自动恢复。"
+    }
+  ]
+}

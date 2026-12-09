@@ -58,7 +58,8 @@
     "revealPath": false,
     "descriptionEx": true,
     "clearLocalCache": false,
-    "homeButton": false
+    "homeButton": false,
+    "taskWizard": false
   },
   "healthOptions": {
     "mode": "platforms",
