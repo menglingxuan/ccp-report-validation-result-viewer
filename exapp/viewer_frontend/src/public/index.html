@@ -1,4 +1,4 @@
-<!doctype html>
+﻿<!doctype html>
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
@@ -1416,6 +1416,14 @@
     .modal-backdrop.ho-opts-backdrop { z-index: 60; }
     .modal.modal-opts { max-width: 620px; }
     .modal-foot { display: flex; gap: 10px; justify-content: flex-end; align-items: center; padding: 12px 18px; border-top: 1px solid var(--border); }
+    /* hidden 属性要被类里的 display 让位：否则 .modal-foot{display:flex} 会盖掉 [hidden] */
+    .modal-foot[hidden] { display: none; }
+    /* 导出进行中：整个弹窗进入「锁定」状态 —— ✕ 弱化（点了也不关），键盘也锁在窗内 */
+    .exp-backdrop[data-exp-busy="1"] .modal-close { opacity: .35; cursor: default; }
+    .exp-backdrop[data-exp-busy="1"] .modal-close:hover { color: var(--muted); }
+    /* 健康总览统计中：同上 —— ✕ 弱化，点了 / 按 ESC / Tab 都不出去 */
+    .modal-backdrop[data-ho-busy="1"] .modal-close { opacity: .35; cursor: default; }
+    .modal-backdrop[data-ho-busy="1"] .modal-close:hover { color: var(--muted); }
     .tool-btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
     .tool-btn.primary:hover { filter: brightness(.95); color: #fff; border-color: var(--accent); }
     .tool-btn.primary:disabled { opacity: .45; cursor: not-allowed; filter: none; }
@@ -1485,6 +1493,531 @@
     .cmp-same { color: var(--pass); font-weight: 600; }
     .cmp-val { font-family: var(--mono); font-size: 12px; color: var(--muted); }
 
+    /* 数据导出向导 */
+    .modal.modal-export {
+      max-width: 1020px;
+      max-height: 90vh;
+      /* 层次全部从主题变量推导：深色主题里卡片「往上浮」，浅色主题里轻微压深，
+         12 套主题不用各调一次色。 */
+      --exp-card: color-mix(in srgb, var(--surface) 95%, var(--text));
+      --exp-line: color-mix(in srgb, var(--border) 72%, var(--surface));
+      --exp-accent-soft: color-mix(in srgb, var(--accent) 9%, var(--surface));
+      --exp-accent-line: color-mix(in srgb, var(--accent) 32%, var(--surface));
+      --exp-accent-ink: color-mix(in srgb, var(--accent) 78%, var(--text));
+    }
+    .modal.modal-export .modal-body { padding: 18px 22px 8px; }
+
+    /* 步骤条 */
+    .exp-steps { display: flex; gap: 8px; list-style: none; margin: 0 0 12px; padding: 0; }
+    .exp-step { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--muted); }
+    .exp-step + .exp-step::before { content: ''; width: 26px; height: 1px; background: var(--exp-line); margin-right: 4px; }
+    .exp-step-num { width: 20px; height: 20px; border-radius: 50%; border: 1px solid var(--exp-line); display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-variant-numeric: tabular-nums; }
+    .exp-step.active { color: var(--accent); font-weight: 600; }
+    .exp-step.active .exp-step-num { background: var(--accent); color: #fff; border-color: var(--accent); }
+    .exp-step.done { color: var(--pass); }
+    .exp-step.done .exp-step-num { border-color: var(--pass); color: var(--pass); }
+
+    /* 两栏：左侧「格式与范围」（窄）、右侧「导出内容」（宽，主要操作区） */
+    .exp-layout {
+      display: grid;
+      grid-template-columns: minmax(268px, 296px) minmax(0, 1fr);
+      gap: 16px;
+      align-items: start;
+      padding-bottom: 6px;
+    }
+    .exp-col { display: grid; gap: 12px; min-width: 0; align-content: start; }
+    .exp-group-head { display: flex; align-items: center; gap: 8px; margin-bottom: -2px; }
+    .exp-group-idx { font-size: 12px; color: var(--accent); font-weight: 700; }
+    .exp-group-head h4 { margin: 0; font-size: 13px; letter-spacing: .2px; }
+    .exp-group-note { font-size: 12px; color: var(--muted); }
+
+    /* 卡片：内容块之间靠边框 + 底色分层，不用分割线堆砌 */
+    .exp-cards-2 { grid-template-columns: 1fr 1fr; align-items: start; }
+    .exp-card {
+      border: 1px solid var(--exp-line);
+      border-radius: 10px;
+      background: var(--exp-card);
+      padding: 10px 12px 11px;
+      min-width: 0;
+    }
+    .exp-card-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+    .exp-card-title { font-size: 13px; font-weight: 600; color: var(--text); }
+    .exp-card-note { font-size: 11px; color: var(--muted); }
+    .exp-spacer { flex: 1 1 auto; }
+    .exp-count { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+    /* 单选项卡片：整块可点，选中用主色细边 + 淡底，不用粗黑框 */
+    .exp-opts { display: grid; gap: 6px; }
+    /* 匹配方式（窄栏）：两个选项单行并排，按内容长短分配宽度（长标识 PlatformOriTradeId 占更多） */
+    .exp-opts-inline { grid-template-columns: .78fr 1.22fr; }
+    /* 匹配方式：内边距/字号略缩，长标识允许在卡片内折行，不溢出边框 */
+    .exp-ids .exp-opt { padding: 6px 8px; gap: 6px; align-items: center; }
+    .exp-ids .exp-opt-main b { font-size: 11px; line-height: 1.4; letter-spacing: -.1px; overflow-wrap: anywhere; }
+    .exp-opt {
+      display: flex; align-items: flex-start; gap: 8px;
+      padding: 7px 10px;
+      border: 1px solid var(--exp-line);
+      border-radius: 8px;
+      background: var(--surface);
+      cursor: pointer;
+      transition: border-color .12s ease, background .12s ease;
+    }
+    .exp-opt:hover { border-color: var(--exp-accent-line); }
+    .exp-opt input { margin: 2px 0 0; accent-color: var(--accent); flex: none; }
+    .exp-opt-main { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+    .exp-opt-main b { font-size: 12.5px; font-weight: 500; color: var(--text); }
+    .exp-opt-main i { font-style: normal; font-size: 11px; color: var(--muted); }
+    .exp-opt.on { border-color: var(--accent); background: var(--exp-accent-soft); }
+    .exp-opt.on .exp-opt-main b { font-weight: 600; color: var(--exp-accent-ink); }
+
+    /* 导出格式：图标大卡片（两列），选中 = 主色边 + 淡底，radio 器在左上角 */
+    .exp-fmts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .exp-fmt {
+      position: relative;
+      display: flex; flex-direction: column; align-items: center; gap: 3px;
+      padding: 12px 8px 10px;
+      border: 1px solid var(--exp-line); border-radius: 10px;
+      background: var(--surface);
+      text-align: center; cursor: pointer;
+      transition: border-color .12s ease, background .12s ease;
+    }
+    .exp-fmt:hover { border-color: var(--exp-accent-line); }
+    .exp-fmt input { position: absolute; top: 8px; left: 8px; margin: 0; accent-color: var(--accent); }
+    .exp-fmt-ico { display: block; line-height: 0; margin: 2px 0 4px; }
+    .exp-fmt-title { font-size: 12.5px; font-weight: 500; color: var(--text); }
+    .exp-fmt-sub { font-size: 11.5px; color: var(--muted); }
+    .exp-fmt.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--surface)); }
+    .exp-fmt.on .exp-fmt-title { font-weight: 600; color: var(--exp-accent-ink); }
+
+    /* ⓘ 说明行 */
+    .exp-info {
+      display: flex; align-items: flex-start; gap: 7px;
+      margin-top: 10px;
+      font-size: 11.5px; line-height: 1.6; color: var(--muted);
+    }
+    .exp-info-ico {
+      flex: none; width: 15px; height: 15px; margin-top: 1px;
+      border-radius: 50%; border: 1px solid currentColor;
+      display: inline-flex; align-items: center; justify-content: center;
+      font-size: 10px; font-weight: 700; font-style: italic; line-height: 1;
+    }
+
+    .exp-hint { font-size: 11.5px; line-height: 1.5; color: var(--muted); margin-top: 8px; }
+
+    /* 指定 id 的内嵌面板：与范围选项拉开层次 */
+    .exp-ids {
+      margin-top: 10px; padding: 10px 12px 12px;
+      border: 1px dashed var(--exp-line);
+      border-radius: 8px;
+      background: color-mix(in srgb, var(--exp-card) 60%, var(--surface));
+    }
+    .exp-ids-head { font-size: 11.5px; color: var(--muted); margin-bottom: 6px; }
+    .exp-ids textarea {
+      width: 100%; box-sizing: border-box; margin-top: 8px; padding: 8px 10px;
+      border-radius: 7px; border: 1px solid var(--exp-line);
+      background: var(--surface); color: var(--text);
+      font-family: var(--mono); font-size: 12px; line-height: 1.5; resize: vertical;
+    }
+    .exp-ids textarea:focus { outline: none; border-color: var(--accent); }
+
+    /* ---------- ① Item 级：chip 网格 ---------- */
+    .exp-card-item { border-color: var(--exp-line); }
+    .exp-badge {
+      display: inline-flex; align-items: center; height: 18px; padding: 0 7px;
+      border-radius: 5px; font-size: 11px; font-weight: 600; letter-spacing: .2px;
+      background: color-mix(in srgb, var(--text) 8%, var(--surface));
+      color: color-mix(in srgb, var(--text) 78%, var(--surface));
+    }
+    .exp-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+    .exp-chip {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 4px 9px 4px 8px;
+      border: 1px solid var(--exp-line); border-radius: 999px;
+      background: var(--surface); color: var(--muted);
+      font-size: 12px; cursor: pointer;
+      transition: border-color .12s ease, color .12s ease, background .12s ease;
+    }
+    .exp-chip:hover { border-color: var(--exp-accent-line); color: var(--text); }
+    .exp-chip input { margin: 0; accent-color: var(--accent); }
+    .exp-chip.on { border-color: var(--exp-accent-line); background: var(--exp-accent-soft); color: var(--text); }
+    .exp-chip.on span { font-weight: 500; }
+    /* 固定勾选（不可取消）：虚线边 + 淡底，指针不变手型 */
+    .exp-chip-fixed { cursor: grab; border-style: dashed; }
+    .exp-chip-fixed:hover { border-color: var(--exp-line); color: var(--text); background: color-mix(in srgb, var(--text) 3%, var(--surface)); }
+    /* disabled 的原生复选框会被浏览器灰成「看不到勾」，这里强行保留勾选色 */
+    .exp-chip-fixed input { cursor: default; opacity: 1; accent-color: color-mix(in srgb, var(--accent) 62%, var(--surface)); }
+
+    /* 列顺序可拖拽调整（导出按此顺序）：chip / 明细列复选框同构 */
+    .exp-chip[draggable="true"], .exp-check[draggable="true"] { cursor: grab; }
+    .exp-chip.dragging, .exp-check.dragging { opacity: .4; }
+    .exp-chip.drop-before, .exp-check.drop-before { box-shadow: inset 2px 0 0 var(--accent); }
+    .exp-chip.drop-after, .exp-check.drop-after { box-shadow: inset -2px 0 0 var(--accent); }
+
+    /* ---------- ② 字段级：卡片描边 / 底色与 Item 级保持一致，开启与否只由开关 + 角标表达 ---------- */
+    .exp-card-field {
+      border-color: var(--exp-line);
+      background: var(--exp-card);
+    }
+    .exp-badge-field {
+      background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+      color: var(--exp-accent-ink);
+    }
+    /* 开关：轨道 + 圆点，比原生 checkbox 更像「层级开关」 */
+    .exp-switch { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; font-size: 12px; color: var(--muted); }
+    .exp-switch input { position: absolute; opacity: 0; pointer-events: none; }
+    .exp-switch-track {
+      width: 30px; height: 17px; border-radius: 999px; flex: none;
+      background: color-mix(in srgb, var(--text) 14%, var(--surface));
+      border: 1px solid var(--exp-line);
+      position: relative; transition: background .14s ease, border-color .14s ease;
+    }
+    .exp-switch-track i {
+      position: absolute; top: 1px; left: 1px; width: 13px; height: 13px; border-radius: 50%;
+      background: var(--surface); box-shadow: 0 1px 2px rgba(0, 0, 0, .18);
+      transition: transform .14s ease;
+    }
+    .exp-switch input:checked + .exp-switch-track { background: var(--accent); border-color: var(--accent); }
+    .exp-switch input:checked + .exp-switch-track i { transform: translateX(13px); background: #fff; }
+    .exp-switch input:focus-visible + .exp-switch-track { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 26%, transparent); }
+    .exp-switch:has(input:checked) .exp-switch-text { color: var(--text); font-weight: 500; }
+
+    /* 双栏选择器（导出字段名 / 明细列共用）：左待选、中添加移除、右已选（带序号 + 拖拽） */
+    .exp-pick2 { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--exp-line); }
+    .exp-pick2-note { font-size: 11px; color: var(--muted); }
+    .exp-pick2-body { display: grid; grid-template-columns: minmax(0, 0.85fr) auto minmax(0, 1.15fr); gap: 8px; align-items: stretch; }
+    .exp-pick2-col { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+    .exp-pick-title { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--muted); }
+    .exp-pick-num {
+      min-width: 17px; height: 16px; padding: 0 4px; border-radius: 5px;
+      display: inline-flex; align-items: center; justify-content: center;
+      font-size: 10.5px; font-weight: 600; font-variant-numeric: tabular-nums;
+      background: color-mix(in srgb, var(--text) 8%, var(--surface));
+      color: color-mix(in srgb, var(--text) 70%, var(--surface));
+    }
+    .exp-pick-title > .exp-pick-num { margin-left: 0; }
+
+    /* 待选字段：chip 网格（只列未选的，点一下加入右侧） */
+    .exp-chiplist {
+      height: 150px; overflow: auto; padding: 6px;
+      border: 1px solid var(--exp-line); border-radius: 7px; background: var(--surface);
+      display: flex; flex-wrap: wrap; gap: 5px; align-content: flex-start;
+    }
+    .exp-availchip {
+      flex: 0 0 auto;
+      padding: 3px 8px; border-radius: 6px;
+      border: 1px solid var(--exp-line);
+      background: color-mix(in srgb, var(--text) 3%, var(--surface));
+      color: var(--text);
+      font-size: 12px; line-height: 1.5; cursor: pointer;
+      transition: border-color .12s ease, background .12s ease, color .12s ease, opacity .12s ease;
+    }
+    .exp-availchip:hover { border-color: var(--accent); color: var(--accent); background: var(--exp-accent-soft); }
+    .exp-availchip:active { transform: translateY(1px); }
+
+    /* 中间批量箭头：上下垂直居中，圆形描边按钮 */
+    .exp-pick-mid { display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 8px; align-self: stretch; }
+    .exp-arrow {
+      width: 26px; height: 26px; padding: 0;
+      display: inline-flex; align-items: center; justify-content: center;
+      border: 1px solid var(--exp-line); border-radius: 50%;
+      background: var(--surface); color: var(--muted);
+      font-size: 13px; line-height: 1; cursor: pointer;
+      transition: color .12s ease, border-color .12s ease, background .12s ease, transform .12s ease;
+    }
+    .exp-arrow:hover {
+      border-color: var(--accent); color: var(--accent);
+      background: var(--exp-accent-soft); transform: scale(1.06);
+    }
+    .exp-arrow:active { transform: scale(.96); }
+
+    /* 字段级卡片下边框：拖动调整字段列表高度（中间一条抓手，hover / 拖动时高亮） */
+    .exp-resize {
+      height: 14px; margin: 4px -2px -6px;
+      display: flex; align-items: center; justify-content: center;
+      cursor: ns-resize; user-select: none; touch-action: none;
+    }
+    .exp-resize::before {
+      content: ''; width: 46px; height: 3px; border-radius: 2px;
+      background: color-mix(in srgb, var(--text) 20%, transparent);
+      transition: background .12s ease, width .12s ease;
+    }
+    .exp-resize:hover::before, .exp-card-field.resizing .exp-resize::before {
+      background: var(--accent); width: 64px;
+    }
+
+    /* 已选列表：序号 + 名称 + 右侧一列小按钮 */
+    .exp-rows {
+      height: 150px; overflow: auto; padding: 3px;
+      border: 1px solid var(--exp-line); border-radius: 7px; background: var(--surface);
+      display: flex; flex-direction: column; gap: 1px;
+    }
+    .exp-row {
+      display: flex; align-items: center; gap: 6px;
+      padding: 2px 4px; border-radius: 5px;
+      font-size: 12px; color: var(--text);
+      cursor: grab; user-select: none;
+    }
+    .exp-row:hover { background: var(--exp-accent-soft); }
+    .exp-row.dragging { opacity: .45; }
+    .exp-row.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
+    .exp-row.drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
+    .exp-row-idx { width: 16px; flex: none; text-align: right; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .exp-row-name { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    /* 行尾按钮组：贴右，常态就有细边（像小方按钮），悬停才上色 */
+    .exp-row-acts { flex: none; display: inline-flex; align-items: center; gap: 3px; }
+    .exp-row-btn {
+      flex: none; width: 17px; height: 17px; padding: 0;
+      display: inline-flex; align-items: center; justify-content: center;
+      border: 1px solid var(--exp-line); border-radius: 4px;
+      background: var(--surface); color: var(--muted);
+      font-size: 10px; line-height: 1; cursor: pointer;
+      transition: color .12s ease, border-color .12s ease, background .12s ease;
+    }
+    .exp-row-btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); background: var(--exp-accent-soft); }
+    .exp-row-btn:disabled { opacity: .32; cursor: default; border-color: var(--exp-line); background: transparent; }
+    .exp-row-x:hover:not(:disabled) { border-color: var(--fail); color: var(--fail); background: color-mix(in srgb, var(--fail) 10%, var(--surface)); }
+
+
+    .exp-row-fixed { cursor: default; color: var(--muted); background: color-mix(in srgb, var(--text) 4%, var(--surface)); }
+    .exp-row-fixed .exp-row-grip { cursor: default; }
+    .exp-row-empty { padding: 10px 6px; text-align: center; font-size: 11.5px; color: var(--muted); }
+
+    /* 明细列：简单复选框 */
+    .exp-colchecks { margin-top: 10px; }
+    .exp-checks { display: flex; flex-wrap: wrap; gap: 6px 8px; }
+    .exp-check {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 5px 10px 5px 8px;
+      border: 1px solid var(--exp-line); border-radius: 999px;
+      background: var(--surface);
+      font-size: 12px; color: var(--text);
+      cursor: pointer;
+      transition: border-color .12s ease, background .12s ease;
+    }
+    .exp-check input { margin: 0; accent-color: var(--accent); }
+    .exp-check:hover { border-color: var(--exp-accent-line); }
+    .exp-check.on { border-color: var(--exp-accent-line); background: var(--exp-accent-soft); }
+    /* 固定勾选（不可取消）：虚线边 + 淡主色底（与未选区分仍一眼可辨） */
+    .exp-check-fixed {
+      cursor: default;
+      border-style: dashed;
+      background: color-mix(in srgb, var(--text) 5%, var(--surface));
+      color: var(--muted);
+    }
+    .exp-check-fixed.on {
+      border-color: var(--exp-accent-line);
+      background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+      color: var(--text);
+    }
+    .exp-check-fixed:hover { border-color: var(--exp-line); }
+    /* disabled 的原生复选框会被浏览器灰成"看不到勾"，这里强行保留勾选色，只弱化一点 */
+    .exp-check-fixed input { cursor: default; opacity: 1; accent-color: color-mix(in srgb, var(--accent) 62%, var(--surface)); }
+    .exp-picked-note { font-size: 11.5px; color: var(--muted); margin-top: 8px; line-height: 1.5; }
+
+    /* ---------- 预览 / 执行 / 完成 ---------- */
+    .exp-kv { display: flex; justify-content: space-between; gap: 48px; font-size: 12.5px; border-bottom: 1px dashed var(--exp-line); padding: 0 2px 6px; margin-bottom: 6px; }
+    /* 左侧字段名固定不换行、不参与挤压（右侧值再长也保持左侧完整） */
+    .exp-kv > span { flex: 0 0 auto; white-space: nowrap; color: var(--muted); }
+    .exp-kv b { flex: 1 1 auto; min-width: 0; text-align: right; word-break: break-all; font-weight: 500; }
+    /* 输出目录这类长路径：不截断，自动换行把完整内容显示出来（右对齐，与其它行一致） */
+    .exp-kv b.exp-path { flex: 1 1 auto; min-width: 0; text-align: right; white-space: normal; word-break: break-all; overflow-wrap: anywhere; line-height: 1.45; }
+    .exp-kv:last-child { border-bottom: none; padding-bottom: 0; margin-bottom: 0; }
+
+    /* 预览详情：左「导出什么」（Item 级 / 字段级列名），右「产出什么」（格式 / 范围 / 文件名 / 目录） */
+    .exp-prev { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 12px; margin-bottom: 10px; }
+    .exp-prev-col { display: grid; gap: 10px; align-content: start; min-width: 0; }
+    .exp-prev-card {
+      padding: 10px 12px 11px;
+      border: 1px solid var(--exp-line); border-radius: 9px;
+      background: var(--exp-card);
+      min-width: 0;
+    }
+    .exp-prev-card.exp-prev-off { opacity: .62; }
+    /* 自定义导出目录：单独给个底色，提醒这里是「手填 / 粘贴」的地方（左右各一条主色竖条） */
+    .exp-prev-card.exp-dirpick-card {
+      background: color-mix(in srgb, var(--exp-accent-soft) 62%, var(--exp-card));
+      border-color: color-mix(in srgb, var(--accent) 24%, var(--exp-line));
+      box-shadow:
+        inset 3px 0 0 color-mix(in srgb, var(--accent) 42%, transparent),
+        inset -3px 0 0 color-mix(in srgb, var(--accent) 42%, transparent);
+    }
+    .exp-prev-head { display: flex; align-items: center; gap: 7px; margin-bottom: 8px; }
+    .exp-prev-title { font-size: 12px; font-weight: 600; color: var(--text); }
+    .exp-prev-tags { display: flex; flex-wrap: wrap; gap: 5px; }
+    .exp-prev-tag {
+      padding: 2px 7px; border-radius: 6px;
+      border: 1px solid var(--exp-accent-line);
+      background: var(--exp-accent-soft);
+      font-size: 11.5px; line-height: 1.5; color: var(--text);
+    }
+    .exp-prev-none { font-size: 11.5px; color: var(--muted); }
+    .exp-prev-sub { margin-top: 8px; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+    /* 自定义导出目录：输入框 + 「选择目录」（原生目录选择）+ 恢复默认，外观同文件上传控件 */
+    .exp-dirpick { display: flex; align-items: center; gap: 7px; }
+    .exp-dirpick-ico { flex: none; font-size: 13px; opacity: .72; }
+    .exp-dirpick-input {
+      flex: 1 1 auto; min-width: 0; padding: 6px 9px;
+      border: 1px solid var(--exp-line); border-radius: 7px;
+      background: var(--surface); color: var(--text);
+      font-family: var(--mono); font-size: 12px;
+    }
+    .exp-dirpick-input::placeholder { color: var(--muted); font-family: inherit; }
+    .exp-dirpick-input:focus { outline: none; border-color: var(--accent); }
+    .exp-dirpick-input.bad { border-color: var(--fail); }
+    .exp-dirpick-btn { flex: none; padding: 5px 10px; font-size: 12px; }
+    .exp-prev-warn { margin-top: 6px; font-size: 11.5px; color: var(--fail); }
+    @media (max-width: 880px) {
+      .exp-prev { grid-template-columns: 1fr; }
+    }
+    .exp-warn { font-size: 12px; padding: 6px 10px; border-radius: 6px; margin-bottom: 8px; border: 1px solid color-mix(in srgb, var(--warn) 26%, var(--border)); background: color-mix(in srgb, var(--warn-bg) 72%, var(--surface)); color: color-mix(in srgb, var(--warn) 72%, var(--text)); }
+    .exp-warn-bad { border-color: color-mix(in srgb, var(--fail) 26%, var(--border)); background: color-mix(in srgb, var(--fail-bg) 72%, var(--surface)); color: color-mix(in srgb, var(--fail) 78%, var(--text)); }
+
+    /* 执行中：标题 + 百分比 + 进度条 + 当前阶段/用时 + 四个子阶段 */
+    .exp-run { display: grid; gap: 10px; padding: 4px 2px 8px; }
+    .exp-run-head { display: flex; align-items: center; gap: 9px; }
+    .exp-spin {
+      width: 14px; height: 14px; flex: none; border-radius: 50%;
+      border: 2px solid color-mix(in srgb, var(--accent) 26%, transparent);
+      border-top-color: var(--accent);
+      animation: exp-spin .8s linear infinite;
+    }
+    @keyframes exp-spin { to { transform: rotate(360deg); } }
+    .exp-run-title { font-size: 14px; font-weight: 600; }
+    .exp-run-pct {
+      margin-left: auto; font-size: 13px; font-weight: 600; color: var(--accent);
+      font-variant-numeric: tabular-nums;
+    }
+    .exp-prog { height: 8px; border-radius: 999px; background: var(--bar-bg); overflow: hidden; }
+    .exp-prog-bar {
+      height: 100%; width: 0; border-radius: 999px;
+      background: linear-gradient(90deg, var(--accent), var(--pass));
+      transition: width .2s ease-out;
+    }
+    .exp-run-meta { display: flex; align-items: center; gap: 10px; font-size: 11.5px; color: var(--muted); }
+    .exp-run-elapsed { margin-left: auto; font-variant-numeric: tabular-nums; }
+    .exp-run-elapsed b { font-weight: 600; color: var(--text); }
+    .exp-substeps { display: flex; flex-wrap: wrap; gap: 6px 16px; list-style: none; margin: 2px 0 0; padding: 0; }
+    .exp-substep { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--muted); }
+    .exp-substep > span {
+      width: 16px; height: 16px; flex: none; border-radius: 50%;
+      border: 1px solid var(--exp-line);
+      display: inline-flex; align-items: center; justify-content: center;
+      font-size: 10px; font-variant-numeric: tabular-nums;
+    }
+    .exp-substep.active { color: var(--accent); font-weight: 600; }
+    .exp-substep.active > span { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .exp-substep.done > span {
+      color: var(--pass); border-color: color-mix(in srgb, var(--pass) 50%, var(--exp-line));
+      background: color-mix(in srgb, var(--pass) 14%, var(--surface));
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .exp-spin { animation: none; }
+      .exp-prog-bar { transition: none; }
+    }
+
+    /* 失败面板：红色横幅 + 原始信息 + 返回/重试 */
+    .exp-fail { display: grid; gap: 10px; min-width: 0; }
+    .exp-fail-head {
+      display: flex; align-items: center; gap: 12px;
+      padding: 11px 13px; border-radius: 10px;
+      border: 1px solid color-mix(in srgb, var(--fail) 30%, var(--border));
+      background: color-mix(in srgb, var(--fail) 8%, var(--surface));
+    }
+    .exp-fail-ico {
+      width: 32px; height: 32px; flex: none; border-radius: 50%;
+      display: inline-flex; align-items: center; justify-content: center;
+      font-size: 17px; font-weight: 700;
+      color: var(--fail);
+      background: color-mix(in srgb, var(--fail) 15%, var(--surface));
+      border: 1px solid color-mix(in srgb, var(--fail) 38%, var(--surface));
+    }
+    .exp-fail-headtext { min-width: 0; }
+    .exp-fail-title { font-size: 14.5px; font-weight: 600; line-height: 1.3; color: color-mix(in srgb, var(--fail) 70%, var(--text)); }
+    .exp-fail-hint { font-size: 11.5px; color: var(--muted); margin-top: 2px; line-height: 1.5; }
+    .exp-fail-msg {
+      padding: 8px 10px; border-radius: 8px; min-width: 0;
+      border: 1px solid var(--exp-line); background: var(--exp-card);
+    }
+    .exp-fail-msg code {
+      display: block; font-family: var(--mono); font-size: 11.5px; line-height: 1.55;
+      color: color-mix(in srgb, var(--fail) 55%, var(--text));
+      white-space: pre-wrap; word-break: break-word;
+    }
+    .exp-fail-acts { display: flex; gap: 8px; justify-content: flex-end; }
+    /* 跑完面板：成功横幅 / 失败横幅共用一套圆角卡片；下面是文件清单。 */
+    .exp-done { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+    .exp-done-banner {
+      flex: none;
+      display: flex; align-items: center; gap: 12px;
+      padding: 11px 13px; border-radius: 10px;
+      border: 1px solid color-mix(in srgb, var(--pass) 30%, var(--border));
+      background: color-mix(in srgb, var(--pass) 9%, var(--surface));
+    }
+    .exp-done-ico {
+      width: 32px; height: 32px; flex: none; border-radius: 50%;
+      display: inline-flex; align-items: center; justify-content: center;
+      font-size: 16px; font-weight: 700;
+      color: var(--pass);
+      background: color-mix(in srgb, var(--pass) 16%, var(--surface));
+      border: 1px solid color-mix(in srgb, var(--pass) 38%, var(--surface));
+    }
+    .exp-done-headtext { flex: 1 1 auto; min-width: 0; }
+    .exp-done-title { font-size: 14.5px; font-weight: 600; line-height: 1.3; }
+    .exp-done-sub {
+      display: flex; align-items: center; gap: 7px; flex-wrap: wrap;
+      font-size: 11.5px; color: var(--muted); margin-top: 2px;
+    }
+    .exp-done-fmt {
+      padding: 0 6px; border-radius: 5px; line-height: 1.55;
+      font-family: var(--mono); font-size: 10.5px;
+      color: var(--muted);
+      border: 1px solid var(--exp-line); background: var(--exp-card);
+    }
+    .exp-done-open { flex: none; }
+    .exp-filelist {
+      flex: none; min-height: 0; overflow: hidden;
+      min-width: 0;
+      border: 1px solid var(--exp-line); border-radius: 8px;
+      background: var(--surface);
+      padding: 4px;
+      display: flex; flex-direction: column; gap: 1px;
+    }
+    /* 超过 8 个：只给一个省略号（数量看表头那个角标） */
+    .exp-file-more {
+      padding: 4px 8px 3px;
+      font-size: 12px; line-height: 1.4; color: var(--muted);
+    }
+    .exp-file {
+      display: flex; align-items: center; gap: 8px;
+      padding: 4px 8px; border-radius: 5px;
+      font-size: 12px;
+    }
+    .exp-file:hover { background: var(--exp-accent-soft); }
+    /* 表头：滚动时吸顶，数量直接跟在「文件名」后面 */
+    .exp-file.exp-file-head {
+      position: sticky; top: -4px; z-index: 1;
+      padding-top: 6px; padding-bottom: 5px;
+      margin-bottom: 1px;
+      font-size: 11px; font-weight: 600; color: var(--muted);
+      background: var(--surface);
+      box-shadow: 0 1px 0 var(--exp-line);
+    }
+    .exp-file-head:hover { background: var(--surface); }
+    .exp-file-head .exp-file-nm { display: flex; align-items: center; gap: 6px; }
+    .exp-file-ico { flex: none; width: 10px; color: var(--muted); font-size: 11px; }
+    .exp-file-nm {
+      flex: 1 1 auto; min-width: 0;
+      font-family: var(--mono);
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .exp-file-sz { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; font-size: 11.5px; }
+    .exp-note { margin-right: auto; font-size: 12px; color: var(--muted); }
+
+    @media (max-width: 880px) {
+      .exp-layout { grid-template-columns: 1fr; }
+    }
     /* 健康总览 */
     .health-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; margin-bottom: 10px; }
     /* 健康总览：有 item 文件没加载上 / 有 item 被跳过（未比较）/ 属性冲突或统计出错时的提示条。
@@ -1940,6 +2473,7 @@
         <input type="search" id="search" placeholder="搜索 字段 / 用户标签 / XPath / CSV / 期望值 / 实际值 / Ctx / 说明" title="搜索（/）">
         <button class="tool-btn" id="globalSearchBtn" title="全局搜索（G）">全局搜索</button>
         <button class="tool-btn" id="healthBtn" title="健康总览（H）">健康总览</button>
+        <button class="tool-btn" id="exportBtn" title="数据导出">数据导出</button>
         <input type="file" id="importIgnoreFile" accept="application/json" style="display:none">
       </div>
     </div>

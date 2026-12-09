@@ -239,6 +239,16 @@ test('空态：提示条下方各统计区为空，页签计数恒 0', () => {
   // 统计出错同样走这套展示（不再只塞一句错误文本）
   const render = bodyOf('async function renderHealthBody(date, channel)');
   assert.match(render, /paintHealthEmpty\(healthNoticeHTML\('err', t\('healthStatsError'\)\.replace\('\{msg\}', String\(\(e && e\.message\) \|\| e\)\)\)\)/, 'catch 走同一套');
+  // 统计中途出错的处理顺序：先丢弃过期结果 → 收起进度遮罩（同时解除整窗锁）→ 再画空态。
+  // 顺序反了的话遮罩会一直盖住错误提示，整窗也一直处于锁定状态，用户连关都关不掉。
+  const showIdx = render.indexOf('const run = healthProgressShow();');
+  const errCatch = render.indexOf('catch (e)', showIdx);
+  const staleIdx = render.indexOf('if (seq !== HEALTH_RENDER_SEQ) return;', errCatch);
+  const failIdx = render.indexOf('healthProgressFail();', errCatch);
+  const emptyIdx = render.indexOf('paintHealthEmpty(', errCatch);
+  assert.ok(showIdx > 0 && errCatch > showIdx, '统计调用应包在 try/catch 里');
+  assert.ok(staleIdx > errCatch && staleIdx < failIdx, '过期统计的错误直接丢弃，不要动当前这轮的面板');
+  assert.ok(failIdx > staleIdx && emptyIdx > failIdx, '出错时先收起遮罩再画空态');
 });
 
 /* ---------------- 7. 选项 / 配置 / 文案 ---------------- */

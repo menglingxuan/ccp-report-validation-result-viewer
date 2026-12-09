@@ -25,6 +25,7 @@
 //   GET  /api/batch         批次元数据 + 当前 ETag（写回前取 If-Match 用）
 //   POST /api/batch         批次软删除 / 收藏 / 名称与描述 / 标签（支持 If-Match 乐观并发）
 //   POST /api/reveal        在系统文件管理器中打开批次目录
+//   POST /api/export        数据导出：把前端算好的行写成 CSV / XLSX 并落盘（返回绝对目录，可直接用 /api/reveal 打开）
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -36,6 +37,8 @@ import { scan, sanitizeTags, MAX_BATCH_NAME_LEN, MAX_BATCH_DESC_LEN } from './li
 import { stringifyJSON } from './lib/json-write.js';
 import { reconcileFavoriteTree, FAV_ARCHIVE_PKG } from './lib/favorites.js';
 import { validateFile } from './lib/validate.js';
+// 数据导出写盘器（CSV 转义 / 最小 XLSX 打包），与前端「算行」分离，口径仍然只在前端一份。
+import { writeExportFiles } from './lib/export-writer.js';
 // 「在系统文件管理器中打开目录」：Launcher 用绝对路径解析（不依赖 PATH），失败会如实上抛。
 import { openInFileManager } from './lib/reveal.js';
 
@@ -205,8 +208,14 @@ function etagOfFile(file) {
 // 写操作通用防护：
 //   ① 仅允许同源：浏览器带 Origin 时其 host 必须与请求 Host 一致（无 Origin 的 curl/脚本不受限）；
 //   ② 限制请求体大小：按 Content-Length 预判，避免超大写回体拖垮服务。
+// 默认 256 KB 足够配置回写 / 收藏夹；导出是把「全部行」当 JSON 传过来，量级完全不同，
+// 所以 /api/export 单独用 dataExport.limits.maxRequestBytes（默认 64 MB）。
 const MAX_API_BODY = 256 * 1024;
-function guardMutation(req, res) {
+function exportBodyLimit() {
+  const limits = (CFG.dataExport && CFG.dataExport.limits) || {};
+  return Number(limits.maxRequestBytes) > 0 ? Number(limits.maxRequestBytes) : 64 * 1024 * 1024;
+}
+function guardMutation(req, res, maxBody) {
   const origin = req.headers && req.headers.origin;
   if (origin) {
     let host = '';
@@ -214,8 +223,9 @@ function guardMutation(req, res) {
     const self = String((req.headers && req.headers.host) || '').toLowerCase();
     if (!host || host !== self) { json(res, 403, { ok: false, error: '跨源请求被拒绝' }); return false; }
   }
+  const limit = Number(maxBody) > 0 ? Number(maxBody) : MAX_API_BODY;
   const len = parseInt((req.headers && req.headers['content-length']) || '0', 10) || 0;
-  if (len > MAX_API_BODY) { json(res, 413, { ok: false, error: '请求体过大（上限 ' + MAX_API_BODY + ' 字节）' }); return false; }
+  if (len > limit) { json(res, 413, { ok: false, error: '请求体过大（上限 ' + limit + ' 字节）' }); return false; }
   return true;
 }
 
@@ -577,23 +587,32 @@ function handleBatchAction(req, res) {
   });
 }
 
-// 在系统文件管理器中打开批次目录。
+// 在系统文件管理器中打开批次目录 / 导出目录。
 // 安全约束：仅当 features.revealPath 开启（dev/test 默认开启，prod 默认关闭）；
-// 路径必须位于批次根目录（scan.basedirAbs）内且为已存在的目录（realpath 后再校验一次）。
+// 路径必须位于①批次根目录（scan.basedirAbs）或②数据导出根目录（dataExport.output）内，
+// 且为已存在的目录（realpath 后再校验一次）。
 function handleReveal(req, res) {
   if (!REVEAL_ENABLED) { json(res, 403, { ok: false, error: '当前环境未开启「打开目录」功能' }); return; }
+  // 白名单根目录：批次根 + 导出根（导出根由 resolveExportDir('') 按配置算，可能是相对数据根的子目录或绝对路径）。
+  const exportRoot = resolveExportDir('');
+  const roots = [path.resolve(CFG.scan.basedirAbs)];
+  if (exportRoot && path.isAbsolute(exportRoot)) roots.push(path.resolve(exportRoot));
+  // 导出到任意绝对目录时（allowAbsolutePath），只放行「真的刚写过」的那些目录
+  RECENT_EXPORT_DIRS.forEach(function (d) { roots.push(path.resolve(d)); });
+  const insideAny = function (p) {
+    return roots.some(function (r) { return p === r || p.startsWith(r + path.sep); });
+  };
   let body = '';
   req.on('data', function (c) { body += String(c); });
   req.on('end', function () {
     try {
       const data = JSON.parse(body || '{}');
       if (!data.path) { json(res, 400, { ok: false, error: 'path 必填' }); return; }
-      const root = path.resolve(CFG.scan.basedirAbs);
       const abs = path.resolve(String(data.path));
-      if (abs !== root && !abs.startsWith(root + path.sep)) { json(res, 403, { ok: false, error: '路径不在批次目录内' }); return; }
+      if (!insideAny(abs)) { json(res, 403, { ok: false, error: '路径不在批次目录 / 导出目录内' }); return; }
       let real;
       try { real = fs.realpathSync(abs); } catch (e) { json(res, 404, { ok: false, error: '目录不存在：' + abs }); return; }
-      if (real !== root && !real.startsWith(root + path.sep)) { json(res, 403, { ok: false, error: '路径不在批次目录内' }); return; }
+      if (!insideAny(real)) { json(res, 403, { ok: false, error: '路径不在批次目录 / 导出目录内' }); return; }
       if (!fs.statSync(real).isDirectory()) { json(res, 400, { ok: false, error: '不是目录：' + real }); return; }
       // 启动文件管理器：成功/失败都要如实回应（失败时前端会提示，不再是无声无息）。
       // 错误消息不带前缀，由前端拼接本地化提示（避免「打开目录失败： 打开目录失败：…」重复）。
@@ -604,6 +623,193 @@ function handleReveal(req, res) {
         json(res, 500, { ok: false, error: (e && e.message) ? e.message : String(e) });
       });
     } catch (e) {
+      json(res, 500, { ok: false, error: (e && e.message) ? e.message : String(e) });
+    }
+  });
+}
+
+// 导出目录的额外限制（默认目录除外）：
+//   1) 不能是系统目录（Windows / macOS / Linux 常见系统路径）
+//   2) 不能是驱动器根目录（C:\ 、/ 等）
+//   3) 必须是空目录（避免把文件推进已有内容的目录），默认导出根除外
+function exportSystemDirs() {
+  const out = [];
+  const push = function (p) { if (p && typeof p === 'string') out.push(path.resolve(p)); };
+  if (process.platform === 'win32') {
+    push(process.env.SystemRoot || process.env.windir);
+    push(process.env.ProgramFiles);
+    push(process.env['ProgramFiles(x86)']);
+    push(process.env.ProgramData);
+    push(process.env.ProgramW6432);
+  } else {
+    ['/etc', '/usr', '/bin', '/sbin', '/lib', '/lib64', '/boot', '/dev', '/proc', '/sys', '/var', '/opt',
+      '/System', '/Library', '/Applications', '/bin'].forEach(function (p) { out.push(p); });
+  }
+  // 去重 + 规范化（Windows 比较时忽略大小写）
+  const seen = {};
+  return out.filter(function (p) {
+    const k = process.platform === 'win32' ? p.toLowerCase() : p;
+    if (seen[k]) return false;
+    seen[k] = true;
+    return p !== path.parse(p).root; // 根本身已由「驱动器根」那条拦掉
+  });
+}
+// 返回 { ok:true } 或 { ok:false, code, error, root? }
+function checkExportDirPolicy(abs, isDefault) {
+  if (!abs) return { ok: false, code: 'invalid', error: '目录无效' };
+  const norm = path.resolve(abs);
+  const samePath = function (a, b) {
+    return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+  };
+  const root = path.parse(norm).root;
+  // 0) 路径片段里的非法字符（盘符自己的 ':' 不算，所以从 root 之后开始看）
+  if (/[<>:"|?*\u0000-\u001F]/.test(norm.slice(root.length))) {
+    return { ok: false, code: 'invalid', error: '路径包含非法字符：' + norm };
+  }
+  // 1) 盘符 / 卷必须存在（Windows 上手输一个不存在的盘，最后 mkdir 会报 ENOENT）
+  if (root && !fs.existsSync(root)) {
+    return { ok: false, code: 'noDrive', error: '盘符不存在：' + root, root: root };
+  }
+  // 2) 驱动器根目录
+  if (samePath(norm, root)) {
+    return { ok: false, code: 'root', error: '不能导出到驱动器根目录：' + norm };
+  }
+  // 3) 系统目录
+  const sys = exportSystemDirs();
+  for (let i = 0; i < sys.length; i++) {
+    const r = sys[i];
+    const inside = process.platform === 'win32'
+      ? norm.toLowerCase() === r.toLowerCase() || norm.toLowerCase().indexOf(r.toLowerCase() + path.sep) === 0
+      : norm === r || norm.indexOf(r + path.sep) === 0;
+    if (inside) return { ok: false, code: 'system', error: '不能导出到系统目录：' + r };
+  }
+  // 4) 最近的已存在祖先必须是「可写的目录」（否则等到点导出才 500）
+  let probe = norm;
+  for (let guard = 0; guard < 64; guard++) {
+    if (fs.existsSync(probe)) break;
+    const up = path.dirname(probe);
+    if (up === probe) break;
+    probe = up;
+  }
+  if (fs.existsSync(probe)) {
+    let st0 = null;
+    try { st0 = fs.statSync(probe); } catch (e) { return { ok: false, code: 'forbidden', error: '无法访问该目录：' + probe }; }
+    if (!st0.isDirectory()) return { ok: false, code: 'invalid', error: '路径里的这一段不是目录：' + probe };
+    try { fs.accessSync(probe, fs.constants.W_OK); } catch (e) { return { ok: false, code: 'forbidden', error: '没有写入权限：' + probe }; }
+  }
+  // 5) 必须是空目录（默认导出根除外）
+  if (!isDefault) {
+    let entries = null;
+    try { entries = fs.readdirSync(norm); } catch (e) {
+      if (e && e.code !== 'ENOENT') return { ok: false, code: 'forbidden', error: '无法访问该目录：' + norm };
+    }
+    if (entries && entries.length) return { ok: false, code: 'notEmpty', error: '目标目录必须是空目录：' + norm };
+  }
+  return { ok: true };
+}
+
+// 数据导出的落盘目录：默认 <数据根>/exports，可用 config.dataExport.output.dir 覆盖。
+// 安全：默认只允许相对子目录（禁止 .. 越界与绝对路径）；绝对路径必须显式开启
+// dataExport.output.allowAbsolutePath（本地工具，但也不能让一个 POST 随便写任意位置）。
+// 近期真正写过的目录记在 RECENT_EXPORT_DIRS，供 /api/reveal 白名单使用。
+const RECENT_EXPORT_DIRS = new Set();
+function resolveExportDir(sub) {
+  const conf = (CFG.dataExport && CFG.dataExport.output) || {};
+  const allowAbs = conf.allowAbsolutePath === true;
+  const configured = String(conf.dir || '').trim();
+  const base = configured
+    ? (path.isAbsolute(configured)
+      ? (allowAbs ? path.resolve(configured) : path.resolve(CFG.tenant.dataRoot, configured.replace(/^[A-Za-z]:[\\/]+/, '').replace(/^[\\/]+/, '')))
+      : path.resolve(CFG.tenant.dataRoot, configured))
+    : path.resolve(CFG.tenant.dataRoot, 'exports');
+  const want = String(sub == null ? '' : sub).trim();
+  if (!want) return base;
+  if (path.isAbsolute(want)) {
+    if (!allowAbs) return null;
+    return path.resolve(want);
+  }
+  const abs = path.resolve(base, want);
+  if (abs !== base && !abs.startsWith(base + path.sep)) return null;
+  return abs;
+}
+
+// 导出文件名校验：拒绝路径片段（/ \ ..）与 Windows 非法字符，其余（含中文）原样保留。
+// 文件名会拼进路径，所以这里必须"拒绝"而不是"替换"——替换会把 ../../x 变成一个看似合法的名字。
+function safeBaseName(name) {
+  const s = String(name == null ? '' : name).trim();
+  if (!s) return null;
+  if (/[\\/]/.test(s) || s.indexOf('..') !== -1) return null;
+  if (/[<>:"|?*\u0000-\u001F]/.test(s)) return null;
+  if (s.length > 120) return null;
+  if (s === '.' || s === '..') return null;
+  return s;
+}
+
+function isStringMatrix(rows, width) {
+  if (!Array.isArray(rows)) return false;
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    if (!Array.isArray(r)) return false;
+    if (width > 0 && r.length > width) return false;
+  }
+  return true;
+}
+
+// 数据导出：接收前端已经算好的行（列标签 + 行数据），只负责写盘。
+function handleExportPost(req, res) {
+  const maxRequest = exportBodyLimit();
+  let body = '';
+  let len = 0;
+  let tooBig = false;
+  // 只累加本块字节数（别对整串反复 Buffer.byteLength，那是 O(n²)，大导出会慢到秒级）
+  req.on('data', function (c) {
+    if (tooBig) return;
+    len += Buffer.isBuffer(c) ? c.length : Buffer.byteLength(String(c), 'utf8');
+    if (len > maxRequest) { tooBig = true; body = ''; return; }
+    body += String(c);
+  });
+  req.on('end', function () {
+    if (tooBig) { json(res, 413, { ok: false, error: '导出数据过大（上限 ' + maxRequest + ' 字节）' }); return; }
+    let data;
+    try { data = JSON.parse(body || '{}'); } catch (e) { json(res, 400, { ok: false, error: '请求体不是合法 JSON' }); return; }
+    const format = data.format === 'csv' ? 'csv' : (data.format === 'xlsx' ? 'xlsx' : null);
+    if (!format) { json(res, 400, { ok: false, error: 'format 必须是 csv 或 xlsx' }); return; }
+    const baseName = safeBaseName(data.baseName);
+    if (!baseName) { json(res, 400, { ok: false, error: 'baseName 非法' }); return; }
+    const items = data.items || {};
+    if (!Array.isArray(items.header) || !isStringMatrix(items.rows, items.header.length)) {
+      json(res, 400, { ok: false, error: 'items.header / items.rows 格式不正确' }); return;
+    }
+    const fields = Array.isArray(data.fields) ? data.fields : [];
+    for (let i = 0; i < fields.length; i++) {
+      const f = fields[i];
+      if (!f || typeof f.sheet !== 'string' || !Array.isArray(f.header) || !isStringMatrix(f.rows, f.header.length)) {
+        json(res, 400, { ok: false, error: 'fields[' + i + '] 格式不正确' }); return;
+      }
+    }
+    const dir = resolveExportDir(data.dir);
+    if (!dir) { json(res, 403, { ok: false, error: '不允许写入该目录' }); return; }
+    // 额外限制：驱动器根 / 系统目录 / 非空目录（默认导出根除外）
+    const defaultDir = resolveExportDir('');
+    const isDefaultDir = !!defaultDir && (process.platform === 'win32'
+      ? defaultDir.toLowerCase() === dir.toLowerCase() : defaultDir === dir);
+    const policy = checkExportDirPolicy(dir, isDefaultDir);
+    if (!policy.ok) { json(res, 400, { ok: false, error: policy.error, code: policy.code }); return; }
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      // 记住真正写过的目录（供 /api/reveal 白名单使用）
+      RECENT_EXPORT_DIRS.add(dir);
+      if (RECENT_EXPORT_DIRS.size > 20) RECENT_EXPORT_DIRS.delete(RECENT_EXPORT_DIRS.values().next().value);
+      const out = writeExportFiles({
+        format: format, dir: dir, baseName: baseName,
+        itemsSheetName: typeof data.itemsSheetName === 'string' ? data.itemsSheetName : 'Items',
+        header: items.header.map(String),
+        rows: items.rows,
+        fields: fields.map(function (f) { return { sheet: f.sheet, header: f.header.map(String), rows: f.rows }; }),
+      });
+      json(res, 200, { ok: true, dir: out.dir.split(path.sep).join('/'), baseDir: dir.split(path.sep).join('/'), files: out.files });
+    } catch (e) {
+      console.warn('[report-viewer] 导出失败：' + (e && e.message ? e.message : e));
       json(res, 500, { ok: false, error: (e && e.message) ? e.message : String(e) });
     }
   });
@@ -689,8 +895,9 @@ const server = http.createServer(function (req, res) {
   }
 
   // 写操作防护（同源 + 体积上限）：/scan 与全部 /api/* POST 统一拦截。
+  // 导出单独用配置里的 maxRequestBytes（行数据量级大）。
   if (req.method === 'POST' && (url === '/scan' || url.startsWith('/api/'))) {
-    if (!guardMutation(req, res)) return;
+    if (!guardMutation(req, res, url === '/api/export' ? exportBodyLimit() : 0)) return;
   }
 
   if (url === '/scan') {
@@ -709,6 +916,34 @@ const server = http.createServer(function (req, res) {
 
   if (url === '/api/reveal') {
     handleReveal(req, res);
+    return;
+  }
+
+  if (url === '/api/export') {
+    if (req.method === 'POST') handleExportPost(req, res);
+    else json(res, 405, { ok: false, error: '仅支持 POST' });
+    return;
+  }
+
+  // 只读：告诉前端导出根的**绝对路径**（预览里的「输出目录」要显示绝对路径）。
+  // 传 dir=<子目录> 时顺便返回该子目录解析后的绝对路径（不合规返回 null）。
+  if (url === '/api/export/dir') {
+    const params = new URL(req.url || '/', 'http://localhost').searchParams;
+    const root = resolveExportDir('');
+    const sub = params.get('dir') || '';
+    const abs = sub ? resolveExportDir(sub) : root;
+    // 顺便给出策略校验结果，前端可以在预览里实时提示
+    const policy = abs ? checkExportDirPolicy(abs, !!root && (process.platform === 'win32' ? root.toLowerCase() === abs.toLowerCase() : root === abs)) : { ok: false, code: 'forbidden', error: '不允许写入该目录' };
+    json(res, 200, {
+      ok: true,
+      root: root ? root.split(path.sep).join('/') : '',
+      dir: abs ? abs.split(path.sep).join('/') : null,
+      valid: policy.ok,
+      reason: policy.ok ? '' : policy.code,
+      reasonText: policy.ok ? '' : policy.error,
+      reasonRoot: policy.ok ? '' : (policy.root || ''),
+      allowAbsolutePath: !!((CFG.dataExport && CFG.dataExport.output || {}).allowAbsolutePath === true),
+    });
     return;
   }
 

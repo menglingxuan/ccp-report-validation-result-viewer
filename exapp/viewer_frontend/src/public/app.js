@@ -1,4 +1,4 @@
-
+﻿
     /* ============================================================
      * 数据模型说明
      * item (tradeId) -> 报告渠道 (HKTR/JSFA/CFTC)
@@ -126,6 +126,8 @@
       columnHover: true,
       sidebarSearch: true,
       compare: true, healthOverview: true, globalSearch: true,
+      // 「数据导出」向导（导出选项 → 预览 → 导出到服务端目录）。
+      dataExport: true,
       keyboardShortcuts: true, modalPrints: true,
       recentBatches: true, batchHelp: true,
       // 任务说明扩展内容（batch-meta.json 的 descriptionEx，只读）：默认启用。
@@ -231,6 +233,7 @@
           sidebarSearch: flag('sidebarSearch'),
           compare: flag('compare'),
           healthOverview: flag('healthOverview'),
+          dataExport: flag('dataExport'),
           globalSearch: flag('globalSearch'),
           keyboardShortcuts: flag('keyboardShortcuts'),
           modalPrints: flag('modalPrints'),
@@ -269,6 +272,12 @@
           else warn('config.healthOptions 应为对象，已忽略（使用内置默认值）');
         }
         HEALTH_OPTS = loadHealthOpts();
+
+        // 数据导出的默认值与显隐（config.dataExport）：格式 / 范围 / item 级列开关 / 字段级开关与列 / 上限。
+        if (cfg.dataExport !== undefined) {
+          if (cfg.dataExport && typeof cfg.dataExport === 'object') EXPORT_CFG = cfg.dataExport;
+          else warn('config.dataExport 应为对象，已忽略（使用内置默认值）');
+        }
 
         if (cfg.urls && typeof cfg.urls === 'object') {
           if (typeof cfg.urls.data === 'string' && cfg.urls.data) DATA_URL = cfg.urls.data;
@@ -840,6 +849,8 @@
       if (noteEl) noteEl.textContent = t('sampleDataNote');
       document.getElementById('sidebarTitle').textContent = t('sidebarTitle');
       document.getElementById('healthBtn').textContent = t('healthBtn');
+      const exportBtnEl = document.getElementById('exportBtn');
+      if (exportBtnEl) { exportBtnEl.textContent = t('exportBtn'); exportBtnEl.title = t('exportBtn'); exportBtnEl.setAttribute('aria-label', t('exportBtn')); }
       document.getElementById('globalSearchBtn').textContent = t('globalSearch');
       document.getElementById('helpBtn').title = t('helpTitle');
       document.getElementById('helpBtn').setAttribute('aria-label', t('helpTitle'));
@@ -7392,12 +7403,24 @@ export function parseHash(raw) {
       el.setAttribute('aria-valuenow', String(pct));
       el.setAttribute('aria-valuetext', healthProgressText());
     }
+    // 统计进行中：给整个弹窗打一个 busy 状态位。遮罩只盖住弹窗内容区，头部的 ✕、
+    // 弹窗外的背景、ESC、Tab 都还能「绕过」它 —— 用这个状态位把它们一起挡住。
+    function healthBusyMark(on) {
+      const el = document.getElementById('healthProgress');
+      const back = el ? el.closest('.modal-backdrop') : null;
+      if (!back) return;
+      if (on) back.setAttribute('data-ho-busy', '1');
+      else back.removeAttribute('data-ho-busy');
+      const x = back.querySelector('.modal-close');
+      if (x) x.setAttribute('aria-disabled', on ? 'true' : 'false');
+    }
     function healthProgressShow() {
       const el = document.getElementById('healthProgress');
       const run = ++HEALTH_PROGRESS.run;
       Object.assign(HEALTH_PROGRESS, { phase: '', loadDone: 0, loadTotal: 0, calcDone: 0, calcTotal: 0, pct: 0, running: true });
       if (!el) return run;
       el.hidden = false;
+      healthBusyMark(true);
       // 遮罩是绝对定位（inset:0）：先回到顶部，否则内容滚下去时遮罩会跑到视口外。
       const body = el.parentElement;
       if (body) {
@@ -7437,6 +7460,7 @@ export function parseHash(raw) {
         if (el.isConnected) el.hidden = true;
         const body = el.parentElement;
         if (body) body.classList.remove('health-loading');
+        healthBusyMark(false);
       }, 220);
     }
     function healthProgressFail() {
@@ -7447,6 +7471,7 @@ export function parseHash(raw) {
         const body = el.parentElement;
         if (body) body.classList.remove('health-loading');
       }
+      healthBusyMark(false);
     }
 
     // 上一次统计结果：**折叠 / 翻页 / 排序只重绘，不重算**。
@@ -7694,7 +7719,11 @@ export function parseHash(raw) {
         '<div id="healthBody"></div>' +
         '</div></div>';
       backdrop.addEventListener('click', function (e) {
-        if (e.target === backdrop || e.target.closest('.modal-close')) { backdrop.remove(); return; }
+        // 统计进行中：✕ 与遮罩外的背景点击都不关窗（关了就看不到结果 / 失败原因）
+        if (e.target === backdrop || e.target.closest('.modal-close')) {
+          if (backdrop.hasAttribute('data-ho-busy')) return;
+          backdrop.remove(); return;
+        }
         // 「统计选项」→ 打开独立设置窗口（叠在本弹窗之上，自己处理关闭）
         if (e.target.closest('#healthOptsBtn')) { openHealthOptions(); return; }
         // 提示条的临时关闭（只影响本轮打开期间的显示）
@@ -7750,6 +7779,16 @@ export function parseHash(raw) {
         }
       });
       backdrop.addEventListener('change', function (e) {
+        // 统计进行中：下拉虽被遮罩挡住，但已经握着焦点的控件仍能被键盘改值 —— 忽略并把显示值回滚，
+        // 否则会出现「下拉显示 2024-08-15、统计结果却是全部日期」的错位。
+        if (backdrop.hasAttribute('data-ho-busy')) {
+          const applied = { healthDate: HEALTH_DATE, healthChannel: HEALTH_CHANNEL, healthPlatform: HEALTH_PLATFORM, healthCategory: HEALTH_CATEGORY, healthProduct: HEALTH_PRODUCT };
+          if (Object.prototype.hasOwnProperty.call(applied, e.target.id)) {
+            const v = applied[e.target.id];
+            e.target.value = v == null ? '' : String(v);
+          }
+          return;
+        }
         if (e.target.id === 'healthDate') { renderHealthBody(e.target.value, HEALTH_CHANNEL); return; }
         if (e.target.id === 'healthChannel') { renderHealthBody(HEALTH_DATE, e.target.value); return; }
         // item 级筛选：改值后同样重新统计（统计口径变了，缓存不能复用）
@@ -7786,6 +7825,12 @@ export function parseHash(raw) {
       });
       // 「Item 详细列表」/「Item 详细列表 2」搜索：只过滤列表，不触发重算。
       backdrop.addEventListener('input', function (e) {
+        // 统计进行中：搜索框同样不接受输入（遮罩挡住鼠标，但焦点可能还在输入框里），输入内容回滚
+        if (backdrop.hasAttribute('data-ho-busy')) {
+          if (e.target.id === 'healthItemSearch') e.target.value = HEALTH_ITEM_SEARCH;
+          else if (e.target.id === 'healthItem2Search') e.target.value = HEALTH_ITEM2_SEARCH;
+          return;
+        }
         if (e.target.id === 'healthItemSearch') {
           HEALTH_ITEM_SEARCH = e.target.value;
           HEALTH_PAGE.peritem = 1;
@@ -7806,7 +7851,1486 @@ export function parseHash(raw) {
       HEALTH_PAGE.peritem = 1;
       HEALTH_PAGE.items2 = 1;
       document.body.appendChild(backdrop);
+      // 统计进行中：Tab 也锁在弹窗里 —— 否则能 Tab 到背景工具栏切主题 / 语言、开帮助，
+      // 等于「统计时还能操作别的东西」。整轮统计期间直接吞掉 Tab（内容本就压着遮罩）。
+      const onHoBusyKey = function (e) {
+        if (!document.body.contains(backdrop)) { document.removeEventListener('keydown', onHoBusyKey, true); return; }
+        if (e.key !== 'Tab' || !backdrop.hasAttribute('data-ho-busy')) return;
+        e.preventDefault();
+      };
+      document.addEventListener('keydown', onHoBusyKey, true);
       renderHealthBody('ALL', 'ALL');
+    }
+
+    /* ---------- 数据导出（向导：导出选项 → 导出预览 → 导出） ----------
+     * 设计要点：
+     *   - 范围四选一（侧栏筛选结果 / 当前批次 / 指定包含 / 指定排除）；
+     *   - item 级列 + 可选字段级列（字段级会按 item 拆成 sheet / 文件）；
+     *   - **算行在前端**（口径复用 itemStatsPure / flatFields），**写文件在服务端**
+     *     （POST /api/export → CSV / XLSX 直接落到 <数据根>/exports，不弹保存对话框）；
+     *   - 默认值与显隐由 config.dataExport 决定，用户选择存 localStorage（只记格式与列）。 */
+    let EXPORT_CFG = null;
+    const EXPORT_PREF_KEY = 'reportValidationExportPrefs.v2';
+    // item 级列（顺序 = 导出列顺序）。cfgItemFields[key] === false 时不提供该列。
+    // 注意：用户标签（fieldDef.userTag）是**字段级**属性，只在字段明细里导，不在这里聚合。
+    const EXPORT_ITEM_FIELDS = [
+      ['tradeId', 'exportColTradeId'],
+      ['counterpartyTradeId', 'exportColCounterparty'],
+      ['platformOriTradeId', 'exportColPlatformOriTradeId'],
+      ['platform', 'exportColPlatform'],
+      ['productCategory', 'exportColProductCategory'],
+      ['product', 'exportColProduct'],
+      ['reportChannel', 'exportColReportChannel'],
+      ['sourceChannel', 'exportColSourceChannel'],
+      ['result', 'exportColResult'],
+      ['fieldTotal', 'exportColFieldTotal'],
+      ['fieldPassed', 'exportColFieldPassed'],
+      ['fieldFailed', 'exportColFieldFailed'],
+      ['passRate', 'exportColPassRate'],
+      ['uncomparedCount', 'exportColUncomparedCount'],
+    ];
+    // 字段级明细列（顺序 = 导出列顺序）。第三项 true = **恒携带**，用户在向导里取消不掉。
+    // tradeId 默认放第一列（方便把明细与 item 级结果 / 未来数据关联）。
+    const EXPORT_FIELD_COLUMNS = [
+      ['tradeId', 'exportColFieldTradeId', true],
+      ['reportChannel', 'exportColReportChannel', true],
+      ['sourceChannel', 'exportColSourceChannel', false],
+      ['fieldName', 'exportColFieldName', false],
+      ['eo', 'exportColEo', false],
+      ['ao', 'exportColAo', false],
+      ['eoUnconverted', 'exportColEoUnconverted', false],
+      ['aoUnconverted', 'exportColAoUnconverted', false],
+      ['result', 'exportColFieldResult', false],
+      ['userTags', 'exportColFieldUserTag', false],
+    ];
+    // 「固定勾选、不可取消」的可选明细列（配置 fieldLevel.requiredColumns，默认 字段名称 / EO / AO / 结果）。
+    // 恒携带列（第三项 true）不在这里：它们无论如何都输出。
+    function exportRequiredCols() {
+      const cfg = exportCfg();
+      const list = Array.isArray(cfg.fieldLevel.requiredColumns) ? cfg.fieldLevel.requiredColumns : ['fieldName', 'eo', 'ao', 'result'];
+      const allowed = EXPORT_FIELD_COLUMNS.filter(function (c) { return !c[2]; }).map(function (c) { return c[0]; });
+      return list.filter(function (k) { return allowed.indexOf(k) !== -1; });
+    }
+    // 数据里出现过的字段名（取自顶层 reportChannelDefs[].fieldDefs，按首次出现排序；
+    // 同名字段跨渠道只记一次）。
+    function exportFieldNameList() {
+      const regs = (DATA_REGISTRIES && DATA_REGISTRIES.channels) || {};
+      const out = [];
+      Object.keys(regs).forEach(function (id) {
+        const ch = regs[id];
+        ((ch && ch.fieldDefs) || []).forEach(function (d) {
+          const name = d && d.name ? String(d.name) : '';
+          if (name && out.indexOf(name) === -1) out.push(name);
+        });
+      });
+      return out;
+    }
+    function exportCfg() {
+      const d = EXPORT_CFG && typeof EXPORT_CFG === 'object' ? EXPORT_CFG : {};
+      const box = function (v) { return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; };
+      const arr = function (v, def) { return Array.isArray(v) ? v : def; };
+      return {
+        defaultFormat: d.defaultFormat === 'csv' ? 'csv' : 'xlsx',
+        formats: box(d.formats),
+        defaultRange: ['batch', 'include', 'exclude', 'filtered'].indexOf(d.defaultRange) !== -1 ? d.defaultRange : 'batch',
+        ranges: box(d.ranges),
+        defaultMatchBy: d.defaultMatchBy === 'platformItemId' ? 'platformItemId' : 'itemId',
+        output: box(d.output),
+        itemFields: box(d.itemFields),
+        // item 级：哪些列固定勾选（取消不掉）/ 哪些列默认勾选
+        requiredItemColumns: arr(d.requiredItemColumns, ['tradeId', 'reportChannel', 'result']),
+        defaultItemColumns: arr(d.defaultItemColumns,
+          ['tradeId', 'reportChannel', 'result', 'fieldTotal', 'fieldPassed', 'fieldFailed', 'passRate']),
+        fieldLevel: box(d.fieldLevel),
+        limits: box(d.limits),
+      };
+    }
+    function exportItemFieldOn(cfg, key) { return cfg.itemFields[key] !== false; }
+    // 「固定勾选、不可取消」的 Item 级列（配置 requiredItemColumns，默认 TradeId / 报告渠道 / 结果）
+    function exportRequiredItemCols() {
+      const allowed = EXPORT_ITEM_FIELDS.map(function (f) { return f[0]; });
+      return exportCfg().requiredItemColumns.filter(function (k) { return allowed.indexOf(k) !== -1; });
+    }
+    // Item 级列的默认勾选（requiredItemColumns 一定在内，其余取配置 defaultItemColumns）
+    function exportDefaultItemCols() {
+      const cfg = exportCfg();
+      const allowed = EXPORT_ITEM_FIELDS.filter(function (f) { return exportItemFieldOn(cfg, f[0]); })
+        .map(function (f) { return f[0]; });
+      const out = exportRequiredItemCols().filter(function (k) { return allowed.indexOf(k) !== -1; });
+      cfg.defaultItemColumns.forEach(function (k) {
+        if (allowed.indexOf(k) !== -1 && out.indexOf(k) === -1) out.push(k);
+      });
+      return out;
+    }
+    function exportFieldColOn(cfg, key) { return cfg.fieldLevel.columns && cfg.fieldLevel.columns[key] === false ? false : true; }
+
+    // 字段级卡片里两个字段列表的可见高度（下边框可拖动调整，夹在上下限之间）
+    const EXP_PICK_H_DEF = 150;
+    const EXP_PICK_H_MIN = 90;
+    const EXP_PICK_H_MAX = 380;
+    const EXP_PICK_H_FIT_MAX = 900;
+    function exportClampPickH(px) {
+      const n = Math.round(Number(px));
+      if (!isFinite(n)) return EXP_PICK_H_DEF;
+      return Math.max(EXP_PICK_H_MIN, Math.min(EXP_PICK_H_MAX, n));
+    }
+    function exportPickHeight(st) {
+      return exportClampPickH(st && st.pickH != null ? st.pickH : EXP_PICK_H_DEF);
+    }
+    // 实际渲染高度 = 用户设定高度 + 「跟着左栏底部对齐」的补高（pickFit，切换导出范围时重算）
+    function exportPickApplied(st) {
+      return Math.max(EXP_PICK_H_MIN, Math.min(EXP_PICK_H_FIT_MAX, exportPickHeight(st) + (st && st.pickFit ? st.pickFit : 0)));
+    }
+
+    // 顺序工具：用户拖拽出来的顺序优先；配置里后来新增的列追加到末尾（不会因为旧顺序而丢列）
+    function exportOrderKeys(keys, order) {
+      const want = Array.isArray(order) ? order : [];
+      const out = [];
+      want.forEach(function (k) { if (keys.indexOf(k) !== -1 && out.indexOf(k) === -1) out.push(k); });
+      keys.forEach(function (k) { if (out.indexOf(k) === -1) out.push(k); });
+      return out;
+    }
+    // Item 级列 / 明细列的「面板顺序 + 导出顺序」（都已过配置门禁）
+    function exportItemOrder(st) {
+      const cfg = exportCfg();
+      const allowed = EXPORT_ITEM_FIELDS.filter(function (f) { return exportItemFieldOn(cfg, f[0]); });
+      const byKey = {};
+      allowed.forEach(function (f) { byKey[f[0]] = f; });
+      return exportOrderKeys(allowed.map(function (f) { return f[0]; }), st && st.itemOrder)
+        .map(function (k) { return byKey[k]; });
+    }
+    function exportFieldColOrder(st) {
+      const cfg = exportCfg();
+      const allowed = EXPORT_FIELD_COLUMNS.filter(function (c) { return c[2] || exportFieldColOn(cfg, c[0]); });
+      const byKey = {};
+      allowed.forEach(function (c) { byKey[c[0]] = c; });
+      return exportOrderKeys(allowed.map(function (c) { return c[0]; }), st && st.fieldColOrder)
+        .map(function (k) { return byKey[k]; });
+    }
+
+    // 上次的格式 / 列选择（范围文本刻意不记：包含/排除清单每次都不一样）
+    function loadExportPrefs() {
+      try {
+        const raw = JSON.parse(localStorage.getItem(storageKey(EXPORT_PREF_KEY)) || 'null');
+        return raw && typeof raw === 'object' ? raw : {};
+      } catch (e) { return {}; }
+    }
+    function saveExportPrefs(st) {
+      try {
+        localStorage.setItem(storageKey(EXPORT_PREF_KEY), JSON.stringify({
+          format: st.format, itemFields: st.itemFields, fieldLevel: st.fieldLevel,
+          fieldCols: st.fieldCols, matchBy: st.matchBy,
+          itemOrder: st.itemOrder, fieldColOrder: st.fieldColOrder, pickH: exportPickHeight(st),
+        }));
+      } catch (e) {}
+    }
+
+    function exportDefaultState() {
+      const cfg = exportCfg();
+      const prefs = loadExportPrefs();
+      const itemFields = {};
+      const itemRequired = exportRequiredItemCols();
+      const itemDefaults = exportDefaultItemCols();
+      EXPORT_ITEM_FIELDS.forEach(function (f) {
+        if (!exportItemFieldOn(cfg, f[0])) return;
+        if (itemRequired.indexOf(f[0]) !== -1) { itemFields[f[0]] = true; return; }
+        itemFields[f[0]] = prefs.itemFields && typeof prefs.itemFields[f[0]] === 'boolean'
+          ? prefs.itemFields[f[0]] : itemDefaults.indexOf(f[0]) !== -1;
+      });
+      // 明细列：恒携带三列直接开；requiredColumns 里的列固定勾选；其余按用户上次勾选（默认关）
+      const requiredCols = exportRequiredCols();
+      const fieldCols = {};
+      EXPORT_FIELD_COLUMNS.forEach(function (c) {
+        if (c[2]) { fieldCols[c[0]] = true; return; }
+        if (!exportFieldColOn(cfg, c[0])) return;
+        if (requiredCols.indexOf(c[0]) !== -1) { fieldCols[c[0]] = true; return; }
+        fieldCols[c[0]] = prefs.fieldCols && typeof prefs.fieldCols[c[0]] === 'boolean' ? prefs.fieldCols[c[0]] : false;
+      });
+      // 字段名：**每次打开都默认全选**（不记忆上次的取舍，避免“上次少选了几个”默默漏导出）
+      const nameList = exportFieldNameList();
+      const fieldNames = {};
+      const fieldNameOrder = [];
+      nameList.forEach(function (n) {
+        fieldNames[n] = true;
+        fieldNameOrder.push(n);
+      });
+      return {
+        step: 1,
+        format: prefs.format === 'csv' ? 'csv' : cfg.defaultFormat,
+        range: cfg.defaultRange,
+        matchBy: prefs.matchBy === 'platformItemId' ? 'platformItemId' : cfg.defaultMatchBy,
+        text: '',
+        // 自定义导出目录（相对导出根的子目录或绝对路径，空 = 用配置 / 默认 exports）；只在本次向导内有效
+        dir: '',
+        // 目录策略的服务端校验结果（驱动器根 / 系统目录 / 非空目录），非空即禁止导出
+        dirPolicy: '',
+        itemFields: itemFields,
+        fieldLevel: prefs.fieldLevel === true && cfg.fieldLevel.enabled !== false,
+        fieldCols: fieldCols,
+        // 列顺序（拖拽可调；导出按此顺序输出）
+        itemOrder: exportOrderKeys(EXPORT_ITEM_FIELDS.filter(function (f) { return exportItemFieldOn(cfg, f[0]); }).map(function (f) { return f[0]; }), prefs.itemOrder),
+        fieldColOrder: exportOrderKeys(EXPORT_FIELD_COLUMNS.filter(function (c) { return c[2] || exportFieldColOn(cfg, c[0]); }).map(function (c) { return c[0]; }), prefs.fieldColOrder),
+        // 字段列表高度（拖动下边框调整过就记住）
+        pickH: exportPickHeight({ pickH: prefs.pickH }),
+        // 切换导出范围时自动追加的补高（让右栏字段级卡片底部对齐左栏），不持久化
+        pickFit: 0,
+        fieldNames: fieldNames,
+        fieldNameOrder: fieldNameOrder,
+        busy: false,
+        result: null,
+        error: '',
+      };
+    }
+
+    // 解析「包含 / 排除」文本：换行 / 逗号 / 分号 / 空格都算分隔符，去重保序。
+    function parseExportIds(text) {
+      const out = [];
+      String(text || '').split(/[\s,;，；]+/).forEach(function (s) {
+        const v = s.trim();
+        if (v && out.indexOf(v) === -1) out.push(v);
+      });
+      return out;
+    }
+
+    // 按范围取 item 列表；返回未命中的 id（供预览提示）
+    function exportTargets(st) {
+      const all = DATA.items || [];
+      if (st.range === 'filtered') return { list: filteredItems().slice(), ids: [], unmatched: [] };
+      if (st.range === 'batch') return { list: all.slice(), ids: [], unmatched: [] };
+      const ids = parseExportIds(st.text);
+      const byPid = st.matchBy === 'platformItemId';
+      const hit = {};
+      const matched = [];
+      ids.forEach(function (id) {
+        const found = all.filter(function (it) {
+          return byPid ? (it.platformOriTradeId || '') === id : it.tradeId === id;
+        });
+        if (!found.length) return;
+        hit[id] = true;
+        found.forEach(function (it) { if (matched.indexOf(it) === -1) matched.push(it); });
+      });
+      const unmatched = ids.filter(function (id) { return !hit[id]; });
+      if (st.range === 'include') return { list: matched, ids: ids, unmatched: unmatched };
+      const excluded = new Set(matched);
+      return { list: all.filter(function (it) { return !excluded.has(it); }), ids: ids, unmatched: unmatched };
+    }
+
+    // 单条 item 的导出行（与界面统计完全同口径：itemStatsPure + 启用渠道）
+    function exportItemValues(it, st) {
+      const stats = itemStatsPure(it, IGNORE_CONFIG);
+      const tagLabels = searchTagLabels();
+      const chNames = [];
+      const srcNames = [];
+      enabledChannelsOf(it).forEach(function (e) {
+        if (e.ch && e.ch.name && chNames.indexOf(e.ch.name) === -1) chNames.push(e.ch.name);
+        (e.ch && e.ch.sources || []).forEach(function (s) {
+          if (s && s.name && srcNames.indexOf(s.name) === -1) srcNames.push(s.name);
+        });
+      });
+      const rows = flatFields(it, tagLabels);
+      const result = stats.failed > 0 ? t('exportResultFail') : (stats.total > 0 ? t('exportResultPass') : t('exportResultNone'));
+      const rate = stats.total ? (stats.passed / stats.total * 100).toFixed(2) : '';
+      const map = {
+        tradeId: it.tradeId || '',
+        counterpartyTradeId: it.counterpartyItemId || '',
+        platformOriTradeId: it.platformOriTradeId || '',
+        platform: it.platform || '',
+        productCategory: it.productCategory || '',
+        product: it.product || '',
+        reportChannel: chNames.join(';'),
+        sourceChannel: srcNames.join(';'),
+        result: result,
+        fieldTotal: String(stats.total),
+        fieldPassed: String(stats.passed),
+        fieldFailed: String(stats.failed),
+        passRate: rate,
+        uncomparedCount: String(stats.uncompared),
+      };
+      return { values: map, stats: stats, rows: rows };
+    }
+
+    function exportFieldValues(r, tagLabels, tradeId) {
+      const lab = r.userTag ? (tagLabels && tagLabels[r.userTag] != null ? String(tagLabels[r.userTag]) : r.userTag) : '';
+      return {
+        tradeId: tradeId || '',
+        reportChannel: r.channel || '',
+        sourceChannel: r.source || '',
+        userTags: lab,
+        fieldName: r.field || '',
+        eo: r.eo == null ? '' : String(r.eo),
+        ao: r.ao == null ? '' : String(r.ao),
+        eoUnconverted: r.eoUnconverted == null ? '' : String(r.eoUnconverted),
+        aoUnconverted: r.aoUnconverted == null ? '' : String(r.aoUnconverted),
+        result: r.result || '',
+      };
+    }
+
+    // 实际导出列 = 配置允许的列 ∩ 用户勾选的列，**按用户在面板里拖出来的顺序**
+    // （配置关闭的列连向导都不显示，所以在 exportItemOrder 里先拦一道；requiredItemColumns 取消不掉）。
+    function exportItemCols(st) {
+      const required = exportRequiredItemCols();
+      return exportItemOrder(st).filter(function (f) {
+        return required.indexOf(f[0]) !== -1 || st.itemFields[f[0]] !== false;
+      });
+    }
+    // 字段级输出列 = 配置允许且已勾选的列，按拖拽后的顺序；
+    // requiredColumns 与恒携带列永远输出（用户取消不掉）。
+    function exportFieldCols(st) {
+      const required = exportRequiredCols();
+      return exportFieldColOrder(st).filter(function (c) {
+        if (c[2] || required.indexOf(c[0]) !== -1) return true;
+        return !st.fieldCols || st.fieldCols[c[0]] !== false;
+      });
+    }
+
+    // 当前勾选的字段名（空集 = 不筛选，全部字段都导）
+    function exportChosenFieldNames(st) {
+      const list = exportFieldNameList();
+      return list.filter(function (n) { return st.fieldNames && st.fieldNames[n] !== false; });
+    }
+
+    // 自定义导出目录：校验「相对导出根的子目录」；allowAbsolutePath 为 true 时才允许绝对路径。
+    // 返回 ''（合法）/ 'bad'（非法字符或 ..）/ 'abs'（不允许的绝对路径）。
+    function exportDirCheck(dir, allowAbs) {
+      const s = String(dir == null ? '' : dir).trim();
+      if (!s) return '';
+      const isAbs = /^[\\/]/.test(s) || /^[A-Za-z]:[\\/]/.test(s);
+      if (isAbs) {
+        if (!allowAbs) return 'abs';
+        // 已开启绝对路径：盘符自己的 ':' 合法，但其余片段仍按 Windows 文件名规则校验；
+        // 盘符存不存在 / 有没有写权限本地看不出来，交给服务端策略校验
+        const rest = s.replace(/^[A-Za-z]:/, '');
+        return /[\u0000-\u001F<>:"|?*]/.test(rest) ? 'bad' : '';
+      }
+      if (/[<>:"|?*\u0000-\u001F]/.test(s)) return 'bad';
+      if (s.split(/[\\/]+/).some(function (x) { return x === '..'; })) return 'bad';
+      return '';
+    }
+    // 与 lib/export-writer.js 的 sheetName() 完全一致（Excel sheet 名 / CSV 文件名的清洗规则）：
+    // 去掉 []:*?/\ → _、去尾部空白、截到 31 字符、空名回退 Sheet、重名补 -2/-3 后缀。
+    // 预览的「文件清单 / 工作表清单」必须用它算出同样的名字，否则用户看到的和落盘的对不上。
+    function exportSheetName(raw, used) {
+      const seen = used || new Set();
+      let base = String(raw == null ? '' : raw).replace(/[\[\]:*?/\\]/g, '_').replace(/\s+$/g, '').slice(0, 31);
+      if (!base) base = 'Sheet';
+      let name = base;
+      let i = 2;
+      while (seen.has(name.toLowerCase())) {
+        const suffix = '-' + i++;
+        name = base.slice(0, 31 - suffix.length) + suffix;
+      }
+      seen.add(name.toLowerCase());
+      return name;
+    }
+    // 导出根的绝对路径（懒加载：打开预览时问一次 /api/export/dir）
+    let EXPORT_DIR_ROOT = '';
+    let EXPORT_DIR_ROOT_REQ = null;
+    function ensureExportRoot() {
+      if (EXPORT_DIR_ROOT) return Promise.resolve(EXPORT_DIR_ROOT);
+      // 失败/空结果不缓存（接口可能是刚重启的服务、或那一刻网络抖动），下次调用会重试
+      if (EXPORT_DIR_ROOT_REQ) return EXPORT_DIR_ROOT_REQ;
+      EXPORT_DIR_ROOT_REQ = fetch('/api/export/dir').then(function (r) { return r.json(); }).then(function (j) {
+        EXPORT_DIR_ROOT_REQ = null;
+        EXPORT_DIR_ROOT = (j && j.ok && j.root) ? String(j.root) : '';
+        return EXPORT_DIR_ROOT;
+      }).catch(function () {
+        EXPORT_DIR_ROOT_REQ = null;
+        return '';
+      });
+      return EXPORT_DIR_ROOT_REQ;
+    }
+    // 绝对目录：用户直接填的绝对路径，或（导出根 + 子目录）；拿不到时返回 ''（回退到相对文案）
+    function exportDirAbs(st) {
+      const raw = String((st && st.dir) || '').trim();
+      if (/^[\\/]/.test(raw) || /^[A-Za-z]:[\\/]/.test(raw)) return raw.replace(/\\/g, '/');
+      if (!EXPORT_DIR_ROOT) return '';
+      const sub = raw.replace(/\\/g, '/').replace(/^\.?\/*/, '').replace(/\/+$/, '');
+      return sub ? EXPORT_DIR_ROOT.replace(/\/+$/, '') + '/' + sub : EXPORT_DIR_ROOT;
+    }
+    // 预览/提示用的目录文案：优先绝对路径，拿不到时退回「默认目录（exports）/ 默认目录/子目录」
+    function exportDirLabel(st) {
+      const abs = exportDirAbs(st);
+      if (abs) return abs;
+      const cfg = exportCfg();
+      const base = cfg.output.dir || 'exports';
+      const sub = String((st && st.dir) || '').trim();
+      if (!sub) return cfg.output.dir ? base : t('exportPreviewOutputDefault');
+      return base + '/' + sub;
+    }
+
+    // 预览的「数据量」估算：不为算体积再序列化一遍（也不发第二遍全量数据），
+    // 就在「算行」的同一个循环里累加，并且**刻意上浮**——
+    // 含非 ASCII 的串一律按 3 字节/字符算（中文恰好 3 字节，中英混排时会偏高）。
+    const EXP_NON_ASCII = /[^\x00-\x7F]/;
+    const EXP_NEED_QUOTE = /[",\r\n]/;
+    // xlsx 是单文件 + deflate：实测 ≈ 0.37×文本 + 0.6 KB/工作表（sheet 越少固定开销占比越高）。
+    // 取 0.45 + 0.75 KB/sheet 作上浮系数（实测各规模均偏高 20%～25%，不会低估）。
+    const EXP_XLSX_RATIO = 0.45;
+    const EXP_XLSX_SHEET_BYTES = 768;
+    function exportBytesOf(s) {
+      if (!s) return 0;
+      return EXP_NON_ASCII.test(s) ? s.length * 3 : s.length;
+    }
+    // 一行 CSV 的字节数：单元格 + 分隔逗号 + CRLF（要加引号的 +2）
+    function exportCsvRowBytes(cells) {
+      let n = 0;
+      for (let i = 0; i < cells.length; i++) {
+        const s = cells[i];
+        let b = exportBytesOf(s);
+        if (s && (s.charCodeAt(0) === 61 || EXP_NEED_QUOTE.test(s))) b += 2;
+        n += b;
+      }
+      return n + (cells.length > 1 ? cells.length - 1 : 0) + 2;
+    }
+
+    // 生成要发给服务端的数据（同时用于预览统计）
+    function buildExportPayload(st, onProgress) {
+      const cfg = exportCfg();
+      const targets = exportTargets(st);
+      const itemCols = exportItemCols(st);
+      const fieldCols = st.fieldLevel ? exportFieldCols(st) : [];
+      const nameSet = st.fieldLevel ? exportChosenFieldNames(st) : [];
+      const tagLabels = searchTagLabels();
+      const header = itemCols.map(function (f) { return t(f[1]); });
+      const fieldHeader = fieldCols.map(function (c) { return t(c[1]); });
+      const rows = [];
+      const fields = [];
+      let fieldRowCount = 0;
+      // 文本体积（≈ CSV 全部文件之和：items.csv 的 BOM + 表头，每个字段文件同样各一份）
+      let textBytes = 3 + exportCsvRowBytes(header);
+      const fieldFileBase = fieldCols.length ? 3 + exportCsvRowBytes(fieldHeader) : 0;
+      targets.list.forEach(function (it, i) {
+        const built = exportItemValues(it, st);
+        const rowCells = itemCols.map(function (f) { return built.values[f[0]] == null ? '' : String(built.values[f[0]]); });
+        rows.push(rowCells);
+        textBytes += exportCsvRowBytes(rowCells);
+        if (fieldCols.length) {
+          const frows = built.rows
+            .filter(function (r) { return !nameSet.length || nameSet.indexOf(r.field) !== -1; })
+            .map(function (r) {
+              const v = exportFieldValues(r, tagLabels, it.tradeId);
+              return fieldCols.map(function (c) { return v[c[0]] == null ? '' : String(v[c[0]]); });
+            });
+          fieldRowCount += frows.length;
+          textBytes += fieldFileBase;
+          for (let k = 0; k < frows.length; k++) textBytes += exportCsvRowBytes(frows[k]);
+          fields.push({ sheet: it.tradeId || ('item-' + (i + 1)), header: fieldHeader, rows: frows });
+        }
+        if (onProgress) onProgress(i + 1, targets.list.length);
+      });
+      const stamp = exportStamp();
+      const src = BATCH_STATE.active && BATCH_STATE.active.batchName ? BATCH_STATE.active.batchName
+        : (BATCH_STATE.active && BATCH_STATE.active.batchId ? BATCH_STATE.active.batchId : 'default');
+      // 预览的 sheet / 文件名：按落盘时的同一规则算出最终名字（清洗 + 重名后缀）
+      // xlsx：items sheet 占第一个名；csv：items.csv 固定名、后续 fields_* 不与之撞车
+      const itemsSheetName = exportSheetName(t('exportItemsSheet'));
+      const nameUsed = new Set();
+      if (st.format === 'xlsx') nameUsed.add(itemsSheetName.toLowerCase());
+      const sheetNames = fields.map(function (f) { return exportSheetName(f.sheet, nameUsed); });
+      return {
+        format: st.format,
+        baseName: ('validation_export_' + String(src).replace(/[\\/:*?"<>|\s]+/g, '_') + '_' + stamp).slice(0, 120),
+        itemsSheetName: itemsSheetName,
+        items: { header: header, rows: rows },
+        fields: fields,
+        // 预览用（不发服务端）
+        meta: {
+          range: st.range,
+          matchBy: st.matchBy,
+          itemCount: targets.list.length,
+          fieldRowCount: fieldRowCount,
+          sheetCount: fields.length ? fields.length + 1 : 1,
+          unmatched: targets.unmatched,
+          givenIds: targets.ids.length,
+          matchedIds: targets.ids.length - targets.unmatched.length,
+          itemColCount: itemCols.length,
+          fieldColCount: fieldCols.length,
+          // 列名清单（预览里逐列展示，顺序与导出一致）
+          itemColTitles: itemCols.map(function (f) { return t(f[1]); }),
+          fieldColTitles: fieldCols.map(function (c) { return t(c[1]); }),
+          // 字段名范围：没筛字段时按「全部」算
+          fieldNameTotal: exportFieldNameList().length,
+          fieldNameCount: nameSet.length || exportFieldNameList().length,
+          // 输出目录（相对数据根；空 = 默认 exports）
+          outputDir: cfg.output.dir || '',
+          // 预览清单：xlsx 的工作表名 / csv 的文件名都按 item 顺序生成
+          sheetNames: sheetNames,
+          // 体积：csv 用文本字节；xlsx 是压缩后的单文件（文本 × 系数 + 每个 sheet 的固定开销）
+          dataBytes: Math.round(st.format === 'xlsx'
+            ? textBytes * EXP_XLSX_RATIO + (fields.length ? fields.length + 1 : 1) * EXP_XLSX_SHEET_BYTES
+            : textBytes),
+          warnSheets: Number(cfg.limits.warnSheets) > 0 ? Number(cfg.limits.warnSheets) : 50,
+          maxSheets: Number(cfg.limits.maxSheets) > 0 ? Number(cfg.limits.maxSheets) : 500,
+        },
+      };
+    }
+
+    function exportStamp() {
+      const d = new Date();
+      const p = function (n) { return String(n).padStart(2, '0'); };
+      return d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '-' + p(d.getHours()) + p(d.getMinutes());
+    }
+
+    /* ---------- 数据导出向导（渲染与交互） ---------- */
+    // 步骤条：1 选项 → 2 预览 → 3 导出 → 4 完成（第 3 步拿到结果后才点亮第 4 步）
+    function expStepsHTML(st) {
+      const labels = [t('exportStepOptions'), t('exportStepPreview'), t('exportStepRun'), t('exportStepDone')];
+      const active = (st.step === 3 && st.result) ? 4 : st.step;
+      return '<ol class="exp-steps">' + labels.map(function (l, i) {
+        const n = i + 1;
+        const cls = n === active ? ' active' : (n < active ? ' done' : '');
+        return '<li class="exp-step' + cls + '"><span class="exp-step-num">' + n + '</span>' + esc(l) + '</li>';
+      }).join('') + '</ol>';
+    }
+
+    // 一级分区标题（① / ②）
+    function expGroupHeadHTML(idx, title, note) {
+      return '<div class="exp-group-head"><span class="exp-group-idx">' + idx + '</span>' +
+        '<h4>' + esc(title) + '</h4>' +
+        (note ? '<span class="exp-group-note">' + esc(note) + '</span>' : '') +
+      '</div>';
+    }
+
+    // 可选卡片（单选项）：整块可点，选中态靠 .on
+    function expOptHTML(name, value, label, note, on) {
+      return '<label class="exp-opt' + (on ? ' on' : '') + '">' +
+        '<input type="radio" name="' + name + '" value="' + value + '"' + (on ? ' checked' : '') + '>' +
+        '<span class="exp-opt-main"><b>' + esc(label) + '</b>' +
+          (note ? '<i>' + esc(note) + '</i>' : '') + '</span>' +
+      '</label>';
+    }
+
+    // 「导出字段」双栏选择器：左待选（多选）、中添加/移除、右已选（序号 + 拖拽排序 + ✕）
+    // 只做筛选：勾上的字段才会进字段明细（一个都不选时按「全部」处理）。
+    // 「导出字段」：左边只列**还没选**的字段（点一下即加入右侧，加入后从左边消失）；
+    // 中间 ↦ / ↤ 批量；右边已选按顺序排列，序号 + 名称 + ↑ ↓ ✕（首/末行方向键禁用）。
+    function expFieldsPickHTML(st) {
+      const all = exportFieldNameList();
+      const pickH = exportPickApplied(st);
+      const listStyle = ' style="height:' + pickH + 'px"';
+      const isOn = function (k) { return st.fieldNames[k] !== false; };
+      const chosen = (st.fieldNameOrder || []).filter(function (k) { return all.indexOf(k) !== -1 && isOn(k); });
+      all.forEach(function (k) { if (isOn(k) && chosen.indexOf(k) === -1) chosen.push(k); });
+      const avail = all.filter(function (k) { return !isOn(k); });
+      const chip = function (k) {
+        return '<button type="button" class="exp-availchip' +
+          '" data-exp-pickone="names" data-key="' + esc(k) + '"' +
+          ' title="' + esc(t('exportPickAdd')) + '">' + esc(k) + '</button>';
+      };
+      const row = function (k, i, total) {
+        const upOff = i === 0;
+        const downOff = i === total - 1;
+        return '<div class="exp-row" draggable="true" data-exp-row="names" data-key="' + esc(k) + '">' +
+          '<span class="exp-row-idx">' + (i + 1) + '</span>' +
+          '<span class="exp-row-name" title="' + esc(k) + '">' + esc(k) + '</span>' +
+          '<span class="exp-row-acts">' +
+            '<button type="button" class="exp-row-btn" data-exp-move="up" data-key="' + esc(k) + '" title="' + esc(t('exportMoveUp')) + '"' + (upOff ? ' disabled' : '') + '>↑</button>' +
+            '<button type="button" class="exp-row-btn" data-exp-move="down" data-key="' + esc(k) + '" title="' + esc(t('exportMoveDown')) + '"' + (downOff ? ' disabled' : '') + '>↓</button>' +
+            '<button type="button" class="exp-row-btn exp-row-x" data-exp-row-rm="names" data-key="' + esc(k) + '" title="' + esc(t('exportPickRemove')) + '">✕</button>' +
+          '</span>' +
+        '</div>';
+      };
+      return '<div class="exp-pick2 exp-pick2-chips" data-exp-pick="names">' +
+        '<div class="exp-pick2-body">' +
+          '<div class="exp-pick2-col">' +
+            '<div class="exp-pick-title">' + esc(t('exportPickAvailable')) + '<b class="exp-pick-num">' + avail.length + '</b></div>' +
+            '<div class="exp-chiplist" data-exp-chiplist' + listStyle + '>' + (avail.length
+              ? avail.map(chip).join('')
+              : '<div class="exp-row-empty">' + esc(t('exportPickAllChosen')) + '</div>') + '</div>' +
+          '</div>' +
+          '<div class="exp-pick-mid">' +
+            '<button type="button" class="exp-arrow" data-exp-add-all="names" title="' + esc(t('exportPickAddAll')) + '" aria-label="' + esc(t('exportPickAddAll')) + '">→</button>' +
+            '<button type="button" class="exp-arrow" data-exp-remove-all="names" title="' + esc(t('exportPickRemoveAll')) + '" aria-label="' + esc(t('exportPickRemoveAll')) + '">←</button>' +
+          '</div>' +
+          '<div class="exp-pick2-col">' +
+            '<div class="exp-pick-title">' + esc(t('exportPickChosen')) +
+              '<b class="exp-pick-num">' + chosen.length + '</b></div>' +
+            '<div class="exp-rows" data-exp-rows="names"' + listStyle + '>' + (chosen.length
+              ? chosen.map(function (k, i) { return row(k, i, chosen.length); }).join('')
+              : '<div class="exp-row-empty">' + esc(t('exportPickEmpty')) + '</div>') + '</div>' +
+          '</div>' +
+        '</div>' +
+        // 卡片下边框：按住上下拖动调整上面两个列表的可见高度（双击复位）
+        '<div class="exp-resize" data-exp-resize="pick" title="' + esc(t('exportResizeHint')) + '"></div>' +
+      '</div>';
+    }
+
+    // 「明细列」：简单复选框（含恒携带列）。requiredColumns 与恒携带列的复选框置灰、不可取消。
+    // 顺序可拖拽调整（导出明细按这个顺序）。
+    function expColChecksHTML(st) {
+      const required = exportRequiredCols();
+      const items = exportFieldColOrder(st);
+      const locked = function (c) { return c[2] || required.indexOf(c[0]) !== -1; };
+      return '<div class="exp-colchecks">' +
+        '<div class="exp-checks">' + items.map(function (c) {
+          const req = locked(c);
+          const checked = req || st.fieldCols[c[0]] !== false;
+          return '<label class="exp-check' + (req ? ' exp-check-fixed' : '') + (checked ? ' on' : '') + '" draggable="true"' +
+            ' data-exp-drag="col" data-key="' + c[0] + '" title="' + esc(t('exportDragHint')) + '">' +
+            '<input type="checkbox" data-exp-fieldcol="' + c[0] + '"' + (checked ? ' checked' : '') + (req ? ' disabled' : '') + '>' +
+            '<span>' + esc(t(c[1])) + '</span>' +
+          '</label>';
+        }).join('') + '</div>' +
+      '</div>';
+    }
+
+    function expFieldPickerHTML(st) {
+      if (!st.fieldLevel) return '';
+      // 上面：明细列（复选框）；下面：导出字段（双栏选择）
+      return expColChecksHTML(st) + expFieldsPickHTML(st);
+    }
+
+    // 导出格式卡片的图标（内联 SVG，离线可用）
+    const EXPORT_ICON_XLSX = '<svg viewBox="0 0 40 40" width="38" height="38" aria-hidden="true">' +
+      '<rect x="3" y="3" width="34" height="34" rx="8" fill="#107C41"/>' +
+      '<path d="M13 13 L27 27 M27 13 L13 27" stroke="#fff" stroke-width="3.6" stroke-linecap="round"/></svg>';
+    const EXPORT_ICON_CSV = '<svg viewBox="0 0 40 40" width="38" height="38" aria-hidden="true">' +
+      '<path d="M9 3h14l9 9v25a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" fill="#4472C4"/>' +
+      '<path d="M23 3l9 9h-9z" fill="#AFC6EC"/>' +
+      '<path d="M12 19h15M12 25h15M12 31h10" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/></svg>';
+
+    function expStep1HTML(st) {
+      const cfg = exportCfg();
+      // 格式：图标大卡片（左上下拉圈、中间图标、下方两行文字）
+      const fmtCard = function (v, ico, title, sub) {
+        if (cfg.formats && cfg.formats[v] === false) return '';
+        const on = st.format === v;
+        return '<label class="exp-fmt' + (on ? ' on' : '') + '">' +
+          '<input type="radio" name="expFormat" value="' + v + '"' + (on ? ' checked' : '') + '>' +
+          '<span class="exp-fmt-ico">' + ico + '</span>' +
+          '<span class="exp-fmt-title">' + esc(title) + '</span>' +
+          '<span class="exp-fmt-sub">' + esc(sub) + '</span>' +
+        '</label>';
+      };
+      const rngOpt = function (v, label, note) {
+        if (cfg.ranges && cfg.ranges[v] === false) return '';
+        return expOptHTML('expRange', v, label, note, st.range === v);
+      };
+      const matchOpt = function (v, label, note) {
+        return expOptHTML('expMatchBy', v, label, note, st.matchBy === v);
+      };
+      const itemList = EXPORT_ITEM_FIELDS.filter(function (f) { return exportItemFieldOn(cfg, f[0]); });
+      const itemRequired = exportRequiredItemCols();
+      const isOn = function (k) { return itemRequired.indexOf(k) !== -1 || st.itemFields[k] !== false; };
+      const picked = itemList.filter(function (f) { return isOn(f[0]); });
+      // chip 顺序 = 用户拖拽后的顺序（导出也按这个顺序）；requiredItemColumns 固定勾选、不可取消
+      const chips = exportItemOrder(st).map(function (f) {
+        const req = itemRequired.indexOf(f[0]) !== -1;
+        const on = isOn(f[0]);
+        return '<label class="exp-chip' + (on ? ' on' : '') + (req ? ' exp-chip-fixed' : '') + '" draggable="true"' +
+          ' data-exp-chip="' + f[0] + '" data-exp-drag="item" data-key="' + f[0] + '"' +
+          ' title="' + esc(t('exportDragHint')) + '">' +
+          '<input type="checkbox" data-exp-itemfield="' + f[0] + '"' + (on ? ' checked' : '') + (req ? ' disabled' : '') + '>' +
+          '<span>' + esc(t(f[1])) + '</span></label>';
+      }).join('');
+      const needIds = st.range === 'include' || st.range === 'exclude';
+      return '<div class="exp-layout">' +
+        // 左栏：格式 + 范围（决定「导什么」）
+        '<div class="exp-col exp-col-left">' +
+          expGroupHeadHTML('①', t('exportGroupBasic')) +
+          '<div class="exp-card">' +
+            '<div class="exp-card-head"><span class="exp-card-title">' + esc(t('exportFormat')) + '</span></div>' +
+            '<div class="exp-fmts">' +
+              fmtCard('xlsx', EXPORT_ICON_XLSX, t('exportFormatXlsxTitle'), t('exportFormatXlsxSub')) +
+              fmtCard('csv', EXPORT_ICON_CSV, t('exportFormatCsvTitle'), t('exportFormatCsvSub')) +
+            '</div>' +
+            '<div class="exp-info"><span class="exp-info-ico" aria-hidden="true">i</span>' +
+              '<span>' + esc(t('exportFormatHint')) + '</span></div>' +
+          '</div>' +
+          '<div class="exp-card">' +
+            '<div class="exp-card-head"><span class="exp-card-title">' + esc(t('exportRange')) + '</span></div>' +
+            '<div class="exp-opts">' + rngOpt('filtered', t('exportRangeFiltered')) + rngOpt('batch', t('exportRangeBatch')) +
+              rngOpt('include', t('exportRangeInclude')) + rngOpt('exclude', t('exportRangeExclude')) + '</div>' +
+            (needIds
+              ? '<div class="exp-ids">' +
+                  '<div class="exp-ids-head">' + esc(t('exportMatchBy')) + '</div>' +
+                  '<div class="exp-opts exp-opts-inline">' + matchOpt('itemId', t('exportMatchByItemId')) + matchOpt('platformItemId', t('exportMatchByPlatformId')) + '</div>' +
+                  '<textarea data-exp-text rows="4" spellcheck="false" placeholder="' + esc(t('exportIdsPlaceholder')) + '">' + esc(st.text) + '</textarea>' +
+                '</div>'
+              : '') +
+          '</div>' +
+        '</div>' +
+        // 右栏：导出内容（Item 级 / 字段级）
+        '<div class="exp-col exp-col-right">' +
+          expGroupHeadHTML('②', t('exportGroupContent')) +
+          '<div class="exp-card exp-card-item">' +
+            '<div class="exp-card-head">' +
+              '<span class="exp-badge">' + esc(t('exportLevelItem')) + '</span>' +
+            '</div>' +
+            '<div class="exp-chips">' + chips + '</div>' +
+          '</div>' +
+          (cfg.fieldLevel.enabled === false ? '' :
+            '<div class="exp-card exp-card-field' + (st.fieldLevel ? ' on' : '') + '">' +
+              '<div class="exp-card-head">' +
+                '<span class="exp-badge exp-badge-field">' + esc(t('exportLevelField')) + '</span>' +
+                '<span class="exp-spacer"></span>' +
+                '<label class="exp-switch"><input type="checkbox" data-exp-fieldlevel' + (st.fieldLevel ? ' checked' : '') + '>' +
+                  '<span class="exp-switch-track"><i></i></span>' +
+                  '<span class="exp-switch-text">' + esc(t('exportFieldLevelOn')) + '</span></label>' +
+              '</div>' +
+              expFieldPickerHTML(st) +
+            '</div>') +
+        '</div>' +
+      '</div>';
+    }
+
+    // 第二步「导出预览」：上方数字卡给规模，下面两列给「导出什么」与「产出什么」。
+    // 顺序与导出一致（列名取自实际 payload 的表头），不做完整数据渲染。
+    function expStep2HTML(st) {
+      const p = st.payload;
+      if (!p) return '<div class="empty">' + esc(t('exportPreviewEmpty')) + '</div>';
+      const m = p.meta;
+      const isXlsx = st.format === 'xlsx';
+      const fileCount = m.fieldColCount ? m.itemCount + 1 : 1;
+      const rangeKey = { batch: 'exportRangeBatch', include: 'exportRangeInclude', exclude: 'exportRangeExclude', filtered: 'exportRangeFiltered' }[m.range] || 'exportRangeBatch';
+      const needIds = m.range === 'include' || m.range === 'exclude';
+      const warns = [];
+      if (m.unmatched.length) {
+        warns.push('<div class="exp-warn">' + esc(t('exportUnmatched').replace('{n}', String(m.unmatched.length)).replace('{list}', m.unmatched.slice(0, 10).join('、') + (m.unmatched.length > 10 ? ' …' : ''))) + '</div>');
+      }
+      if (!m.itemCount) warns.push('<div class="exp-warn exp-warn-bad">' + esc(t('exportNoItems')) + '</div>');
+      if (isXlsx && m.sheetCount > m.maxSheets) {
+        warns.push('<div class="exp-warn exp-warn-bad">' + esc(t('exportTooManySheets').replace('{n}', String(m.sheetCount)).replace('{max}', String(m.maxSheets))) + '</div>');
+      } else if (isXlsx && m.sheetCount > m.warnSheets) {
+        warns.push('<div class="exp-warn">' + esc(t('exportManySheets').replace('{n}', String(m.sheetCount)).replace('{max}', String(m.warnSheets))) + '</div>');
+      }
+      const tags = function (list) {
+        return list.length
+          ? list.map(function (x) { return '<span class="exp-prev-tag">' + esc(x) + '</span>'; }).join('')
+          : '<span class="exp-prev-none">' + esc(t('exportPreviewNone')) + '</span>';
+      };
+      const kv = function (k, v, mono) {
+        return '<div class="exp-kv"><span>' + esc(k) + '</span><b' + (mono ? ' class="mono"' : '') + '>' + esc(v) + '</b></div>';
+      };
+      // 「输出目录」行单独给个 id：输入框边打边更新（不重建面板，避免丢焦点）；绝对路径过长时省略号 + hover 看全
+      const kvOut = function (v) {
+        return '<div class="exp-kv"><span>' + esc(t('exportPreviewOutput')) + '</span>' +
+          '<b class="mono exp-path" id="expOutDir" title="' + esc(v) + '">' + esc(v) + '</b></div>';
+      };
+      const idLine = needIds
+        ? t('exportPreviewIdsLine').replace('{n}', String(m.givenIds)).replace('{m}', String(m.matchedIds))
+        : '';
+      const cfgOut = exportCfg().output;
+      const dirWarn = exportDirCheck(st.dir, cfgOut.allowAbsolutePath === true);
+      const dirWarnText = dirWarn === 'abs' ? t('exportDirWarnAbs') : (dirWarn === 'bad' ? t('exportDirWarnBad') : '');
+      return warns.join('') +
+        '<div class="exp-prev">' +
+          '<div class="exp-prev-col">' +
+            '<div class="exp-prev-card">' +
+              '<div class="exp-prev-head"><span class="exp-badge">' + esc(t('exportLevelItem')) + '</span></div>' +
+              '<div class="exp-prev-tags">' + tags(m.itemColTitles) + '</div>' +
+              '<div class="exp-prev-sub">' + esc(t('exportPreviewColsInline').replace('{n}', String(m.itemColCount))) + '</div>' +
+            '</div>' +
+            '<div class="exp-prev-card' + (st.fieldLevel ? '' : ' exp-prev-off') + '">' +
+              '<div class="exp-prev-head"><span class="exp-badge exp-badge-field">' + esc(t('exportLevelField')) + '</span></div>' +
+              '<div class="exp-prev-tags">' + tags(m.fieldColTitles) + '</div>' +
+              '<div class="exp-prev-sub">' + esc(t('exportPreviewColsInline').replace('{n}', String(m.fieldColCount))) +
+                (st.fieldLevel
+                  ? ' · ' + esc(t('exportPreviewFieldScope').replace('{n}', String(m.fieldNameCount)).replace('{m}', String(m.fieldNameTotal))) +
+                    ' · ' + esc(t('exportPreviewFieldRowsInline').replace('{n}', String(m.fieldRowCount)))
+                  : '') +
+              '</div>' +
+            '</div>' +
+            // 左下角：自定义导出目录（只留输入框 + 恢复默认：浏览器拿不到“选目录”的绝对路径，选目录没意义）
+            '<div class="exp-prev-card exp-dirpick-card">' +
+              '<div class="exp-prev-head"><span class="exp-prev-title">' + esc(t('exportDirTitle')) + '</span></div>' +
+              '<div class="exp-dirpick">' +
+                '<span class="exp-dirpick-ico" aria-hidden="true">▤</span>' +
+                '<input type="text" class="exp-dirpick-input' + (dirWarn ? ' bad' : '') + '" data-exp-dir' +
+                  ' value="' + esc(st.dir) + '" placeholder="' + esc(cfgOut.dir || 'exports') + '"' +
+                  ' spellcheck="false" autocomplete="off">' +
+                '<button type="button" class="tool-btn exp-dirpick-btn" data-exp-dir-reset' + (st.dir ? '' : ' disabled') + '>' + esc(t('exportDirReset')) + '</button>' +
+              '</div>' +
+              '<div class="exp-prev-sub">' + esc(t('exportDirHint').replace('{dir}', cfgOut.dir || 'exports')) +
+                (cfgOut.allowAbsolutePath === true ? ' ' + esc(t('exportDirHintAbs')) : '') + '</div>' +
+              '<div class="exp-prev-warn" id="expDirWarn"' + (dirWarnText ? '' : ' hidden') + '>' + esc(dirWarnText) + '</div>' +
+            '</div>' +
+          '</div>' +
+          '<div class="exp-prev-col">' +
+            '<div class="exp-prev-card">' +
+              '<div class="exp-prev-head"><span class="exp-prev-title">' + esc(t('exportPreviewFile')) + '</span></div>' +
+              kv(t('exportFormat'), isXlsx
+                ? t('exportPreviewFormatXlsx').replace('{n}', String(m.sheetCount))
+                : t('exportPreviewFormatCsv').replace('{n}', String(fileCount))) +
+              kv(t('exportRange'), t(rangeKey) + (idLine ? ' · ' + idLine : '') + ' · ' + t('exportPreviewItemCount').replace('{n}', String(m.itemCount))) +
+              (needIds ? kv(t('exportMatchBy'), t(m.matchBy === 'platformItemId' ? 'exportMatchByPlatformId' : 'exportMatchByItemId')) : '') +
+              kvOut(exportDirLabel(st)) +
+              kv(t('exportPreviewDataSize'), exportSize(m.dataBytes)) +
+            '</div>' +
+            '<div class="exp-prev-card">' +
+              '<div class="exp-prev-head"><span class="exp-prev-title">' + esc(isXlsx ? t('exportPreviewSheetList') : t('exportPreviewFileList')) + '</span></div>' +
+              '<div class="exp-prev-tags">' + (function () {
+                // 只列前 5 个，剩下的用「… 共 N 个」概括
+                const names = isXlsx
+                  ? [p.itemsSheetName].concat(m.sheetNames.map(function (s) { return String(s); }))
+                  : ['items.csv'].concat(m.sheetNames.map(function (s) { return 'fields_' + String(s) + '.csv'; }));
+                const head = names.slice(0, 5).map(function (n) { return '<span class="exp-prev-tag">' + esc(n) + '</span>'; });
+                if (names.length > 5) head.push('<span class="exp-prev-none">' + esc(t('exportPreviewMore').replace('{n}', String(names.length))) + '</span>');
+                return head.join('');
+              })() + '</div>' +
+            '</div>' +
+          '</div>' +
+        '</div>';
+    }
+
+    // 失败原因归一到人话：网络类错误（服务没起 / 连接被拒）单独提示，其余原样展示
+    function exportErrText(e) {
+      const msg = (e && e.message) ? String(e.message) : String(e || '');
+      if (!msg) return t('exportErrNetwork');
+      if (/failed to fetch|networkerror|load failed|err_connection/i.test(msg)) return t('exportErrNetwork');
+      return msg;
+    }
+    // 进度百分比 → 子阶段序号（1 准备 / 2 生成 / 3 写入 / 4 完成）
+    function expRunStageIndex(p) {
+      if (p >= 1) return 4;
+      if (p >= 0.85) return 3;
+      if (p >= 0.3) return 2;
+      return 1;
+    }
+
+    function expStep3HTML(st) {
+      if (st.busy) {
+        // 导出进度：标题 + 百分比 + 进度条 + 当前阶段/用时 + 四个子阶段
+        const pct = Math.round((st.progress || 0) * 100);
+        const cur = expRunStageIndex(st.progress || 0);
+        const subs = [t('exportStagePrepare'), t('exportStageBuild'), t('exportStageWrite'), t('exportStageDone')];
+        return '<div class="exp-run">' +
+          '<div class="exp-run-head">' +
+            '<span class="exp-spin" aria-hidden="true"></span>' +
+            '<span class="exp-run-title">' + esc(t('exportRunning')) + '</span>' +
+            '<b class="exp-run-pct" id="expPct">' + pct + '%</b>' +
+          '</div>' +
+          '<div class="exp-prog"><div class="exp-prog-bar" id="expBar" style="width:' + pct + '%"></div></div>' +
+          '<div class="exp-run-meta">' +
+            '<span id="expStage">' + esc(st.stage || '') + '</span>' +
+            '<span class="exp-run-elapsed">' + esc(t('exportElapsed')) + ' <b id="expElapsed">0.0s</b></span>' +
+          '</div>' +
+          '<ol class="exp-substeps">' + subs.map(function (l, i) {
+            const n = i + 1;
+            const cls = n === cur ? ' active' : (n < cur ? ' done' : '');
+            return '<li class="exp-substep' + cls + '"><span>' + n + '</span>' + esc(l) + '</li>';
+          }).join('') + '</ol>' +
+        '</div>';
+      }
+      if (st.error) {
+        // 失败面板：图标 + 标题 + 可能原因 + 原始信息 + 「返回上一步 / 重试」
+        return '<div class="exp-fail">' +
+          '<div class="exp-fail-head">' +
+            '<span class="exp-fail-ico" aria-hidden="true">!</span>' +
+            '<div class="exp-fail-headtext">' +
+              '<div class="exp-fail-title">' + esc(t('exportErrTitle')) + '</div>' +
+              '<div class="exp-fail-hint">' + esc(t('exportErrHint')) + '</div>' +
+            '</div>' +
+          '</div>' +
+          '<div class="exp-fail-msg"><code>' + esc(st.error) + '</code></div>' +
+          '<div class="exp-fail-acts">' +
+            '<button type="button" class="tool-btn" data-exp-back>' + esc(t('exportBack')) + '</button>' +
+            '<button type="button" class="tool-btn primary" data-exp-retry>' + esc(t('exportRetry')) + '</button>' +
+          '</div>' +
+        '</div>';
+      }
+      const r = st.result;
+      if (!r) return '<div class="empty">' + esc(t('exportNothing')) + '</div>';
+      const files = Array.isArray(r.files) ? r.files : [];
+      const totalBytes = files.reduce(function (a, f) { return a + (Number(f.bytes) || 0); }, 0);
+      // 只列前 8 个（够看清产物构成），剩下的折成一行文字，不再给长列表加满屏滚动
+      const head = files.slice(0, 8);
+      const rest = files.length - head.length;
+      const fileRows = head.map(function (f) {
+        // CSV 多文件时服务端返回 `<baseName>/items.csv`；目录不再展示，这里只显示文件名
+        const short = String(f.name || '').split('/').pop();
+        return '<div class="exp-file" title="' + esc(f.name) + '">' +
+          '<span class="exp-file-ico" aria-hidden="true">' + (/\.xlsx$/i.test(short) ? '▤' : '▦') + '</span>' +
+          '<span class="exp-file-nm">' + esc(short) + '</span>' +
+          '<span class="exp-file-sz">' + esc(exportSize(f.bytes)) + '</span>' +
+        '</div>';
+      }).join('');
+      // 布局：成功横幅（标题 + 摘要 + 打开目录）→ 文件清单（表头带数量，可滚动）
+      // 输出路径不再重复展示（预览里已经有，直接点「在资源管理器中打开」就行）
+      return '<div class="exp-done">' +
+        '<div class="exp-done-banner">' +
+          '<span class="exp-done-ico" aria-hidden="true">✓</span>' +
+          '<div class="exp-done-headtext">' +
+            '<div class="exp-done-title">' + esc(t('exportDoneTitle')) + '</div>' +
+            '<div class="exp-done-sub">' + esc(t('exportDoneTotal').replace('{n}', String(files.length)).replace('{size}', exportSize(totalBytes))) +
+              '<span class="exp-done-fmt">' + esc(st.format === 'xlsx' ? 'Excel (.xlsx)' : 'CSV') + '</span></div>' +
+          '</div>' +
+          '<button type="button" class="tool-btn primary exp-done-open" data-exp-open>' + esc(t('exportOpenDir')) + '</button>' +
+        '</div>' +
+        '<div class="exp-filelist">' +
+          '<div class="exp-file exp-file-head">' +
+            '<span class="exp-file-ico" aria-hidden="true"></span>' +
+            '<span class="exp-file-nm">' + esc(t('exportListName')) + '<b class="exp-pick-num">' + files.length + '</b></span>' +
+            '<span class="exp-file-sz">' + esc(t('exportListSize')) + '</span>' +
+          '</div>' +
+          (fileRows || '<div class="exp-row-empty">—</div>') +
+          (rest > 0 ? '<div class="exp-file-more" title="' + esc(String(rest)) + '">…</div>' : '') +
+        '</div>' +
+      '</div>';
+    }
+
+    // 文件大小格式化（结果面板用）
+    function exportSize(n) {
+      const b = Number(n) || 0;
+      if (b < 1024) return b + ' B';
+      if (b < 1024 * 1024) return (b / 1024).toFixed(1) + ' KB';
+      return (b / 1024 / 1024).toFixed(2) + ' MB';
+    }
+
+    function openExportWizard() {
+      const st = exportDefaultState();
+      st.payload = null;
+      st.progress = 0;
+      st.stage = '';
+      const backdrop = document.createElement('div');
+      backdrop.className = 'modal-backdrop exp-backdrop';
+      const paintPane = function () {
+        const pane = backdrop.querySelector('#expPane');
+        if (!pane) return;
+        pane.innerHTML = st.step === 1 ? expStep1HTML(st) : (st.step === 2 ? expStep2HTML(st) : expStep3HTML(st));
+        // 预览里要显示绝对路径：根还没拿到时补问一次，拿到后只刷新目录相关文案（不重建面板）
+        if (st.step === 2 && !EXPORT_DIR_ROOT) {
+          ensureExportRoot().then(function (root) { if (root) syncDirUI(); });
+        }
+        // 进预览就问一次目录策略（驱动器根 / 系统目录 / 非空目录），有错立刻提示并禁用「开始导出」
+        if (st.step === 2) checkDirPolicy();
+      };
+      // 只刷「壳」：步骤条 + 底部按钮 + 左下提示。选项里的勾选 / 输入不重建，避免失焦与闪烁。
+      const render = function () {
+        // 导出进行中：弹窗整体进入「锁定」态（✕ 弱化、ESC 不关窗、Tab 不出窗）
+        backdrop.setAttribute('data-exp-busy', st.busy ? '1' : '0');
+        const closeX = backdrop.querySelector('.modal-close');
+        if (closeX) closeX.setAttribute('aria-disabled', st.busy ? 'true' : 'false');
+        const stepsBox = backdrop.querySelector('#expSteps');
+        if (stepsBox) stepsBox.innerHTML = expStepsHTML(st);
+        const foot = backdrop.querySelector('.modal-foot');
+        // 第 3 步是结果面板：底部三个按钮不再需要（关闭走右上角 ✕ / 点遮罩），整条 footer 隐藏
+        if (foot) foot.hidden = st.step === 3;
+        const prev = backdrop.querySelector('[data-exp-prev]');
+        const next = backdrop.querySelector('[data-exp-next]');
+        const cancel = backdrop.querySelector('[data-exp-cancel]');
+        if (prev) prev.hidden = st.step === 1 || st.busy;
+        if (cancel) cancel.hidden = st.busy;
+        if (next) {
+          next.hidden = st.busy;
+          next.textContent = st.step === 1 ? t('exportNext') : t('exportStart');
+          const noItems = st.step === 2 && st.payload && !st.payload.meta.itemCount;
+          const needIds = st.step === 1 && (st.range === 'include' || st.range === 'exclude') && !parseExportIds(st.text).length;
+          const tooMany = st.step === 2 && st.format === 'xlsx' && st.payload && st.payload.meta.sheetCount > st.payload.meta.maxSheets;
+          // 目录不合法（本地校验 / 服务端策略）也禁用「开始导出」
+          const badDir = st.step === 2 && (!!st.dirPolicy || !!exportDirCheck(st.dir, exportCfg().output.allowAbsolutePath === true));
+          next.disabled = !!(noItems || needIds || tooMany || badDir);
+        }
+        // 底部提示只用于报错（如打开目录失败），平时清空
+        const note = backdrop.querySelector('#expNote');
+        if (note) note.textContent = '';
+      };
+      const renderAll = function () { paintPane(); render(); };
+      // 「导出字段」选择器状态（明细列已改为简单复选框，不再有顺序表）
+      const pickMeta = function () {
+        return { on: st.fieldNames, order: st.fieldNameOrder, keys: exportFieldNameList() };
+      };
+      const setPick = function (kind, key, on) {
+        const m = pickMeta();
+        if (!key || m.keys.indexOf(key) === -1) return;
+        m.on[key] = !!on;
+        const i = m.order.indexOf(key);
+        if (on) {
+          if (i === -1) m.order.push(key);
+        } else if (i !== -1) {
+          m.order.splice(i, 1);
+        }
+      };
+      const movePick = function (kind, fromKey, toKey, after) {
+        const m = pickMeta();
+        const i = m.order.indexOf(fromKey);
+        if (i === -1) return;
+        m.order.splice(i, 1);
+        let j = toKey == null ? m.order.length : m.order.indexOf(toKey);
+        if (j === -1) j = m.order.length;
+        else if (after) j += 1;
+        m.order.splice(j, 0, fromKey);
+      };
+      // 上/下移一格（已选字段的 ↑↓ 按钮）
+      const moveBy = function (delta, key) {
+        const m = pickMeta();
+        const i = m.order.indexOf(key);
+        const j = i + delta;
+        if (i === -1 || j < 0 || j >= m.order.length) return;
+        m.order.splice(i, 1);
+        m.order.splice(j, 0, key);
+      };
+      // chip 拖拽排序：item = Item 级列，col = 明细列（导出按这个顺序输出列）
+      const moveChip = function (kind, fromKey, toKey, after) {
+        const arr = (kind === 'col' ? exportFieldColOrder(st) : exportItemOrder(st)).map(function (c) { return c[0]; });
+        const i = arr.indexOf(fromKey);
+        if (i === -1) return;
+        arr.splice(i, 1);
+        let j = arr.indexOf(toKey);
+        if (j === -1) j = arr.length;
+        else if (after) j += 1;
+        arr.splice(j, 0, fromKey);
+        if (kind === 'col') st.fieldColOrder = arr; else st.itemOrder = arr;
+      };
+      // item 级列的就地刷新（勾选后只改 chip 样式，不重建 DOM）
+      const syncItemChips = function () {
+        const cfg = exportCfg();
+        const required = exportRequiredItemCols();
+        const list = EXPORT_ITEM_FIELDS.filter(function (f) { return exportItemFieldOn(cfg, f[0]); });
+        list.forEach(function (f) {
+          const on = required.indexOf(f[0]) !== -1 || st.itemFields[f[0]] !== false;
+          const chip = backdrop.querySelector('[data-exp-chip="' + f[0] + '"]');
+          if (chip) chip.classList.toggle('on', on);
+        });
+      };
+      // 进度 → 子阶段序号（1 准备 / 2 生成 / 3 写入 / 4 完成）
+      const setProgress = function (pct, stage) {
+        st.progress = pct; st.stage = stage;
+        const pctText = Math.round(pct * 100) + '%';
+        const bar = backdrop.querySelector('#expBar');
+        if (bar) bar.style.width = pctText;
+        const pctEl = backdrop.querySelector('#expPct');
+        if (pctEl) pctEl.textContent = pctText;
+        const el = backdrop.querySelector('#expStage');
+        if (el) el.textContent = stage;
+        // 子阶段跟着百分比走：已过的打勾、当前的亮起来
+        const cur = expRunStageIndex(pct);
+        Array.from(backdrop.querySelectorAll('.exp-substep')).forEach(function (li, i) {
+          const n = i + 1;
+          li.classList.toggle('active', n === cur);
+          li.classList.toggle('done', n < cur);
+        });
+      };
+      // 计时器：每 100ms 刷一次「已用 x.xs」，不重建面板
+      let runT0 = 0;
+      let runTick = 0;
+      const startRunClock = function () {
+        runT0 = Date.now();
+        clearInterval(runTick);
+        const paint = function () {
+          const el = backdrop.querySelector('#expElapsed');
+          if (el) el.textContent = ((Date.now() - runT0) / 1000).toFixed(1) + 's';
+        };
+        paint();
+        runTick = setInterval(paint, 100);
+      };
+      const stopRunClock = function () { clearInterval(runTick); runTick = 0; };
+      const runExport = async function () {
+        st.busy = true; st.error = ''; st.result = null; st.progress = 0; st.stage = t('exportStagePrepare');
+        renderAll();
+        startRunClock();
+        const t0 = Date.now();
+        // 进度至少展示这么久：小数据量下本来几十毫秒就完事，一闪而过反而让人以为没执行
+        const minBusy = 600;
+        // 让出两帧，先把"正在导出"画出来（大数据量下生成行是同步循环）
+        await new Promise(function (r) { setTimeout(r, 30); });
+        try {
+          if (isMultiMode()) {
+            setProgress(0.05, t('exportStageLoad'));
+            await ensureAllLoaded(function (pg) {
+              setProgress(0.05 + 0.25 * (pg.total ? pg.done / pg.total : 1), t('exportStageLoad') + ' ' + pg.done + '/' + pg.total);
+            });
+          }
+          setProgress(0.35, t('exportStageBuild'));
+          await new Promise(function (r) { setTimeout(r, 10); });
+          const payload = buildExportPayload(st, function (done, total) {
+            setProgress(0.35 + 0.5 * (total ? done / total : 1), t('exportStageBuild') + ' ' + done + '/' + total);
+          });
+          setProgress(0.9, t('exportStageWrite'));
+          const res = await fetch('/api/export', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ format: payload.format, baseName: payload.baseName, itemsSheetName: payload.itemsSheetName, dir: st.dir || '', items: payload.items, fields: payload.fields }),
+          });
+          const data = await res.json().catch(function () { return null; });
+          if (!res.ok || !data || data.ok !== true) {
+            throw new Error((data && data.error) ? data.error : ('HTTP ' + res.status));
+          }
+          st.result = data;
+          st.payload = payload;
+          setProgress(1, t('exportStageDone'));
+        } catch (e) {
+          st.error = exportErrText(e);
+        }
+        // 成功 / 失败都等够 minBusy：失败来得再快（服务没起、秒回 500）也不会让进度一闪而过，
+        // 用户能看到进度停在哪个阶段，再切到失败面板
+        const rest = minBusy - (Date.now() - t0);
+        if (rest > 0) await new Promise(function (r) { setTimeout(r, rest); });
+        stopRunClock();
+        st.busy = false;
+        saveExportPrefs(st);
+        renderAll();
+      };
+      const goNext = async function () {
+        if (st.step === 1) {
+          st.step = 2;
+          st.payload = buildExportPayload(st, null); // 预览只做统计，不写文件
+          renderAll(); // 步骤指示器也要跟着走
+          // 预览里要显示导出的**绝对路径**：拿一次导出根再重绘
+          ensureExportRoot().then(function () { if (st.step === 2) renderAll(); });
+          return;
+        }
+        if (st.step === 2) {
+          // 目录不合法（本地校验 / 服务端策略：驱动器根、系统目录、非空目录）就不写盘
+          const local = exportDirCheck(st.dir, exportCfg().output.allowAbsolutePath === true);
+          if (local || st.dirPolicy) {
+            setExportNote(null, local === 'abs' ? t('exportDirWarnAbs')
+              : (local === 'bad' ? t('exportDirWarnBad') : st.dirPolicy));
+            return;
+          }
+          st.step = 3;
+          renderAll();
+          runExport();
+          return;
+        }
+        backdrop.remove();
+      };
+      backdrop.innerHTML =
+        '<div class="modal modal-export" role="dialog" aria-modal="true" aria-label="' + esc(t('exportTitle')) + '">' +
+          '<div class="modal-head"><h3>' + esc(t('exportTitle')) + '</h3><button class="modal-close" aria-label="' + esc(t('closeLabel')) + '">✕</button></div>' +
+          '<div class="modal-body"><div id="expSteps"></div><div id="expPane"></div></div>' +
+          '<div class="modal-foot"><span class="exp-note" id="expNote"></span>' +
+            '<button type="button" class="tool-btn" data-exp-cancel>' + esc(t('exportCancel')) + '</button>' +
+            '<button type="button" class="tool-btn" data-exp-prev>' + esc(t('exportPrev')) + '</button>' +
+            '<button type="button" class="tool-btn primary" data-exp-next>' + esc(t('exportNext')) + '</button>' +
+          '</div>' +
+        '</div>';
+      renderAll();
+      // 两个列表的高度（base + 补高）直接写回 DOM，不重建面板
+      const applyPickHeights = function () {
+        const h = exportPickApplied(st) + 'px';
+        Array.from(backdrop.querySelectorAll('.exp-chiplist, .exp-rows')).forEach(function (n) { n.style.height = h; });
+      };
+      // 右栏「字段级」卡片底部对齐左栏底部：先回到用户设定高度量一次差值，再把差值当作补高加回去。
+      // 只在「切换导出范围 / 打开向导 / 开关字段级 / 回到第一步」时算，手动拖动的高度不会被抹掉。
+      const fitFieldCard = function () {
+        st.pickFit = 0;
+        applyPickHeights();
+        const left = backdrop.querySelector('.exp-col-left');
+        const right = backdrop.querySelector('.exp-col-right');
+        if (!left || !right || st.step !== 1 || !st.fieldLevel) return;
+        // 高度是小数，量一次可能差 1px；再量几轮把余量补上（只调高，不压缩用户设定的高度）
+        for (let i = 0; i < 3; i++) {
+          const diff = Math.round(left.getBoundingClientRect().bottom - right.getBoundingClientRect().bottom);
+          if (diff <= 0) break;
+          st.pickFit += diff;
+          applyPickHeights();
+        }
+      };
+      fitFieldCard();
+
+      backdrop.addEventListener('change', function (e) {
+        const el = e.target;
+        if (el.name === 'expFormat') { st.format = el.value === 'csv' ? 'csv' : 'xlsx'; saveExportPrefs(st); renderAll(); return; }
+        // 换范围会增减左侧内容（指定 id 面板），右栏字段级卡片跟着对齐底部
+        if (el.name === 'expRange') { st.range = el.value; renderAll(); fitFieldCard(); return; }
+        if (el.name === 'expMatchBy') { st.matchBy = el.value === 'platformItemId' ? 'platformItemId' : 'itemId'; saveExportPrefs(st); renderAll(); return; }
+        // 勾选 item 级列：就地改 chip 样式 + 计数，不重建 DOM（避免滚动位置与焦点丢失）
+        if (el.hasAttribute('data-exp-itemfield')) {
+          const key = el.getAttribute('data-exp-itemfield');
+          if (exportRequiredItemCols().indexOf(key) !== -1) { el.checked = true; return; }
+          st.itemFields[key] = !!el.checked;
+          saveExportPrefs(st);
+          syncItemChips();
+          return;
+        }
+        if (el.hasAttribute('data-exp-fieldlevel')) { st.fieldLevel = !!el.checked; saveExportPrefs(st); renderAll(); fitFieldCard(); return; }
+        // 明细列复选框：requiredColumns 里的列不可取消
+        if (el.hasAttribute('data-exp-fieldcol')) {
+          const key = el.getAttribute('data-exp-fieldcol');
+          if (exportRequiredCols().indexOf(key) !== -1) { el.checked = true; return; }
+          st.fieldCols[key] = !!el.checked;
+          saveExportPrefs(st);
+          renderAll();
+        }
+      });
+      backdrop.addEventListener('input', function (e) {
+        // 输入只回写状态 + 刷新底部按钮可用性（重建面板会丢光标）
+        if (e.target.hasAttribute('data-exp-text')) { st.text = e.target.value; render(); }
+        // 自定义导出目录：边打边更新「输出目录」行与校验提示，不重建面板
+        if (e.target.hasAttribute('data-exp-dir')) { st.dir = e.target.value.trim(); syncDirUI(); }
+      });
+      // 自定义导出目录的联动（输入 / 恢复默认 共用）
+      const syncDirUI = function () {
+        const allowAbs = exportCfg().output.allowAbsolutePath === true;
+        const warn = exportDirCheck(st.dir, allowAbs);
+        const input = backdrop.querySelector('[data-exp-dir]');
+        if (input) {
+          if (input.value !== st.dir) input.value = st.dir;
+          input.classList.toggle('bad', !!warn || !!st.dirPolicy);
+        }
+        const out = backdrop.querySelector('#expOutDir');
+        if (out) { out.textContent = exportDirLabel(st); out.title = exportDirLabel(st); }
+        const reset = backdrop.querySelector('[data-exp-dir-reset]');
+        if (reset) reset.disabled = !st.dir;
+        const warnEl = backdrop.querySelector('#expDirWarn');
+        if (warnEl) {
+          // 本地校验（非法字符 / 相对 ..）优先；否则用服务端策略校验结果（根目录 / 系统目录 / 非空）
+          const msg = warn === 'abs' ? t('exportDirWarnAbs')
+            : (warn === 'bad' ? t('exportDirWarnBad') : (st.dirPolicy || ''));
+          warnEl.textContent = msg;
+          warnEl.hidden = !msg;
+        }
+        // 导出根还没拿到（首次失败 / 接口刚重启）：再问一次，拿到后重算成绝对路径
+        if (!EXPORT_DIR_ROOT) {
+          ensureExportRoot().then(function (root) { if (root) syncDirUI(); });
+        }
+        // 服务端策略校验（去抖 350ms）：驱动器根 / 系统目录 / 非空目录
+        checkDirPolicy();
+      };
+      // 目录策略的服务端校验（默认目录一定放行）
+      let dirPolicySeq = 0;
+      let dirPolicyTimer = 0;
+      const checkDirPolicy = function () {
+        const seq = ++dirPolicySeq;
+        clearTimeout(dirPolicyTimer);
+        dirPolicyTimer = setTimeout(function () {
+          fetch('/api/export/dir?dir=' + encodeURIComponent(st.dir || '')).then(function (r) { return r.json(); }).then(function (j) {
+            if (seq !== dirPolicySeq) return;
+            st.dirPolicy = (j && j.ok && j.valid === false) ? dirPolicyText(j.reason, j.reasonText, j.reasonRoot) : '';
+            applyDirPolicy();
+          }).catch(function () { /* 接口不可用时以本地校验为准 */ });
+        }, 350);
+      };
+      const dirPolicyText = function (reason, fallback, root) {
+        if (reason === 'root') return t('exportDirErrRoot');
+        if (reason === 'system') return t('exportDirErrSystem');
+        if (reason === 'notEmpty') return t('exportDirErrNotEmpty');
+        if (reason === 'noDrive') return t('exportDirErrNoDrive').replace('{root}', root || '');
+        if (reason === 'forbidden' || reason === 'invalid') return fallback || t('exportDirErrForbidden');
+        return fallback || '';
+      };
+      const applyDirPolicy = function () {
+        // 本地校验（非法字符 / 相对 ..）优先；否则用服务端策略结论（根目录 / 系统目录 / 非空）
+        const local = exportDirCheck(st.dir, exportCfg().output.allowAbsolutePath === true);
+        const msg = local === 'abs' ? t('exportDirWarnAbs')
+          : (local === 'bad' ? t('exportDirWarnBad') : (st.dirPolicy || ''));
+        const warnEl = backdrop.querySelector('#expDirWarn');
+        if (warnEl) { warnEl.textContent = msg; warnEl.hidden = !msg; }
+        const input = backdrop.querySelector('[data-exp-dir]');
+        if (input) input.classList.toggle('bad', !!msg);
+        // 「开始导出」按钮跟着禁用
+        const next = backdrop.querySelector('[data-exp-next]');
+        if (next && st.step === 2 && !next.hidden) {
+          const noItems = !(st.payload && st.payload.meta.itemCount);
+          const tooMany = st.format === 'xlsx' && st.payload && st.payload.meta.sheetCount > st.payload.meta.maxSheets;
+          next.disabled = !!(noItems || tooMany || msg);
+        }
+      };
+      // 字段级卡片下边框：按住上下拖动调整两个字段列表的可见高度（拖动时不重建 DOM，松手才存偏好）
+      let resizeInfo = null;
+      backdrop.addEventListener('pointerdown', function (e) {
+        const handle = e.target.closest('[data-exp-resize]');
+        if (!handle || st.busy) return;
+        e.preventDefault();
+        const card = backdrop.querySelector('.exp-card-field');
+        if (card) card.classList.add('resizing');
+        try { handle.setPointerCapture(e.pointerId); } catch (err) {}
+        resizeInfo = {
+          startY: e.clientY,
+          startH: exportPickHeight(st),
+          lists: Array.from(backdrop.querySelectorAll('.exp-chiplist, .exp-rows')),
+        };
+      });
+      backdrop.addEventListener('pointermove', function (e) {
+        if (!resizeInfo) return;
+        // 拖动改的是「用户设定高度」，对齐补高（pickFit）保持不变
+        st.pickH = exportClampPickH(resizeInfo.startH + (e.clientY - resizeInfo.startY));
+        const h = exportPickApplied(st) + 'px';
+        resizeInfo.lists.forEach(function (n) { n.style.height = h; });
+      });
+      const endResize = function () {
+        if (!resizeInfo) return;
+        resizeInfo = null;
+        const card = backdrop.querySelector('.exp-card-field');
+        if (card) card.classList.remove('resizing');
+        saveExportPrefs(st);
+      };
+      backdrop.addEventListener('pointerup', endResize);
+      backdrop.addEventListener('pointercancel', endResize);
+      backdrop.addEventListener('dblclick', function (e) {
+        // 双击下边框：字段列表高度复位（回到默认 150px）
+        if (e.target.closest('[data-exp-resize]')) {
+          st.pickH = EXP_PICK_H_DEF;
+          saveExportPrefs(st);
+          renderAll();
+          return;
+        }
+        const sel = e.target.closest('[data-exp-avail]');
+        if (!sel) return;
+        const kind = sel.getAttribute('data-exp-avail');
+        Array.from(sel.selectedOptions || []).forEach(function (o) { setPick(kind, o.value, true); }); // 双击即添加
+        saveExportPrefs(st);
+        renderAll();
+      });
+
+      // 拖拽排序：拖「⠿」行到另一行的上/下半区 → 插到前/后；chip（Item 级列 / 明细列）
+      // 之间同样可拖，按水平中心判断插在前还是后。顺序会带到导出产物里。
+      let dragInfo = null;
+      const chipAfter = function (el, e) {
+        const rect = el.getBoundingClientRect();
+        if (e.clientY > rect.bottom) return true;
+        if (e.clientY < rect.top) return false;
+        return e.clientX > rect.left + rect.width / 2;
+      };
+      backdrop.addEventListener('dragstart', function (e) {
+        const row = e.target.closest('.exp-row[draggable="true"]');
+        const chip = e.target.closest('[data-exp-drag][draggable="true"]');
+        if (row) {
+          dragInfo = { type: 'row', kind: row.getAttribute('data-exp-row'), key: row.getAttribute('data-key') };
+          row.classList.add('dragging');
+        } else if (chip) {
+          dragInfo = { type: 'chip', kind: chip.getAttribute('data-exp-drag'), key: chip.getAttribute('data-key') };
+          chip.classList.add('dragging');
+        } else {
+          return;
+        }
+        try { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', dragInfo.key); } catch (err) {}
+      });
+      backdrop.addEventListener('dragover', function (e) {
+        if (!dragInfo) return;
+        if (dragInfo.type === 'row') {
+          const row = e.target.closest('.exp-row[draggable="true"]');
+          if (!row || row.getAttribute('data-exp-row') !== dragInfo.kind) return;
+          e.preventDefault();
+          if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+          const rect = row.getBoundingClientRect();
+          const after = e.clientY > rect.top + rect.height / 2;
+          Array.from(backdrop.querySelectorAll('.exp-row.drop-before, .exp-row.drop-after')).forEach(function (n) {
+            n.classList.remove('drop-before', 'drop-after');
+          });
+          row.classList.add(after ? 'drop-after' : 'drop-before');
+          return;
+        }
+        const chip = e.target.closest('[data-exp-drag]');
+        if (!chip || chip.getAttribute('data-exp-drag') !== dragInfo.kind) return;
+        e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+        Array.from(backdrop.querySelectorAll('[data-exp-drag].drop-before, [data-exp-drag].drop-after')).forEach(function (n) {
+          n.classList.remove('drop-before', 'drop-after');
+        });
+        chip.classList.add(chipAfter(chip, e) ? 'drop-after' : 'drop-before');
+      });
+      backdrop.addEventListener('drop', function (e) {
+        if (!dragInfo) return;
+        e.preventDefault();
+        const info = dragInfo;
+        dragInfo = null;
+        if (info.type === 'row') {
+          const row = e.target.closest('.exp-row[draggable="true"]');
+          if (row && row.getAttribute('data-exp-row') === info.kind) {
+            const rect = row.getBoundingClientRect();
+            const after = e.clientY > rect.top + rect.height / 2;
+            const toKey = row.getAttribute('data-key');
+            if (toKey !== info.key) movePick(info.kind, info.key, toKey, after);
+          }
+        } else {
+          const chip = e.target.closest('[data-exp-drag]');
+          if (chip && chip.getAttribute('data-exp-drag') === info.kind) {
+            const toKey = chip.getAttribute('data-key');
+            if (toKey !== info.key) moveChip(info.kind, info.key, toKey, chipAfter(chip, e));
+          }
+        }
+        saveExportPrefs(st);
+        renderAll();
+      });
+      backdrop.addEventListener('dragend', function () {
+        dragInfo = null;
+        Array.from(backdrop.querySelectorAll('.dragging, .drop-before, .drop-after')).forEach(function (n) {
+          n.classList.remove('dragging', 'drop-before', 'drop-after');
+        });
+      });
+      // 导出进行中：键盘也锁在弹窗里 —— Tab 不跑到背景工具栏（那里能点主题 / 语言 / 帮助，
+      // 等于「导出时还能操作别的东西」）。挂在 document 上：重绘后焦点落在 body，
+      // 事件不会经过弹窗元素；弹窗被移除后自动摘掉（ESC 由全局 keydown 里的 busy 判断拦住）。
+      const onExpBusyKey = function (e) {
+        if (!document.body.contains(backdrop)) { document.removeEventListener('keydown', onExpBusyKey, true); return; }
+        if (!st.busy || e.key !== 'Tab') return;
+        e.preventDefault();
+        const focusables = Array.prototype.filter.call(
+          backdrop.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'),
+          function (el) { return !el.disabled && el.offsetParent !== null; }
+        );
+        if (!focusables.length) return;
+        const i = focusables.indexOf(document.activeElement);
+        if (i === -1) { focusables[0].focus(); return; }
+        const step = e.shiftKey ? -1 : 1;
+        focusables[(i + step + focusables.length) % focusables.length].focus();
+      };
+      document.addEventListener('keydown', onExpBusyKey, true);
+      backdrop.addEventListener('click', function (e) {
+        if (e.target === backdrop || e.target.closest('.modal-close')) { if (!st.busy) backdrop.remove(); return; }
+        const tgt = e.target.closest('button');
+        if (!tgt) return;
+        if (tgt.hasAttribute('data-exp-cancel')) { backdrop.remove(); return; }
+        if (tgt.hasAttribute('data-exp-prev')) { if (st.step > 1 && !st.busy) { st.step -= 1; renderAll(); fitFieldCard(); } return; }
+        if (tgt.hasAttribute('data-exp-next')) { if (!tgt.disabled) goNext(); return; }
+        // 自定义导出目录：打开原生目录选择 / 恢复默认
+        if (tgt.hasAttribute('data-exp-dir-reset')) { st.dir = ''; syncDirUI(); return; }
+        if (tgt.hasAttribute('data-exp-row-rm')) {
+          setPick(tgt.getAttribute('data-exp-row-rm'), tgt.getAttribute('data-key'), false);
+          saveExportPrefs(st);
+          renderAll();
+          return;
+        }
+        // 左侧 chip：只出现"还没选"的字段，点一下即加入右侧
+        if (tgt.hasAttribute('data-exp-pickone')) {
+          setPick('names', tgt.getAttribute('data-key'), true);
+          saveExportPrefs(st);
+          renderAll();
+          return;
+        }
+        // 已选行的 ↑ / ↓
+        if (tgt.hasAttribute('data-exp-move')) {
+          moveBy(tgt.getAttribute('data-exp-move') === 'up' ? -1 : 1, tgt.getAttribute('data-key'));
+          saveExportPrefs(st);
+          renderAll();
+          return;
+        }
+        if (tgt.hasAttribute('data-exp-pick-all') || tgt.hasAttribute('data-exp-pick-none')) {
+          const kind = tgt.getAttribute('data-exp-pick-all') || tgt.getAttribute('data-exp-pick-none');
+          const on = tgt.hasAttribute('data-exp-pick-all');
+          pickMeta(kind).keys.forEach(function (k) { setPick(kind, k, on); });
+          saveExportPrefs(st);
+          renderAll();
+          return;
+        }
+        if (tgt.hasAttribute('data-exp-add') || tgt.hasAttribute('data-exp-add-all') || tgt.hasAttribute('data-exp-remove-all')) {
+          const kind = tgt.getAttribute('data-exp-add') || tgt.getAttribute('data-exp-add-all') || tgt.getAttribute('data-exp-remove-all');
+          const all = tgt.hasAttribute('data-exp-add-all') || tgt.hasAttribute('data-exp-remove-all');
+          const add = tgt.hasAttribute('data-exp-add') || tgt.hasAttribute('data-exp-add-all');
+          if (all) {
+            pickMeta(kind).keys.forEach(function (k) { setPick(kind, k, add); });
+          } else {
+            const sel = backdrop.querySelector('[data-exp-avail="' + kind + '"]');
+            Array.from((sel && sel.selectedOptions) || []).forEach(function (o) { setPick(kind, o.value, add); });
+          }
+          saveExportPrefs(st);
+          renderAll();
+          return;
+        }
+        if (tgt.hasAttribute('data-exp-retry')) { runExport(); return; }
+        // 失败后回到预览，改目录 / 范围 / 列后重试（第 3 步的 footer 已隐藏）
+        if (tgt.hasAttribute('data-exp-back')) {
+          if (st.busy) return;
+          st.error = ''; st.result = null; st.step = 2;
+          renderAll(); fitFieldCard();
+          return;
+        }
+        if (tgt.hasAttribute('data-exp-open')) {
+          if (!st.result || !st.result.dir) return;
+          fetch('/api/reveal', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: st.result.dir }) })
+            .then(function (r) { return r.json(); })
+            .then(function (j) { if (!j || j.ok !== true) setExportNote(tgt, (j && j.error) ? j.error : t('exportOpenDirFail')); })
+            .catch(function () { setExportNote(tgt, t('exportOpenDirFail')); });
+        }
+      });
+      document.body.appendChild(backdrop);
+    }
+
+    function setExportNote(btn, msg) {
+      const note = document.getElementById('expNote');
+      if (note) note.textContent = msg;
     }
 
     function openHelp() {
@@ -7975,6 +9499,7 @@ export function parseHash(raw) {
       document.getElementById('themeSelect').addEventListener('change', function (e) { applyTheme(e.target.value); savePrefs(); });
       document.getElementById('langSelect').addEventListener('change', function (e) { setLang(e.target.value); });
       document.getElementById('healthBtn').addEventListener('click', function () { openHealthOverview(); });
+      document.getElementById('exportBtn').addEventListener('click', function () { openExportWizard(); });
       document.getElementById('globalSearchBtn').addEventListener('click', function () { openGlobalSearch(); });
       document.getElementById('helpBtn').addEventListener('click', function () { openHelp(); });
       // 顶栏（与帮助按钮同风格）：清除偏好记忆（受 features.clearLocalCache 控制）与回到站点根主页。
@@ -8754,6 +10279,10 @@ export function parseHash(raw) {
           if (CTX_DEF_POPUP) { closeCtxDefPopup(); return; }
           if (RULE_POPUP) { closeRulePopup(); return; }
           if (VAL_PANEL) { closeValPanel(); return; }
+          // 导出进行中：ESC 不关窗 —— 请求还在跑，关了结果/失败面板就丢了（要等结果出来）
+          if (document.querySelector('.exp-backdrop[data-exp-busy="1"]')) return;
+          // 健康总览统计进行中：同理，ESC 也不关窗
+          if (document.querySelector('.modal-backdrop[data-ho-busy="1"]')) return;
           if (document.querySelector('.modal-backdrop')) { closeModal(); return; }
           if (POPOVER.el) { closePopover(); return; }
           return;
@@ -8844,6 +10373,8 @@ export function parseHash(raw) {
       if (gsBtn) gsBtn.style.display = APP_FEATURES.globalSearch ? '' : 'none';
       const hBtn = el('healthBtn');
       if (hBtn) hBtn.style.display = APP_FEATURES.healthOverview ? '' : 'none';
+      const expBtn = el('exportBtn');
+      if (expBtn) expBtn.style.display = APP_FEATURES.dataExport ? '' : 'none';
       const dock = el('batchDock');
       if (dock) dock.hidden = !APP_FEATURES.recentBatches;
       const panel = el('batchPanel');
@@ -8966,5 +10497,14 @@ export function parseHash(raw) {
       setFeatures(patch) { APP_FEATURES = Object.assign({}, APP_FEATURES, patch || {}); return APP_FEATURES; },
       getFeatures() { return APP_FEATURES; },
       getData() { return DATA; },
+      // 数据导出（向导里用到的纯计算部分，供测试直接调用）
+      setExportConfig(c) { EXPORT_CFG = c || null; return EXPORT_CFG; },
+      exportCfg,
+      exportDefaultState,
+      parseExportIds,
+      exportTargets,
+      exportItemCols,
+      exportFieldCols,
+      buildExportPayload,
     };
   

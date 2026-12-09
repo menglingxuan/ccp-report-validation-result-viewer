@@ -144,3 +144,44 @@ test('UI：进度遮罩 DOM / 样式 / 文案（三语齐全、无死键）', ()
     assert.match(APP, new RegExp("t\\('" + k + "'\\)"), '文案键未被使用：' + k);
   });
 });
+
+// 统计进行中必须「什么都干不了」：遮罩只盖住弹窗内容区，✕ / 背景点击 / ESC / Tab /
+// 已握焦点的下拉与搜索框都还能绕过它，所以额外用 data-ho-busy 把整个弹窗锁住。
+test('UI：统计进行中锁定整个健康总览弹窗（✕ / 背景 / ESC / Tab / 筛选）', () => {
+  // ① 状态位：开始统计打上，结束（含失败）摘掉。
+  assert.match(APP, /function healthBusyMark\(on\) \{/, '应有统一的 busy 标记函数');
+  assert.match(APP, /if \(on\) back\.setAttribute\('data-ho-busy', '1'\);/, '开始统计要打上 busy 状态位');
+  assert.match(APP, /else back\.removeAttribute\('data-ho-busy'\);/, '结束统计要摘掉 busy 状态位');
+  assert.match(APP, /el\.hidden = false;\s*healthBusyMark\(true\);/, '显示遮罩的同时进入锁定');
+  const showStart = APP.indexOf('function healthProgressShow()');
+  const finishAt = APP.indexOf('function healthProgressFinish(run)');
+  const failAt = APP.indexOf('function healthProgressFail()');
+  assert.ok(showStart > 0 && finishAt > showStart, '缺少 healthProgressShow / healthProgressFinish');
+  const finishBody = APP.slice(finishAt, failAt);
+  const failBody = APP.slice(failAt, failAt + 600);
+  assert.match(finishBody, /healthBusyMark\(false\);/, '统计完成后解除锁定');
+  assert.match(failBody, /healthBusyMark\(false\);/, '统计失败也要解除锁定（否则窗口再也关不掉）');
+  // ✕ 视觉弱化 + 无障碍标记（点了也不关，就别装作能点）
+  assert.match(APP, /x\.setAttribute\('aria-disabled', on \? 'true' : 'false'\);/, '✕ 应有 aria-disabled');
+  assert.match(HTML, /\.modal-backdrop\[data-ho-busy="1"\] \.modal-close \{ opacity: \.35; cursor: default; \}/, '锁定时 ✕ 应弱化');
+
+  // ② 鼠标：✕ / 遮罩外背景点击都不关窗。
+  const openBody = APP.slice(APP.indexOf('async function openHealthOverview()'));
+  assert.match(openBody, /if \(e\.target === backdrop \|\| e\.target\.closest\('\.modal-close'\)\) \{\s*if \(backdrop\.hasAttribute\('data-ho-busy'\)\) return;/, '锁定时不应被 ✕ / 背景点击关掉');
+  // ③ 键盘：ESC 不关窗（全局 keydown 里在 closeModal() 之前拦），Tab 不出窗。
+  assert.match(APP, /if \(document\.querySelector\('\.modal-backdrop\[data-ho-busy="1"\]'\)\) return;/, 'ESC 在统计进行中不应关窗');
+  const escIdx = APP.indexOf("if (document.querySelector('.modal-backdrop[data-ho-busy=\"1\"]')) return;");
+  const closeIdx = APP.indexOf('if (document.querySelector(\'.modal-backdrop\')) { closeModal(); return; }');
+  assert.ok(escIdx > 0 && closeIdx > escIdx, 'ESC 的 busy 判断必须排在 closeModal() 之前');
+  assert.match(APP, /const onHoBusyKey = function \(e\) \{/, '应锁住 Tab 焦点');
+  assert.match(APP, /if \(e\.key !== 'Tab' \|\| !backdrop\.hasAttribute\('data-ho-busy'\)\) return;\s*e\.preventDefault\(\);/, '锁定时吞掉 Tab');
+  assert.match(APP, /document\.addEventListener\('keydown', onHoBusyKey, true\);/, 'Tab 锁要挂在 document 上（焦点丢失后事件不经过弹窗）');
+  assert.match(APP, /document\.removeEventListener\('keydown', onHoBusyKey, true\);/, '弹窗移除后要摘掉监听');
+
+  // ④ 已握焦点的控件：下拉改值 / 搜索框输入都不能在统计中途触发新一轮统计，且显示值要回滚。
+  assert.match(openBody, /backdrop\.addEventListener\('change', function \(e\) \{\s*\/\/[^\n]*\n\s*(?:\/\/[^\n]*\n\s*)*if \(backdrop\.hasAttribute\('data-ho-busy'\)\) \{/, '锁定时下拉改值应被忽略');
+  assert.match(openBody, /healthDate: HEALTH_DATE, healthChannel: HEALTH_CHANNEL, healthPlatform: HEALTH_PLATFORM/, '下拉回滚用当前已应用的筛选值');
+  assert.match(openBody, /backdrop\.addEventListener\('input', function \(e\) \{\s*\/\/[^\n]*\n\s*if \(backdrop\.hasAttribute\('data-ho-busy'\)\) \{/, '锁定时搜索框输入应被忽略');
+  assert.match(openBody, /if \(e\.target\.id === 'healthItemSearch'\) e\.target\.value = HEALTH_ITEM_SEARCH;/, '搜索框显示值要回滚到状态');
+});
+

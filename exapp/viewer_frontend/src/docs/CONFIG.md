@@ -48,8 +48,9 @@ REPORT_VIEWER_CONFIG=prod node server.js
 | `tenants` | 对象 | 租户配置（固定端口 / 数据根），见 §3.1 |
 | `urls` | 对象 | 数据 / 忽略规则 / 批次索引 / 扫描接口的路径 |
 | `ui` | 对象 | 界面默认项 |
-| `features` | 对象 | 24 个功能开关 |
+| `features` | 对象 | 25 个功能开关 |
 | `healthOptions` | 对象 | 健康总览「统计选项」的默认值（统计方式 / 结果布局 / 显示哪些过滤器），见 §10 |
+| `dataExport` | 对象 | 「数据导出」向导的默认值与可见性（格式 / 范围 / 列选择 / 输出目录 / 上限），见 §11 |
 | `limits` | 对象 | 分页与数量上限 |
 | `batches` | 对象 | 最近批次面板的行为配置 |
 | `columns` | 对象 | 默认列可见性 |
@@ -189,7 +190,7 @@ REPORT_VIEWER_CONFIG=prod node server.js
 | `batchDockSide` | `left` / `right` | `left` |
 | `progressBarStyle` | `status` / `uniform` | `status` |
 
-## 6. `features`（24 项，布尔）
+## 6. `features`（25 项，布尔）
 
 `warnings`（**警告相关整体开关**：顶栏「警告」统计卡 / 滚动迷你摘要里的警告项 / 「警告」页签 /
 侧栏状态筛选「存在警告」/ item 卡片的「N 未确认警告」与警告色进度条 / 字段行的琥珀警告圆点 /
@@ -217,7 +218,10 @@ localStorage（偏好 / 上次批次 / 置顶 / 忽略与收藏镜像）与 Inde
 `config.json` / dev / test 默认 `true`，**prod 默认 `false`**；未显式声明时按 `runType` 取默认：dev/test 开、prod 关）/
 `modalPrints`（字段详情页「相关打印信息」分区：渲染该字段关联的**完整日志行**（`item.logs` 中按 `channelId` + `sourceId` + `field` 匹配的行，
 标题后的三角图标可跳回「完整日志」定位高亮；原 `field.prints` 保留待用、不再读取）；关闭时整个分区不渲染，详见
-[`DATA_SCHEMA.md` §3 / §5](DATA_SCHEMA.md)）
+[`DATA_SCHEMA.md` §3 / §5](DATA_SCHEMA.md)）/
+`dataExport`（是否在顶栏显示「数据导出」按钮（健康总览右侧），点开为**三步向导**：
+导出选项 → 预览 → 执行。三条线全在**前端**算好（口径与界面统计一致），再由 `POST /api/export` 落盘；
+**所有配置文件均显式默认 `true`**；关闭时按钮不渲染，`/api/export` 仍可用但界面不提供入口。详见 [§11 `dataExport`](#11-dataexport)）
 
 ## 7. `limits`
 
@@ -328,3 +332,70 @@ localStorage（偏好 / 上次批次 / 置顶 / 忽略与收藏镜像）与 Inde
 - 未被统计选项开启的部分**不参与计算**（`healthComputePlan()`），关掉图表 / 分布 / 明细能省掉对应的工作量；已开启部分的数字与全量计算完全一致。
 - 该块省略时使用内置默认值（即上表），只写部分键时其余沿用默认值。
 - **各配置的差异**：`config.json` / `config-dev.json` / `config-test.json` 三项内容相同（`show` 不写 = 全部可见，统计方式默认 `fields`）；`config-prod.json` 则面向「按平台 Item Id 看结果」的场景：`mode` 默认 `platforms`、`itemsPlatform` 为 `true`（「Item 详细列表（平台）」默认启用且选项可见），同时把 `charts.failDist` 与 `dist` 置 `false`（失败分布图、错误·警告分布页签默认不启用），并用 `show` 把「过滤器」整组、`show.charts.failDist`、`show.dist` 置 `false`（这些在统计选项里不显示，用户改不了）——筛选行的日期 / 渠道 / 平台照旧可用，统计方式与平台明细仍可在选项里改。
+
+## 11. `dataExport`
+
+「数据导出」向导（顶栏健康总览右侧的「数据导出」按钮，由 `features.dataExport` 控制显隐）的默认值与可见性。
+向导固定三步：**导出选项 → 预览 → 执行**；所有行在前端按**与界面完全相同的口径**（`itemStatsPure` / `flatFields` / 已启用渠道）算好，
+再由 `POST /api/export` 写成文件，结果落在**服务端目录**（不弹浏览器保存对话框）。
+
+| 键 | 默认值 | 说明 |
+|---|---|---|
+| `defaultFormat` | `xlsx` | 默认格式：`xlsx` 单个工作簿（`Item 概览` + 每个 item 一个 sheet）/ `csv` 多文件（`items.csv` + 每个 item 一个字段明细文件） |
+| `formats.csv` / `.xlsx` | `true` | `false` = 不显示该格式选项 |
+| `defaultRange` | `batch` | 范围选项（向导里顺序为：侧栏筛选结果 / 当前批次 / 指定包含 / 指定排除）：`filtered` 侧栏筛选结果 / `batch` 当前批次全部 / `include` 只导出指定 id / `exclude` 排除指定 id |
+| `ranges.batch` / `.include` / `.exclude` / `.filtered` | `true` | `false` = 不显示该范围选项 |
+| `defaultMatchBy` | `itemId` | 包含 / 排除清单的匹配口径：`itemId`（`TradeId`）/ `platformItemId`（`PlatformOriTradeId`，一个 id 可命中多条 item，全部导出） |
+| `output.dir` | `""` | 输出目录，**相对数据根**（`tenant.dataRoot`）；留空用 `exports` |
+| `output.allowAbsolutePath` | **`true`**（本仓库四份配置均开启） | 为 `true` 时页面可以直接填任意**绝对目录**（如 `D:/exports/2026-12`）；设为 `false` 则只接受导出根下的相对子目录，绝对路径返回 403 |
+| `itemFields.<key>` | 见下 | item 级列开关，`false` = 不提供该列（向导里也不出现） |
+| `requiredItemColumns` | `["tradeId","reportChannel","result"]` | item 级**固定勾选、不可取消**的列（向导里复选框置灰，一定会导出） |
+| `defaultItemColumns` | `["tradeId","reportChannel","result","fieldTotal","fieldPassed","fieldFailed","passRate"]` | item 级列的**默认勾选**（固定列一定在内），用户上次的选择会覆盖它 |
+| `fieldLevel.enabled` | `true` | `false` = 隐藏整个「字段级导出」分区 |
+| `fieldLevel.columns.<key>` | 见下 | 字段级列开关，`false` = 不提供该列；**TradeId / 报告渠道两列总是附带** |
+| `fieldLevel.defaultColumns` | — | **已废弃**，改用 `requiredColumns` |
+| `fieldLevel.requiredColumns` | `["fieldName","eo","ao","result"]` | 固定勾选、**不可取消**的明细列（向导里置灰）；其余列（未转换值）由用户自行勾选 |
+| `limits.warnSheets` | `50` | Excel sheet 数超过该值时**提示改用 CSV**（只提示，不拦） |
+| `limits.maxSheets` | `500` | Excel sheet 数硬上限，超过时**禁止导出**（Excel 侧表现不可接受） |
+| `limits.maxRequestBytes` | `67108864` | `/api/export` 请求体上限（64 MB），超过返回 413。**只对导出生效**：其它写接口（`/api/ignore`、`/api/favorites`、`/api/batch`…）仍走通用的 256 KB 上限 |
+
+item 级列键（默认导出顺序即定义顺序，可在向导里拖拽调整）：`tradeId` / `counterpartyTradeId` / `platformOriTradeId` / `platform` / `productCategory`（产品类）/ `product` /
+`reportChannel` / `sourceChannel` / `result` / `fieldTotal` / `fieldPassed` / `fieldFailed` /
+`passRate` / `uncomparedCount`（默认 `false`）。
+错误消息数 / 警告消息数已从 item 级列里**彻底移除**（详情仍可在界面与字段明细里看）。
+默认只勾选固定三列 + 统计四列（见 `defaultItemColumns`），其余（对手方 / 平台 Item Id / 平台 / 产品类 / 产品 / 来源渠道 / 未比较数）不勾选但仍可选。
+
+字段级列键（默认顺序即定义顺序，可在向导里拖拽调整）：`tradeId`（**恒携带，默认第一列**，方便与 item 级结果 / 未来数据做关联）/ `reportChannel`（**恒携带**）/ `sourceChannel`（默不勾选）/ 
+`fieldName` / `eo` / `ao` / `eoUnconverted` / `aoUnconverted` / `result` / `userTags`（默不勾选，仍排最后一列）——
+`columns` 决定「能不能选」，`requiredColumns` 决定「哪些列固定导出、用户取消不掉」（当前为**字段名称 / 转换后的期望值 / 转换后的实际值 / 结果**四项）。
+注意 `userTags`（用户标签）是**字段级**属性（来自 `reportChannelDefs[].fieldDefs[].userTag`），只在字段明细里导出，不做 item 级聚合。
+
+要点：
+
+- **用户的上次选择优先**：格式 / item 列 / 字段级开关与列选择 / **列顺序** 记在 localStorage（键 `reportValidationExportPrefs.v2`，按租户作用域），
+  本配置只提供**默认值**；范围文本（包含 / 排除清单）刻意不记忆，字段名取舍也不记忆（每次打开全选）。「恢复」的办法是清偏好记忆。
+- **导出目录的额外限制**（`checkExportDirPolicy()`，预览里实时校验并把【开始导出】置灰，服务端 `POST /api/export` 再拦一道 400）：
+  ① 不能是**驱动器根目录**（`C:\`、`/`，`code: root`）；② 不能是**系统目录**（Windows：`%SystemRoot%` / `Program Files( x86)` / `ProgramData`；\*nix：`/etc` / `/usr` / `/bin` / `/var` …，`code: system`）；③ 必须是**空目录**（`code: notEmpty`）——
+  默认导出根（`output.dir` 解析出的目录）豁免第③条，否则多次导出到同一默认目录会被拦。
+- **路径安全**：`output.dir` 与文件名都做白名单校验——拒绝 `..`、绝对路径（除非 `allowAbsolutePath`）、
+  控制字符与 `<>:"|?*`，长度上限 120；不合法时直接 4xx，不做「静默改写」。
+- **预览页可临时改导出目录**：第二步左下角的「自定义导出目录」会作为 `dir` 字段随 `POST /api/export` 发送，
+  服务端走 `resolveExportDir(dir)`：**相对路径**解析为导出根下的子目录（`..` 越界仍拒绝）；**绝对路径**在 `allowAbsolutePath: true` 时
+  直接使用（目录不存在会自动创建），为 `false` 时 403。输入框留空则用 `output.dir` / 默认 `exports`。
+  目录不记入本地偏好（每次向导默认回到默认目录）。绝对路径导出后「在资源管理器中打开」可用——
+  `/api/reveal` 的白名单除批次根 / 导出根外，还会加入**本次进程里真实写过的目录**（`RECENT_EXPORT_DIRS`，上限 20 个）。
+  预览里的绝对路径来自只读接口 `GET /api/export/dir[?dir=<子目录>]`（返回 `root` / `dir` / `valid` / `reason` / `allowAbsolutePath`），
+  路径过长时界面自动换行。
+- **产物**：Excel 为单个 `<baseName>.xlsx`；CSV 为目录 `<baseName>/`，内含 `items.csv` 与 `fields_<itemId>.csv`（UTF-8 BOM + CRLF，Excel 直接可读）。
+- **不导出`说明`列**：字段级明细只给可比对内容（渠道 / 来源渠道 / 用户标签 / 字段 / EO / AO / 未转换值 / 结果）。
+- **字段级可选「哪些字段」**：候选字段名取自数据里的 `reportChannelDefs[].fieldDefs[].name`，
+  默认全部导出；左侧「待选字段」只列没选的字段（点一下即加入并从左边消失），右侧移除即不导该字段，未选任何字段时按「全部」处理。
+- **明细列用复选框**：`TradeId` / 报告渠道 恒携带；`字段名称` / `期望值` / `实际值` / `结果` 置灰不可取消（= `requiredColumns`）；
+  `来源渠道` / `用户标签` / `未转换的期望值` / `未转换的实际值` 默不勾选，可按需勾上。
+- **列顺序可拖拽**：Item 级列 chip 与明细列复选框都支持拖动重排，**导出产物（表头 / 明细列 / CSV 列）按调整后的顺序输出**；
+  顺序记在偏好里，配置后来新增的列会自动补到末尾（不会因为旧顺序而丢列）。
+- **字段列表高度可拖拽**：字段级卡片的下边框是拖动手柄，按住上下拖动同时改变「待选 / 已选」两个列表的可见高度
+  （90–380px，双击手柄复位到 150px），高度按 `pickH` 记在偏好里。
+- **切换导出范围时底部自动对齐**：左栏内容变高（如「指定包含 / 指定排除」多出 id 面板）时，右栏字段级卡片会
+  自动补高（`pickFit`，上限 900px）把卡片底部对到左栏底部；补高不持久化，只在切换范围 / 打开向导 / 开关字段级 / 回到第一步时重算（只调高，不压缩用户设定的高度）。
+- 该块省略时全部用上表默认值；四个配置文件目前都显式写入同一份默认值。

@@ -1,5 +1,7 @@
 {
-  "compatibleApiVersions": [4],
+  "compatibleApiVersions": [
+    4
+  ],
   "server": {
     "host": "127.0.0.1",
     "port": 8123,
@@ -47,6 +49,7 @@
     "sidebarSearch": true,
     "compare": true,
     "healthOverview": true,
+    "dataExport": true,
     "globalSearch": true,
     "keyboardShortcuts": true,
     "modalPrints": true,
@@ -77,6 +80,77 @@
       "platform": true,
       "category": false,
       "product": false
+    }
+  },
+  "dataExport": {
+    "defaultFormat": "xlsx",
+    "formats": {
+      "csv": true,
+      "xlsx": true
+    },
+    "defaultRange": "batch",
+    "ranges": {
+      "batch": true,
+      "include": true,
+      "exclude": true,
+      "filtered": true
+    },
+    "defaultMatchBy": "itemId",
+    "output": {
+      "dir": "",
+      "allowAbsolutePath": true
+    },
+    "requiredItemColumns": [
+      "tradeId",
+      "reportChannel",
+      "result"
+    ],
+    "defaultItemColumns": [
+      "tradeId",
+      "reportChannel",
+      "result",
+      "fieldTotal",
+      "fieldPassed",
+      "fieldFailed",
+      "passRate"
+    ],
+    "itemFields": {
+      "tradeId": true,
+      "counterpartyTradeId": true,
+      "platformOriTradeId": true,
+      "platform": true,
+      "productCategory": true,
+      "product": true,
+      "reportChannel": true,
+      "sourceChannel": true,
+      "result": true,
+      "fieldTotal": true,
+      "fieldPassed": true,
+      "fieldFailed": true,
+      "passRate": true,
+      "uncomparedCount": false
+    },
+    "fieldLevel": {
+      "enabled": true,
+      "requiredColumns": [
+        "fieldName",
+        "eo",
+        "ao",
+        "result"
+      ],
+      "columns": {
+        "fieldName": true,
+        "eo": true,
+        "ao": true,
+        "eoUnconverted": true,
+        "aoUnconverted": true,
+        "result": true
+      }
+    },
+    "limits": {
+      "warnSheets": 50,
+      "maxSheets": 500,
+      "maxRequestBytes": 67108864
     }
   },
   "limits": {
@@ -120,13 +194,41 @@
       "remarks": false
     },
     "labels": {
-      "aoEl": { "zh-CN": "表达式 (CMP-R)", "zh-HK": "表達式 (CMP-R)", "en": "Expression (CMP-R)" },
-      "eoEl": { "zh-CN": "表达式 (CMP-L)", "zh-HK": "表達式 (CMP-L)", "en": "Expression (CMP-L)" },
-      "eoCvtEl": { "zh-CN": "表达式 (CVT-L)", "zh-HK": "表達式 (CVT-L)", "en": "Expression (CVT-L)" },
-      "aoCvtEl": { "zh-CN": "表达式 (CVT-R)", "zh-HK": "表達式 (CVT-R)", "en": "Expression (CVT-R)" },
-      "vdtEl": { "zh-CN": "表达式 (VDT)", "zh-HK": "表達式 (VDT)", "en": "Expression (VDT)" },
-      "eoUnconverted": { "zh-CN": "期望值 (EO-U)", "zh-HK": "期望值 (EO-U)", "en": "Expected (EO-U)" },
-      "aoUnconverted": { "zh-CN": "期望值 (AO-U)", "zh-HK": "期望值 (AO-U)", "en": "Expected (AO-U)" }
+      "aoEl": {
+        "zh-CN": "表达式 (CMP-R)",
+        "zh-HK": "表達式 (CMP-R)",
+        "en": "Expression (CMP-R)"
+      },
+      "eoEl": {
+        "zh-CN": "表达式 (CMP-L)",
+        "zh-HK": "表達式 (CMP-L)",
+        "en": "Expression (CMP-L)"
+      },
+      "eoCvtEl": {
+        "zh-CN": "表达式 (CVT-L)",
+        "zh-HK": "表達式 (CVT-L)",
+        "en": "Expression (CVT-L)"
+      },
+      "aoCvtEl": {
+        "zh-CN": "表达式 (CVT-R)",
+        "zh-HK": "表達式 (CVT-R)",
+        "en": "Expression (CVT-R)"
+      },
+      "vdtEl": {
+        "zh-CN": "表达式 (VDT)",
+        "zh-HK": "表達式 (VDT)",
+        "en": "Expression (VDT)"
+      },
+      "eoUnconverted": {
+        "zh-CN": "期望值 (EO-U)",
+        "zh-HK": "期望值 (EO-U)",
+        "en": "Expected (EO-U)"
+      },
+      "aoUnconverted": {
+        "zh-CN": "期望值 (AO-U)",
+        "zh-HK": "期望值 (AO-U)",
+        "en": "Expected (AO-U)"
+      }
     },
     "selector": {
       "aoEl": true,
@@ -141,30 +243,114 @@
     },
     "tag": false,
     "widths": {
-      "channel": { "def": 110, "min": 80, "max": 280, "resizable": false },
-      "source": { "def": 110, "min": 80, "max": 280, "resizable": false },
-      "field": { "def": 150, "min": 80, "max": 420 },
-      "userTag": { "def": 110, "min": 80, "max": 280, "resizable": false },
-      "eoEl": { "def": 200, "min": 120, "max": 600 },
-      "aoEl": { "def": 200, "min": 120, "max": 600 },
-      "eoCvtEl": { "def": 200, "min": 120, "max": 600 },
-      "aoCvtEl": { "def": 200, "min": 120, "max": 600 },
-      "vdtEl": { "def": 200, "min": 120, "max": 600 },
-      "type": { "def": 110, "min": 80, "max": 240, "resizable": false },
-      "ctxs": { "def": 260, "min": 140, "max": 560 },
-      "eoUnconverted": { "def": 200, "min": 120, "max": 600 },
-      "eo": { "def": 240, "min": 120, "max": 600 },
-      "aoUnconverted": { "def": 200, "min": 120, "max": 600 },
-      "ao": { "def": 240, "min": 120, "max": 600 },
-      "result": { "def": 100, "min": 80, "max": 240 },
-      "remarks": { "def": 200, "min": 120, "max": 600 }
+      "channel": {
+        "def": 110,
+        "min": 80,
+        "max": 280,
+        "resizable": false
+      },
+      "source": {
+        "def": 110,
+        "min": 80,
+        "max": 280,
+        "resizable": false
+      },
+      "field": {
+        "def": 150,
+        "min": 80,
+        "max": 420
+      },
+      "userTag": {
+        "def": 110,
+        "min": 80,
+        "max": 280,
+        "resizable": false
+      },
+      "eoEl": {
+        "def": 200,
+        "min": 120,
+        "max": 600
+      },
+      "aoEl": {
+        "def": 200,
+        "min": 120,
+        "max": 600
+      },
+      "eoCvtEl": {
+        "def": 200,
+        "min": 120,
+        "max": 600
+      },
+      "aoCvtEl": {
+        "def": 200,
+        "min": 120,
+        "max": 600
+      },
+      "vdtEl": {
+        "def": 200,
+        "min": 120,
+        "max": 600
+      },
+      "type": {
+        "def": 110,
+        "min": 80,
+        "max": 240,
+        "resizable": false
+      },
+      "ctxs": {
+        "def": 260,
+        "min": 140,
+        "max": 560
+      },
+      "eoUnconverted": {
+        "def": 200,
+        "min": 120,
+        "max": 600
+      },
+      "eo": {
+        "def": 240,
+        "min": 120,
+        "max": 600
+      },
+      "aoUnconverted": {
+        "def": 200,
+        "min": 120,
+        "max": 600
+      },
+      "ao": {
+        "def": 240,
+        "min": 120,
+        "max": 600
+      },
+      "result": {
+        "def": 100,
+        "min": 80,
+        "max": 240
+      },
+      "remarks": {
+        "def": 200,
+        "min": 120,
+        "max": 600
+      }
     },
     "userTag": {
       "raw": false,
       "labels": {
-        "contextAssertion": { "zh-CN": "上下文断言", "zh-HK": "上下文斷言", "en": "Context Assertion" },
-        "productAssertion": { "zh-CN": "产品断言", "zh-HK": "產品斷言", "en": "Product Assertion" },
-        "platformAssertion": { "zh-CN": "平台断言", "zh-HK": "平台斷言", "en": "Platform Assertion" }
+        "contextAssertion": {
+          "zh-CN": "上下文断言",
+          "zh-HK": "上下文斷言",
+          "en": "Context Assertion"
+        },
+        "productAssertion": {
+          "zh-CN": "产品断言",
+          "zh-HK": "產品斷言",
+          "en": "Product Assertion"
+        },
+        "platformAssertion": {
+          "zh-CN": "平台断言",
+          "zh-HK": "平台斷言",
+          "en": "Platform Assertion"
+        }
       }
     }
   }

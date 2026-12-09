@@ -9,30 +9,66 @@
       "type": "object",
       "description": "HTTP 服务配置（仅服务端使用）。",
       "properties": {
-        "host": { "type": "string", "default": "127.0.0.1" },
-        "port": { "type": "number", "default": 8123 },
-        "webRoot": { "type": "string", "default": "public" }
+        "host": {
+          "type": "string",
+          "default": "127.0.0.1"
+        },
+        "port": {
+          "type": "number",
+          "default": 8123
+        },
+        "webRoot": {
+          "type": "string",
+          "default": "public"
+        }
       }
     },
     "scan": {
       "type": "object",
       "description": "批次扫描配置（服务端使用；basedir/out 相对租户数据根解析）。",
       "properties": {
-        "basedir": { "type": "string", "default": "batches" },
-        "out": { "type": "string", "default": "batches-index.json" },
-        "ignore": { "type": "array", "items": { "type": "string" }, "default": [] },
-        "env": { "type": ["string", "null"], "default": null }
+        "basedir": {
+          "type": "string",
+          "default": "batches"
+        },
+        "out": {
+          "type": "string",
+          "default": "batches-index.json"
+        },
+        "ignore": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "env": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
       }
     },
     "compatibleApiVersions": {
       "type": "array",
-      "items": { "type": "integer", "minimum": 1 },
+      "items": {
+        "type": "integer",
+        "minimum": 1
+      },
       "description": "可加载的 API（数据契约）版本白名单：批次元数据的 formatVersion 必须在其中，否则视为版本不兼容。会去重升序，并自动包含生成器写出的当前版本。扫描、启动校验与 `lib/validate.js` 的版本闸门也读这一项（缺省才回退代码常量）；改此项需重启服务。与公开的 HTTP 接口无关。",
-      "default": [4]
+      "default": [
+        4
+      ]
     },
     "runType": {
       "type": "string",
-      "enum": ["dev", "test", "prod"],
+      "enum": [
+        "dev",
+        "test",
+        "prod"
+      ],
       "description": "运行环境。dev/test：features 未显式配置的项默认 true（全量展示）；prod：默认 false（按需开启）。",
       "default": "dev"
     },
@@ -47,8 +83,14 @@
       "additionalProperties": {
         "type": "object",
         "properties": {
-          "port": { "type": "number", "description": "该租户的固定监听端口（0 表示随机端口）。" },
-          "dataRoot": { "type": "string", "description": "该租户的数据根目录（批次/索引/收藏夹）。" }
+          "port": {
+            "type": "number",
+            "description": "该租户的固定监听端口（0 表示随机端口）。"
+          },
+          "dataRoot": {
+            "type": "string",
+            "description": "该租户的数据根目录（批次/索引/收藏夹）。"
+          }
         }
       },
       "default": {}
@@ -57,13 +99,41 @@
       "type": "object",
       "description": "数据/忽略规则文件的相对路径（与 HTML 同目录）。",
       "properties": {
-        "data": { "type": "string", "description": "主数据文件（单文件或多文件清单）的相对路径。", "default": "report-validation-data.json" },
-        "defaultData": { "type": "string", "description": "默认模板数据文件的相对路径（可选；不配置时即用 data）。", "default": "" },
-        "defaultDataMode": { "type": "string", "description": "默认数据源：init（空数据集）/ default（默认模板数据）/ 某个批次名。", "default": "default" },
-        "help": { "type": "string", "description": "docker 帮助文档内容文件。", "default": "batch-help.json" },
-        "ignore": { "type": "string", "description": "忽略配置 JSON 的相对路径。", "default": "ignore-config-by-platform.json" },
-        "batches": { "type": "string", "description": "批次索引 JSON（最近批次面板数据源）的相对路径。", "default": "batches-index.json" },
-        "scan": { "type": "string", "description": "批次自动扫描 HTTP 接口地址（可选；不配置则跳过扫描接口，直接重新读取索引）。", "default": "/scan" }
+        "data": {
+          "type": "string",
+          "description": "主数据文件（单文件或多文件清单）的相对路径。",
+          "default": "report-validation-data.json"
+        },
+        "defaultData": {
+          "type": "string",
+          "description": "默认模板数据文件的相对路径（可选；不配置时即用 data）。",
+          "default": ""
+        },
+        "defaultDataMode": {
+          "type": "string",
+          "description": "默认数据源：init（空数据集）/ default（默认模板数据）/ 某个批次名。",
+          "default": "default"
+        },
+        "help": {
+          "type": "string",
+          "description": "docker 帮助文档内容文件。",
+          "default": "batch-help.json"
+        },
+        "ignore": {
+          "type": "string",
+          "description": "忽略配置 JSON 的相对路径。",
+          "default": "ignore-config-by-platform.json"
+        },
+        "batches": {
+          "type": "string",
+          "description": "批次索引 JSON（最近批次面板数据源）的相对路径。",
+          "default": "batches-index.json"
+        },
+        "scan": {
+          "type": "string",
+          "description": "批次自动扫描 HTTP 接口地址（可选；不配置则跳过扫描接口，直接重新读取索引）。",
+          "default": "/scan"
+        }
       }
     },
     "ui": {
@@ -72,19 +142,39 @@
       "properties": {
         "lang": {
           "type": "string",
-          "enum": ["zh-CN", "zh-HK", "en"],
+          "enum": [
+            "zh-CN",
+            "zh-HK",
+            "en"
+          ],
           "description": "默认语言：zh-CN 简体中文 / zh-HK 繁體中文（香港）/ en English。",
           "default": "zh-CN"
         },
         "theme": {
           "type": "string",
-          "enum": ["light", "dark", "warm", "forest", "midnight", "ocean", "graphite", "violet", "sunset", "neon", "aurora"],
+          "enum": [
+            "light",
+            "dark",
+            "warm",
+            "forest",
+            "midnight",
+            "ocean",
+            "graphite",
+            "violet",
+            "sunset",
+            "neon",
+            "aurora"
+          ],
           "description": "默认主题配色。",
           "default": "light"
         },
         "sidebarMode": {
           "type": "string",
-          "enum": ["combined", "lazy", "pagination"],
+          "enum": [
+            "combined",
+            "lazy",
+            "pagination"
+          ],
           "description": "侧栏 item 列表加载方式：combined 虚拟滚动（一体滚动）/ lazy 懒加载 / pagination 分页。",
           "default": "combined"
         },
@@ -95,20 +185,34 @@
           "default": 280
         },
         "reportCatDefault": {
-          "type": ["string", "null"],
-          "enum": [null, "charts", "files", "note"],
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            null,
+            "charts",
+            "files",
+            "note"
+          ],
           "description": "报告信息默认展开的分类：null 收起 / charts 统计图表 / files 输入配置文件 / note 任务说明。",
           "default": null
         },
         "batchDockSide": {
           "type": "string",
-          "enum": ["left", "right"],
+          "enum": [
+            "left",
+            "right"
+          ],
           "description": "最近批次 dock 停靠与面板呼出方向：left 左侧 / right 右侧。",
           "default": "left"
         },
         "progressBarStyle": {
           "type": "string",
-          "enum": ["status", "uniform"],
+          "enum": [
+            "status",
+            "uniform"
+          ],
           "description": "左侧 item 列表卡片进度条样式：status 按状态着色（通过绿、有警告且无失败黄）/ uniform 统一绿色。",
           "default": "status"
         }
@@ -116,65 +220,186 @@
     },
     "features": {
       "type": "object",
-      "description": "功能开关（23 项，布尔）。含义详见 CONFIG.md。未显式配置时按 runType 取默认。",
+      "description": "功能开关（25 项，布尔）。含义详见 CONFIG.md。未显式配置时按 runType 取默认。",
       "properties": {
-        "warnings": { "type": "boolean" },
-        "healthDist": { "type": "boolean" },
-        "uncomparedXpath": { "type": "boolean" },
-        "uncomparedItems": { "type": "boolean" },
-        "uncomparedCsv": { "type": "boolean" },
-        "logs": { "type": "boolean" },
-        "conversionRule": { "type": "boolean" },
-        "validationRule": { "type": "boolean" },
-        "excelMapping": { "type": "boolean" },
-        "sourceFilter": { "type": "boolean" },
-        "modalRules": { "type": "boolean" },
-        "columnHover": { "type": "boolean" },
-        "sidebarSearch": { "type": "boolean" },
-        "compare": { "type": "boolean" },
-        "healthOverview": { "type": "boolean" },
-        "globalSearch": { "type": "boolean" },
-        "keyboardShortcuts": { "type": "boolean" },
-        "modalPrints": { "type": "boolean" },
-        "recentBatches": { "type": "boolean", "description": "是否启用「最近批次」左侧 dock + 面板。" },
-          "batchHelp": { "type": "boolean", "description": "是否显示 docker 帮助图标入口。" },
-          "revealPath": { "type": "boolean", "description": "批次详情「批次目录」是否支持双击在系统文件管理器中打开（需服务端开启，dev/test 默认 true、prod 默认 false）。" },
-          "descriptionEx": { "type": "boolean", "description": "是否在「任务说明」末尾渲染 batch-meta.json 的 descriptionEx 扩展内容（只读，懒加载）。所有配置文件默认 true。" },
-          "clearLocalCache": { "type": "boolean", "description": "是否在顶栏帮助按钮旁显示「清除偏好记忆」按钮（直接清除当前作用域内的 localStorage 偏好记忆 / 上次批次 / 置顶 / 忽略与收藏镜像，以及 IndexedDB 数据缓存；服务器端数据不受影响）。dev/test/config.json 默认 true，prod 默认 false。" },
-          "homeButton": { "type": "boolean", "description": "是否在顶栏帮助按钮旁显示「主页」按钮（回到站点根并重新加载，不带查询参数与深链接）。dev/test/config.json 默认 true，prod 默认 false。" }
+        "warnings": {
+          "type": "boolean"
+        },
+        "healthDist": {
+          "type": "boolean"
+        },
+        "uncomparedXpath": {
+          "type": "boolean"
+        },
+        "uncomparedItems": {
+          "type": "boolean"
+        },
+        "uncomparedCsv": {
+          "type": "boolean"
+        },
+        "logs": {
+          "type": "boolean"
+        },
+        "conversionRule": {
+          "type": "boolean"
+        },
+        "validationRule": {
+          "type": "boolean"
+        },
+        "excelMapping": {
+          "type": "boolean"
+        },
+        "sourceFilter": {
+          "type": "boolean"
+        },
+        "modalRules": {
+          "type": "boolean"
+        },
+        "columnHover": {
+          "type": "boolean"
+        },
+        "sidebarSearch": {
+          "type": "boolean"
+        },
+        "compare": {
+          "type": "boolean"
+        },
+        "healthOverview": {
+          "type": "boolean"
+        },
+        "dataExport": {
+          "type": "boolean",
+          "description": "是否在顶栏显示「数据导出」按钮（打开三步导出向导）。所有配置文件默认 true。"
+        },
+        "globalSearch": {
+          "type": "boolean"
+        },
+        "keyboardShortcuts": {
+          "type": "boolean"
+        },
+        "modalPrints": {
+          "type": "boolean"
+        },
+        "recentBatches": {
+          "type": "boolean",
+          "description": "是否启用「最近批次」左侧 dock + 面板。"
+        },
+        "batchHelp": {
+          "type": "boolean",
+          "description": "是否显示 docker 帮助图标入口。"
+        },
+        "revealPath": {
+          "type": "boolean",
+          "description": "批次详情「批次目录」是否支持双击在系统文件管理器中打开（需服务端开启，dev/test 默认 true、prod 默认 false）。"
+        },
+        "descriptionEx": {
+          "type": "boolean",
+          "description": "是否在「任务说明」末尾渲染 batch-meta.json 的 descriptionEx 扩展内容（只读，懒加载）。所有配置文件默认 true。"
+        },
+        "clearLocalCache": {
+          "type": "boolean",
+          "description": "是否在顶栏帮助按钮旁显示「清除偏好记忆」按钮（直接清除当前作用域内的 localStorage 偏好记忆 / 上次批次 / 置顶 / 忽略与收藏镜像，以及 IndexedDB 数据缓存；服务器端数据不受影响）。dev/test/config.json 默认 true，prod 默认 false。"
+        },
+        "homeButton": {
+          "type": "boolean",
+          "description": "是否在顶栏帮助按钮旁显示「主页」按钮（回到站点根并重新加载，不带查询参数与深链接）。dev/test/config.json 默认 true，prod 默认 false。"
+        }
       }
     },
     "healthOptions": {
       "type": "object",
       "description": "健康总览「统计选项」的默认值（用户点「应用」后的选择存在 localStorage，优先于本配置；「恢复默认」回到本配置）。",
       "properties": {
-        "mode": { "type": "string", "enum": ["fields", "items", "platforms"], "description": "默认统计方式：fields 逐字段 / items 逐 Item ID / platforms 按平台 Trade ID 合并（同一平台 Trade ID 的多个 item 算一个统计单元，组内任一字段失败即该组失败）。", "default": "fields" },
-        "cards": { "type": "boolean", "description": "是否显示摘要卡片。", "default": true },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "fields",
+            "items",
+            "platforms"
+          ],
+          "description": "默认统计方式：fields 逐字段 / items 逐 Item ID / platforms 按平台 Trade ID 合并（同一平台 Trade ID 的多个 item 算一个统计单元，组内任一字段失败即该组失败）。",
+          "default": "fields"
+        },
+        "cards": {
+          "type": "boolean",
+          "description": "是否显示摘要卡片。",
+          "default": true
+        },
         "charts": {
           "type": "object",
           "description": "六张图表的默认显隐（整体 / 渠道 / 失败分布 / 产品分类 / 产品 / 平台）。",
           "properties": {
-            "overall": { "type": "boolean", "default": true },
-            "channel": { "type": "boolean", "default": true },
-            "failDist": { "type": "boolean", "default": true },
-            "productCat": { "type": "boolean", "default": true },
-            "product": { "type": "boolean", "default": true },
-            "platform": { "type": "boolean", "default": true }
+            "overall": {
+              "type": "boolean",
+              "default": true
+            },
+            "channel": {
+              "type": "boolean",
+              "default": true
+            },
+            "failDist": {
+              "type": "boolean",
+              "default": true
+            },
+            "productCat": {
+              "type": "boolean",
+              "default": true
+            },
+            "product": {
+              "type": "boolean",
+              "default": true
+            },
+            "platform": {
+              "type": "boolean",
+              "default": true
+            }
           },
           "additionalProperties": false
         },
-        "dist": { "type": "boolean", "description": "是否显示「错误·警告分布」页签。", "default": true },
-        "items": { "type": "boolean", "description": "是否显示下层「Item 详细列表」。", "default": true },
-        "itemsPlatform": { "type": "boolean", "description": "是否显示「Item 详细列表（平台）」（按平台 Trade ID 合并统计：同一平台 Trade ID 的多个 item 合成一行）。旧键名 items2 仍可识别，但新配置应使用 itemsPlatform。", "default": true },
+        "dist": {
+          "type": "boolean",
+          "description": "是否显示「错误·警告分布」页签。",
+          "default": true
+        },
+        "items": {
+          "type": "boolean",
+          "description": "是否显示下层「Item 详细列表」。",
+          "default": true
+        },
+        "itemsPlatform": {
+          "type": "boolean",
+          "description": "是否显示「Item 详细列表（平台）」（按平台 Trade ID 合并统计：同一平台 Trade ID 的多个 item 合成一行）。旧键名 items2 仍可识别，但新配置应使用 itemsPlatform。",
+          "default": true
+        },
         "filters": {
           "type": "object",
           "description": "健康总览筛选行显示哪些下拉（未启用 = 不显示，也不参与统计，按「全部」处理）。",
           "properties": {
-            "date": { "type": "boolean", "description": "报告日期。", "default": true },
-            "channel": { "type": "boolean", "description": "报告渠道。", "default": true },
-            "platform": { "type": "boolean", "description": "平台。", "default": true },
-            "category": { "type": "boolean", "description": "产品分类。", "default": false },
-            "product": { "type": "boolean", "description": "产品。", "default": false }
+            "date": {
+              "type": "boolean",
+              "description": "报告日期。",
+              "default": true
+            },
+            "channel": {
+              "type": "boolean",
+              "description": "报告渠道。",
+              "default": true
+            },
+            "platform": {
+              "type": "boolean",
+              "description": "平台。",
+              "default": true
+            },
+            "category": {
+              "type": "boolean",
+              "description": "产品分类。",
+              "default": false
+            },
+            "product": {
+              "type": "boolean",
+              "description": "产品。",
+              "default": false
+            }
           },
           "additionalProperties": false
         },
@@ -182,33 +407,86 @@
           "type": "object",
           "description": "统计选项窗口里哪些项对用户可见（结构与上面的选项一一对应；省略 = 全部可见）。隐藏的项仍按配置值生效（相当于管理员锁定），整组都不可见时整组连同标题不渲染；全部不可见时连「统计选项」按钮也不显示。",
           "properties": {
-            "mode": { "type": "boolean", "description": "统计方式分组。", "default": true },
-            "cards": { "type": "boolean", "description": "摘要卡片。", "default": true },
+            "mode": {
+              "type": "boolean",
+              "description": "统计方式分组。",
+              "default": true
+            },
+            "cards": {
+              "type": "boolean",
+              "description": "摘要卡片。",
+              "default": true
+            },
             "charts": {
               "type": "object",
               "description": "六张图表逐张可见性。",
               "properties": {
-                "overall": { "type": "boolean", "default": true },
-                "channel": { "type": "boolean", "default": true },
-                "failDist": { "type": "boolean", "default": true },
-                "productCat": { "type": "boolean", "default": true },
-                "product": { "type": "boolean", "default": true },
-                "platform": { "type": "boolean", "default": true }
+                "overall": {
+                  "type": "boolean",
+                  "default": true
+                },
+                "channel": {
+                  "type": "boolean",
+                  "default": true
+                },
+                "failDist": {
+                  "type": "boolean",
+                  "default": true
+                },
+                "productCat": {
+                  "type": "boolean",
+                  "default": true
+                },
+                "product": {
+                  "type": "boolean",
+                  "default": true
+                },
+                "platform": {
+                  "type": "boolean",
+                  "default": true
+                }
               },
               "additionalProperties": false
             },
-            "dist": { "type": "boolean", "description": "错误·警告分布。", "default": true },
-            "items": { "type": "boolean", "description": "Item 详细列表。", "default": true },
-            "itemsPlatform": { "type": "boolean", "description": "Item 详细列表（平台）（按平台 Trade ID 合并）。", "default": true },
+            "dist": {
+              "type": "boolean",
+              "description": "错误·警告分布。",
+              "default": true
+            },
+            "items": {
+              "type": "boolean",
+              "description": "Item 详细列表。",
+              "default": true
+            },
+            "itemsPlatform": {
+              "type": "boolean",
+              "description": "Item 详细列表（平台）（按平台 Trade ID 合并）。",
+              "default": true
+            },
             "filters": {
               "type": "object",
               "description": "五个过滤器开关的可见性。",
               "properties": {
-                "date": { "type": "boolean", "default": true },
-                "channel": { "type": "boolean", "default": true },
-                "platform": { "type": "boolean", "default": true },
-                "category": { "type": "boolean", "default": true },
-                "product": { "type": "boolean", "default": true }
+                "date": {
+                  "type": "boolean",
+                  "default": true
+                },
+                "channel": {
+                  "type": "boolean",
+                  "default": true
+                },
+                "platform": {
+                  "type": "boolean",
+                  "default": true
+                },
+                "category": {
+                  "type": "boolean",
+                  "default": true
+                },
+                "product": {
+                  "type": "boolean",
+                  "default": true
+                }
               },
               "additionalProperties": false
             }
@@ -217,38 +495,319 @@
         }
       }
     },
+    "dataExport": {
+      "type": "object",
+      "description": "「数据导出」向导的默认值与可见性。用户上次选择的格式 / 列选择存于 localStorage（优先于本配置）；导出文件写到服务端目录，不弹保存对话框。",
+      "properties": {
+        "defaultFormat": {
+          "type": "string",
+          "enum": [
+            "xlsx",
+            "csv"
+          ],
+          "description": "默认导出格式：xlsx 单个工作簿（Item 概览 + 每个 item 一个 sheet）/ csv 多文件（items.csv + 每个 item 一个字段明细文件）。",
+          "default": "xlsx"
+        },
+        "formats": {
+          "type": "object",
+          "description": "可选格式开关（false 即不显示该选项）。",
+          "properties": {
+            "csv": {
+              "type": "boolean",
+              "default": true
+            },
+            "xlsx": {
+              "type": "boolean",
+              "default": true
+            }
+          },
+          "additionalProperties": false
+        },
+        "defaultRange": {
+          "type": "string",
+          "enum": [
+            "batch",
+            "include",
+            "exclude",
+            "filtered"
+          ],
+          "description": "默认导出范围：filtered 侧栏筛选结果 / batch 当前批次全部 / include 只导出指定 id / exclude 排除指定 id。",
+          "default": "batch"
+        },
+        "ranges": {
+          "type": "object",
+          "description": "可选范围开关（false 即不显示该选项）。",
+          "properties": {
+            "batch": {
+              "type": "boolean",
+              "default": true
+            },
+            "include": {
+              "type": "boolean",
+              "default": true
+            },
+            "exclude": {
+              "type": "boolean",
+              "default": true
+            },
+            "filtered": {
+              "type": "boolean",
+              "default": true
+            }
+          },
+          "additionalProperties": false
+        },
+        "defaultMatchBy": {
+          "type": "string",
+          "enum": [
+            "itemId",
+            "platformItemId"
+          ],
+          "description": "包含 / 排除清单的默认匹配口径：itemId 按 TradeId / platformItemId 按平台 Item Id（一个 id 可能命中多条 item）。",
+          "default": "itemId"
+        },
+        "output": {
+          "type": "object",
+          "description": "输出目录。dir 为相对数据根（tenant.dataRoot）的路径，留空则用 exports；allowAbsolutePath 为 true 时才接受绝对路径。",
+          "properties": {
+            "dir": {
+              "type": "string",
+              "default": ""
+            },
+            "allowAbsolutePath": {
+              "type": "boolean",
+              "default": false
+            }
+          },
+          "additionalProperties": false
+        },
+        "requiredItemColumns": {
+          "type": "array",
+          "description": "item 级「固定勾选、不可取消」的列（向导里复选框置灰、一定会导出）。",
+          "items": {
+            "type": "string",
+            "enum": [
+              "tradeId",
+              "counterpartyTradeId",
+              "platformOriTradeId",
+              "platform",
+              "productCategory",
+              "product",
+              "reportChannel",
+              "sourceChannel",
+              "result",
+              "fieldTotal",
+              "fieldPassed",
+              "fieldFailed",
+              "passRate",
+              "uncomparedCount"
+            ]
+          },
+          "default": [
+            "tradeId",
+            "reportChannel",
+            "result"
+          ]
+        },
+        "defaultItemColumns": {
+          "type": "array",
+          "description": "item 级列的默认勾选（requiredItemColumns 一定在内）；用户上次的选择会覆盖这里的默认值。",
+          "items": {
+            "type": "string",
+            "enum": [
+              "tradeId",
+              "counterpartyTradeId",
+              "platformOriTradeId",
+              "platform",
+              "productCategory",
+              "product",
+              "reportChannel",
+              "sourceChannel",
+              "result",
+              "fieldTotal",
+              "fieldPassed",
+              "fieldFailed",
+              "passRate",
+              "uncomparedCount"
+            ]
+          },
+          "default": [
+            "tradeId",
+            "reportChannel",
+            "result",
+            "fieldTotal",
+            "fieldPassed",
+            "fieldFailed",
+            "passRate"
+          ]
+        },
+        "itemFields": {
+          "type": "object",
+          "description": "item 级列开关（false = 不提供该列）。键：tradeId / counterpartyTradeId / platformOriTradeId / platform / productCategory / product / reportChannel / sourceChannel / result / fieldTotal / fieldPassed / fieldFailed / passRate / uncomparedCount。",
+          "additionalProperties": {
+            "type": "boolean"
+          }
+        },
+        "fieldLevel": {
+          "type": "object",
+          "description": "字段级导出（每个 item 一份字段明细）。",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "false 则隐藏「字段级导出」整块。",
+              "default": true
+            },
+            "columns": {
+              "type": "object",
+              "description": "字段级列开关（false = 不提供该列）。键：fieldName / eo / ao / eoUnconverted / aoUnconverted / result。报告渠道 / 来源渠道 / 用户标签三列总是附带（且固定排在明细最前）。",
+              "additionalProperties": {
+                "type": "boolean"
+              }
+            },
+            "requiredColumns": {
+              "type": "array",
+              "description": "固定勾选、不可取消的明细列（向导里置灰）。其余列（未转换值等）由用户自行勾选。",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "fieldName",
+                  "eo",
+                  "ao",
+                  "eoUnconverted",
+                  "aoUnconverted",
+                  "result"
+                ]
+              },
+              "default": [
+                "fieldName",
+                "eo",
+                "ao",
+                "result"
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        "limits": {
+          "type": "object",
+          "description": "Excel sheet 数与请求体上限。warnSheets 为「提示改用 CSV」的阈值，maxSheets 为硬上限（超过则禁止导出）。",
+          "properties": {
+            "warnSheets": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 50
+            },
+            "maxSheets": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 500
+            },
+            "maxRequestBytes": {
+              "type": "integer",
+              "minimum": 1048576,
+              "default": 67108864
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
     "batches": {
       "type": "object",
       "description": "最近批次面板的行为配置。",
       "properties": {
-        "recentCount": { "type": "integer", "minimum": 1, "description": "dock 中显示的最近批次数量。", "default": 5 },
-        "pageSize": { "type": "integer", "minimum": 1, "description": "批次面板列表每页条数。", "default": 8 },
+        "recentCount": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "dock 中显示的最近批次数量。",
+          "default": 5
+        },
+        "pageSize": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "批次面板列表每页条数。",
+          "default": 8
+        },
         "listMode": {
           "type": "string",
-          "enum": ["lazy", "pagination"],
+          "enum": [
+            "lazy",
+            "pagination"
+          ],
           "description": "批次列表加载方式：lazy 懒加载（点击“加载更多”逐页追加）/ pagination 分页（页码跳转）。",
           "default": "lazy"
         },
         "detailMode": {
           "type": "string",
-          "enum": ["quick", "modal"],
+          "enum": [
+            "quick",
+            "modal"
+          ],
           "description": "批次详情交互方式：quick 单击浮动预览 + 双击加载（默认）/ modal 单击加载 + 信息图标弹窗。",
           "default": "quick"
         },
-        "panelWidth": { "type": "integer", "minimum": 240, "description": "批次面板展开宽度（像素）。", "default": 320 }
+        "panelWidth": {
+          "type": "integer",
+          "minimum": 240,
+          "description": "批次面板展开宽度（像素）。",
+          "default": 320
+        }
       }
     },
     "limits": {
       "type": "object",
       "description": "分页与数量上限。",
       "properties": {
-        "pageSize": { "type": "integer", "minimum": 1, "description": "字段比较表每页条数。", "default": 20 },
-        "pageSizeOptions": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "description": "每页条数的可选值。", "default": [10, 20, 50] },
-        "sidebarPageSize": { "type": "integer", "minimum": 1, "description": "侧栏 item 列表每页条数。", "default": 8 },
-        "msgPageSize": { "type": "integer", "minimum": 1, "description": "警告/错误/未比较等消息表每页条数。", "default": 20 },
-        "globalSearchLimit": { "type": "integer", "minimum": 1, "description": "全局搜索最大返回结果数。", "default": 200 },
-        "descExPageSize": { "type": "integer", "minimum": 1, "description": "任务说明扩展内容（descriptionEx）表格每页条数。", "default": 5 },
-        "ignoreMgrPageSize": { "type": "integer", "minimum": 1, "description": "「管理忽略配置」窗口列表每页条数。", "default": 10 }
+        "pageSize": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "字段比较表每页条数。",
+          "default": 20
+        },
+        "pageSizeOptions": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "description": "每页条数的可选值。",
+          "default": [
+            10,
+            20,
+            50
+          ]
+        },
+        "sidebarPageSize": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "侧栏 item 列表每页条数。",
+          "default": 8
+        },
+        "msgPageSize": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "警告/错误/未比较等消息表每页条数。",
+          "default": 20
+        },
+        "globalSearchLimit": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "全局搜索最大返回结果数。",
+          "default": 200
+        },
+        "descExPageSize": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "任务说明扩展内容（descriptionEx）表格每页条数。",
+          "default": 5
+        },
+        "ignoreMgrPageSize": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "「管理忽略配置」窗口列表每页条数。",
+          "default": 10
+        }
       }
     },
     "columns": {
@@ -259,23 +818,57 @@
           "type": "object",
           "description": "列名 → 布尔（true 显示 / false 隐藏）。可用列名（即主列表与「列选择」的列顺序）：channel, source, field, userTag, type, ctxs, eoEl, aoEl, eoCvtEl, aoCvtEl, vdtEl, eoUnconverted, eo, aoUnconverted, ao, result, remarks。aoEl/eoEl 统一展示 CCP XPath（XML 渠道）与 AO CSV 字段（CSV 渠道）；eoEl/aoEl/eoCvtEl/aoCvtEl/vdtEl/eoUnconverted/aoUnconverted 为表达式与未转换值预览列。",
           "properties": {
-            "channel": { "type": "boolean" },
-            "source": { "type": "boolean" },
-            "field": { "type": "boolean" },
-            "userTag": { "type": "boolean" },
-            "type": { "type": "boolean" },
-            "ctxs": { "type": "boolean" },
-            "eoEl": { "type": "boolean" },
-            "aoEl": { "type": "boolean" },
-            "eoCvtEl": { "type": "boolean" },
-            "aoCvtEl": { "type": "boolean" },
-            "vdtEl": { "type": "boolean" },
-            "eoUnconverted": { "type": "boolean" },
-            "eo": { "type": "boolean" },
-            "aoUnconverted": { "type": "boolean" },
-            "ao": { "type": "boolean" },
-            "result": { "type": "boolean" },
-            "remarks": { "type": "boolean" }
+            "channel": {
+              "type": "boolean"
+            },
+            "source": {
+              "type": "boolean"
+            },
+            "field": {
+              "type": "boolean"
+            },
+            "userTag": {
+              "type": "boolean"
+            },
+            "type": {
+              "type": "boolean"
+            },
+            "ctxs": {
+              "type": "boolean"
+            },
+            "eoEl": {
+              "type": "boolean"
+            },
+            "aoEl": {
+              "type": "boolean"
+            },
+            "eoCvtEl": {
+              "type": "boolean"
+            },
+            "aoCvtEl": {
+              "type": "boolean"
+            },
+            "vdtEl": {
+              "type": "boolean"
+            },
+            "eoUnconverted": {
+              "type": "boolean"
+            },
+            "eo": {
+              "type": "boolean"
+            },
+            "aoUnconverted": {
+              "type": "boolean"
+            },
+            "ao": {
+              "type": "boolean"
+            },
+            "result": {
+              "type": "boolean"
+            },
+            "remarks": {
+              "type": "boolean"
+            }
           }
         },
         "labels": {
@@ -283,15 +876,24 @@
           "description": "列显示名覆盖（键为列名，值为字面量或 {语言: 显示名} 多语对象）。未配置时回退到 i18n 默认标签。",
           "additionalProperties": {
             "oneOf": [
-              { "type": "string" },
-              { "type": "object", "additionalProperties": { "type": "string" } }
+              {
+                "type": "string"
+              },
+              {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              }
             ]
           }
         },
         "selector": {
           "type": "object",
           "description": "列是否在本次部署中启用（true 启用 / false 禁用，未配置的列默认启用）：false 的列既不出现在「列选择」菜单中，也不渲染（避免留下无法关闭的列）。可用列名同 columns.default；config.json / dev / test 默认全部启用，prod 额外禁用表达式类列（eoEl / eoCvtEl / aoCvtEl / vdtEl / aoUnconverted）与 type，userTag 保持启用。",
-          "additionalProperties": { "type": "boolean" }
+          "additionalProperties": {
+            "type": "boolean"
+          }
         },
         "tag": {
           "type": "boolean",
@@ -304,10 +906,22 @@
           "additionalProperties": {
             "type": "object",
             "properties": {
-              "def": { "type": "number", "description": "默认宽度（px）" },
-              "min": { "type": "number", "description": "最小宽度（px）" },
-              "max": { "type": "number", "description": "最大宽度（px）" },
-              "resizable": { "type": "boolean", "description": "是否允许拖拽调整列宽（默认 true）" }
+              "def": {
+                "type": "number",
+                "description": "默认宽度（px）"
+              },
+              "min": {
+                "type": "number",
+                "description": "最小宽度（px）"
+              },
+              "max": {
+                "type": "number",
+                "description": "最大宽度（px）"
+              },
+              "resizable": {
+                "type": "boolean",
+                "description": "是否允许拖拽调整列宽（默认 true）"
+              }
             }
           }
         },
@@ -315,14 +929,24 @@
           "type": "object",
           "description": "用户标签列显示配置：raw 为 true 时直接显示原值（普通文本），搜索也仅按原值（显示标签不可搜）；否则按 labels 的「值 → 显示标签」映射显示为标签样式，且搜索按原值与显示标签双通道匹配。",
           "properties": {
-            "raw": { "type": "boolean", "default": false },
+            "raw": {
+              "type": "boolean",
+              "default": false
+            },
             "labels": {
               "type": "object",
               "description": "值 → 显示标签 的映射，值为字面量或 {语言: 显示标签} 多语对象。未配置的键回退到 i18n 默认标签。",
               "additionalProperties": {
                 "oneOf": [
-                  { "type": "string" },
-                  { "type": "object", "additionalProperties": { "type": "string" } }
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  }
                 ]
               }
             }
