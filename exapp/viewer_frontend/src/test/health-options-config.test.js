@@ -34,14 +34,15 @@ function bodyOf(sig) {
   throw new Error('花括号未闭合：' + sig);
 }
 
-test('配置文件：四个配置都显式声明 healthOptions（prod 默认按平台 TradeId 统计，并收起过滤器分组与两张分布）', () => {
+test('配置文件：四个配置都显式声明 healthOptions（默认按 fields 统计；prod 收起摘要卡 / 过滤器分组与两张分布）', () => {
   CONFIGS.forEach(([name, cfg]) => {
     const prod = name === 'config-prod.json';
     const ho = cfg.healthOptions;
     assert.ok(ho && typeof ho === 'object', name + ' 缺少 healthOptions');
-    // prod 面向"按平台 Trade ID 看结果"的场景，默认就是该口径；其它环境仍逐字段
-    assert.equal(ho.mode, prod ? 'platforms' : 'fields', name + ' 默认统计方式');
-    assert.equal(ho.cards, true, name + ' 默认显示摘要卡');
+    // 所有环境的默认统计方式统一是逐字段（用户仍可在统计选项里切到 Item / 平台口径）
+    assert.equal(ho.mode, 'fields', name + ' 默认统计方式');
+    // prod 下摘要卡片默认不勾选（且不可见），其余环境默认开
+    assert.equal(ho.cards, prod ? false : true, name + ' 摘要卡默认值');
     assert.equal(ho.items, true, name + ' 默认显示 Item 明细');
     assert.equal(ho.itemsPlatform, true, name + ' 「Item 详细列表（平台）」默认启用（含 prod）');
     // prod：失败分布（图）与错误·警告分布（页签）默认关闭，其余图表照常
@@ -50,18 +51,18 @@ test('配置文件：四个配置都显式声明 healthOptions（prod 默认按�
       assert.equal(ho.charts[k], true, name + ' 图表默认全开：' + k);
     });
     assert.equal(ho.charts.failDist, prod ? false : true, name + ' failDist 默认值');
-    // 四个配置的过滤器启用状态一致（日期 / 渠道 / 平台；产品分类与产品按需开启）
-    assert.deepEqual(ho.filters, { date: true, channel: true, platform: true, category: false, product: false },
-      name + ' 默认启用报告日期 / 报告渠道 / 平台');
+    // 四个配置的过滤器启用状态一致（日期 / 渠道 / 平台；来源渠道 / 产品分类 / 产品按需开启）
+    assert.deepEqual(ho.filters, { date: true, channel: true, source: false, platform: true, category: false, product: false },
+      name + ' 默认启用报告日期 / 报告渠道 / 平台（来源渠道默认不勾选）');
     if (prod) {
       // prod 把「过滤器」整组从统计选项里收起来（筛选行照旧），并让两张分布不可见
-      assert.deepEqual(ho.show.filters, { date: false, channel: false, platform: false, category: false, product: false },
+      assert.deepEqual(ho.show.filters, { date: false, channel: false, source: false, platform: false, category: false, product: false },
         'prod 统计选项里不显示过滤器分组');
       assert.equal(ho.show.dist, false, 'prod 不显示「错误·警告分布」选项');
       assert.equal(ho.show.itemsPlatform, true, 'prod 的「Item 详细列表（平台）」选项可见（用户可关）');
       assert.equal(ho.show.charts.failDist, false, 'prod 不显示「失败分布」选项');
-      assert.equal(ho.show.cards, true, 'prod 其它选项照旧可见');
-      assert.equal(ho.show.mode, true, 'prod 统计方式可见（默认已选平台口径，仍可改回逐字段）');
+      assert.equal(ho.show.cards, false, 'prod 不显示「摘要卡片」选项');
+      assert.equal(ho.show.mode, true, 'prod 统计方式可见（默认逐字段，仍可切到 Item / 平台口径）');
     } else {
       assert.equal(ho.show, undefined, name + ' 不写 show（全部可见，避免冗余配置）');
     }
@@ -83,6 +84,7 @@ test('schema：声明 healthOptions 及其默认值', () => {
   assert.equal(f.date.default, true);
   assert.equal(f.channel.default, true);
   assert.equal(f.platform.default, true);
+  assert.equal(f.source.default, false, '来源渠道筛选器默认不勾选');
   assert.equal(f.category.default, false);
   assert.equal(f.product.default, false);
 });
@@ -132,21 +134,21 @@ test('行为：未启用的过滤器既不显示、也不参与统计', () => {
   ['date', 'channel', 'platform', 'category', 'product'].forEach((k) => {
     assert.match(bar, new RegExp("if \\(healthFilterOn\\('" + k + "'\\)\\)"), '只在启用时渲染：' + k);
   });
-  // 计算侧：未启用一律按「全部」
+  // 计算侧：未启用一律按「全部」（多选即空数组）
   const eff = bodyOf('function healthFilters()');
-  assert.match(eff, /platform: healthFilterOn\('platform'\) \? HEALTH_PLATFORM : 'ALL',/, '平台未启用按 ALL');
-  assert.match(eff, /category: healthFilterOn\('category'\) \? HEALTH_CATEGORY : 'ALL',/, '产品分类未启用按 ALL');
-  assert.match(eff, /product: healthFilterOn\('product'\) \? HEALTH_PRODUCT : 'ALL',/, '产品未启用按 ALL');
+  assert.match(eff, /source: healthFilterOn\('source'\) \? HEALTH_SOURCE\.slice\(\) : \[\],/, '来源渠道未启用按空（全部）');
+  assert.match(eff, /platform: healthFilterOn\('platform'\) \? HEALTH_PLATFORM\.slice\(\) : \[\],/, '平台未启用按空（全部）');
+  assert.match(eff, /category: healthFilterOn\('category'\) \? HEALTH_CATEGORY\.slice\(\) : \[\],/, '产品分类未启用按空（全部）');
+  assert.match(eff, /product: healthFilterOn\('product'\) \? HEALTH_PRODUCT\.slice\(\) : \[\],/, '产品未启用按空（全部）');
   const render = bodyOf('async function renderHealthBody(date, channel)');
   assert.match(render, /HEALTH_DATE = healthFilterOn\('date'\) \? date : 'ALL';/, '日期未启用按 ALL');
-  assert.match(render, /HEALTH_CHANNEL = healthFilterOn\('channel'\) \? channel : 'ALL';/, '渠道未启用按 ALL');
+  assert.match(render, /HEALTH_CHANNEL = healthFilterOn\('channel'\) \? healthSelList\(channel\) : \[\];/, '渠道未启用按空（全部）');
   // 关掉的过滤器把已选值归「全部」：不留「看不见却还在过滤」的鬼状态
   assert.match(APP, /HEALTH_FILTER_KEYS\.forEach\(function \(k\) \{ if \(!draft\.filters\[k\]\) resetHealthFilterState\(k\); \}\);/,
     '应用时重置被关掉的过滤器');
   const reset = bodyOf('function resetHealthFilterState(k)');
-  ['date', 'channel', 'platform', 'category', 'product'].forEach((k) => {
-    assert.match(reset, new RegExp("k === '" + k + "'"), '可重置：' + k);
-  });
+  assert.match(reset, /if \(k === 'date'\) HEALTH_DATE = 'ALL';/, '可重置：日期');
+  assert.match(reset, /else healthMultiSet\(k, \[\]\);/, '其余五个多选筛选器清空即全部');
   // 启用项变了要重建筛选行（健康总览的 DOM 只建一次，不能只重绘 #healthBody）
   assert.match(APP, /'<div class="health-filters" id="healthFilters">' \+ healthFilterBarHTML\(\) \+ '<\/div>' \+/,
     '筛选行包在可刷新容器里');

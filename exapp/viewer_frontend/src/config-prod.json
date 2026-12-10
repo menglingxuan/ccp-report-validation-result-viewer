@@ -62,8 +62,8 @@
     "taskWizard": false
   },
   "healthOptions": {
-    "mode": "platforms",
-    "cards": true,
+    "mode": "fields",
+    "cards": false,
     "charts": {
       "overall": true,
       "channel": true,
@@ -78,13 +78,14 @@
     "filters": {
       "date": true,
       "channel": true,
+      "source": false,
       "platform": true,
       "category": false,
       "product": false
     },
     "show": {
       "mode": true,
-      "cards": true,
+      "cards": false,
       "charts": {
         "overall": true,
         "channel": true,
@@ -99,6 +100,7 @@
       "filters": {
         "date": false,
         "channel": false,
+        "source": false,
         "platform": false,
         "category": false,
         "product": false

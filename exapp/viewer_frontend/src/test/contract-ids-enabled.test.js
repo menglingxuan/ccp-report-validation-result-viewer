@@ -445,15 +445,15 @@ test('健康总览：按产品 / 产品分类汇总的图表（与渠道同口�
   const start = APP.indexOf('function healthChartsHTML(');
   assert.notEqual(start, -1, '未找到 healthChartsHTML');
   const body = APP.slice(start, start + 3200);
-  // 四个维度都走同一个汇总函数（并传入当前统计方式）→ 口径不会各写一遍而偏掉。
-  assert.match(body, /healthGroupStats\(h, channel, function \(it, ch\) \{ return ch\.name; \}, mode\)/, '渠道维度');
-  assert.match(body, /healthGroupStats\(h, channel, function \(it\) \{ return it\.product \|\| ''; \}, mode\)/, '产品维度取 item.product');
-  assert.match(body, /healthGroupStats\(h, channel, function \(it\) \{ return it\.productCategory \|\| ''; \}, mode\)/, '产品分类维度取 item.productCategory');
+  // 四个维度都走同一个汇总函数（并传入当前统计方式 + 来源渠道筛选）→ 口径不会各写一遍而偏掉。
+  assert.match(body, /healthGroupStats\(h, channel, function \(it, ch\) \{ return ch\.name; \}, mode, sources\)/, '渠道维度');
+  assert.match(body, /healthGroupStats\(h, channel, function \(it\) \{ return it\.product \|\| ''; \}, mode, sources\)/, '产品维度取 item.product');
+  assert.match(body, /healthGroupStats\(h, channel, function \(it\) \{ return it\.productCategory \|\| ''; \}, mode, sources\)/, '产品分类维度取 item.productCategory');
   // 四张图表卡片（标题在 card() 调用里）
   assert.match(body, /t\('chartProductRate'\)/, '应有产品通过率卡片');
   assert.match(body, /t\('chartProductCatRate'\)/, '应有产品分类通过率卡片');
   assert.match(body, /t\('chartPlatformRate'\)/, '应有平台通过率卡片（第 6 张，3×2 排满不留空格）');
-  assert.match(body, /healthGroupStats\(h, channel, function \(it\) \{ return it\.platform \|\| ''; \}, mode\)/, '平台维度取 item.platform');
+  assert.match(body, /healthGroupStats\(h, channel, function \(it\) \{ return it\.platform \|\| ''; \}, mode, sources\)/, '平台维度取 item.platform');
   // 卡片顺序：整体 → 渠道通过率 → 失败分布（同维度相邻）→ 产品分类 → 产品 → 平台
   const order = ['chartOverall', 'chartChannelRate', 'chartFailDist', 'chartProductCatRate', 'chartProductRate', 'chartPlatformRate'];
   let lastAt = -1;

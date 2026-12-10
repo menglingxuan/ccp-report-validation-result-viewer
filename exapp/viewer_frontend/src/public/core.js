@@ -1400,27 +1400,61 @@ export function normalizeHealthPlan(plan) {
   };
 }
 
-// 健康总览的 item 级筛选（平台 / 产品分类 / 产品）：'ALL' 或缺省 = 不过滤。
-// 三者都是 **item 自身的属性**，所以直接在进入统计前过滤 item，字段 / 逐 item 明细 /
+// 健康总览的筛选（报告渠道 / 平台 / 产品分类 / 产品 / 来源渠道）：**全部支持多选**。
+// 筛选值归一成字符串数组，**空数组 = 不过滤**（界面上「一个都没勾」就是全部），
+// 字符串 / 'ALL' 仍可作为单值入参（兼容旧调用与测试）。
+// 平台 / 产品分类 / 产品是 **item 自身的属性**，所以直接在进入统计前过滤 item，字段 / 逐 item 明细 /
 // 类型×渠道聚合 / 各维度图表会自动跟随，不需要各处再补一遍判断。
-const HEALTH_FILTER_ALL = { platform: 'ALL', category: 'ALL', product: 'ALL' };
+// 来源渠道不同：它是**渠道下的子维度**（item.channels[].sources[]），所以除了过滤 item，
+// 字段 / 消息循环里还要把作用域收窄到该来源（否则 item 里其它来源的字段也会被算进去）。
+export function normalizeFilterList(v) {
+  if (v == null || v === '' || v === 'ALL') return [];
+  const arr = Array.isArray(v) ? v : [v];
+  return arr
+    .filter(function (x) { return x != null && x !== '' && x !== 'ALL'; })
+    .map(function (x) { return String(x); });
+}
+const HEALTH_FILTER_ALL = { platform: [], category: [], product: [], source: [] };
 export function normalizeHealthFilters(f) {
   if (!f || typeof f !== 'object') return HEALTH_FILTER_ALL;
-  const val = function (v) { return (v == null || v === '' || v === 'ALL') ? 'ALL' : String(v); };
-  return { platform: val(f.platform), category: val(f.category), product: val(f.product) };
+  return {
+    platform: normalizeFilterList(f.platform),
+    category: normalizeFilterList(f.category),
+    product: normalizeFilterList(f.product),
+    source: normalizeFilterList(f.source),
+  };
 }
 
 export function computeHealthPure(items, date, channel, ignoreConfig, plan, filters) {
   const P = normalizeHealthPlan(plan);
   const F = normalizeHealthFilters(filters);
-  let total = 0, passed = 0, failed = 0, warnings = 0, errors = 0, unloaded = 0;
+  // 报告渠道同样是多选（空数组 = 全部）
+  const chans = normalizeFilterList(channel);
+  let total = 0, passed = 0, failed = 0, warnings = 0, errors = 0, unloaded = 0, counted = 0;
   const errAgg = {}, warnAgg = {};
-  // 日期 + item 级属性（平台 / 产品分类 / 产品）一次过滤完，下面全都基于这份清单。
+  // 来源渠道筛选：只留「在当前渠道作用域里带任一所选来源渠道」的 item；
+  // 没有任何字段进统计的 item 也不会被计入（counted / 明细表同口径）。
+  const sourceOn = F.source.length > 0;
+  const hasSource = function (it) {
+    if (!sourceOn) return true;
+    // 未加载的 item（多文件模式下文件没拉下来）没有 channels 数组，无从判断它含不含所选来源。
+    // 这里必须放行：否则一个来源筛选就能把它们整体从 list 里刷掉 —— unloaded 计数变成 0，
+    // 「数据没加载全」提示条静默消失，而卡片/明细仍然少算。留它在作用域里当 0 字段处理，
+    // 由「未加载」提示条与 scopeOut 差额（已减去 unloaded）解释。
+    if (!Array.isArray(it.channels)) return true;
+    return enabledChannelsOf(it).some(function (entry) {
+      const ch = entry.ch;
+      if (chans.length && chans.indexOf(ch.name) === -1) return false;
+      return (ch.sources || []).some(function (s) { return s && F.source.indexOf(s.name) !== -1; });
+    });
+  };
+  // 日期 + item 级属性（平台 / 产品分类 / 产品 / 来源渠道）一次过滤完，下面全都基于这份清单。
   const list = items.filter(function (it) {
     if (date && date !== 'ALL' && it.reportDate !== date) return false;
-    if (F.platform !== 'ALL' && (it.platform || '') !== F.platform) return false;
-    if (F.category !== 'ALL' && (it.productCategory || '') !== F.category) return false;
-    if (F.product !== 'ALL' && (it.product || '') !== F.product) return false;
+    if (F.platform.length && F.platform.indexOf(it.platform || '') === -1) return false;
+    if (F.category.length && F.category.indexOf(it.productCategory || '') === -1) return false;
+    if (F.product.length && F.product.indexOf(it.product || '') === -1) return false;
+    if (!hasSource(it)) return false;
     return true;
   });
   const perItem = P.perItem ? [] : null;
@@ -1435,25 +1469,39 @@ export function computeHealthPure(items, date, channel, ignoreConfig, plan, filt
     if (needFields) {
       enabledChannelsOf(it).forEach(function (entry) {
         const ch = entry.ch;
-        if (channel && channel !== 'ALL' && ch.name !== channel) return;
+        if (chans.length && chans.indexOf(ch.name) === -1) return;
         (ch.sources || []).forEach(function (s) {
+          // 来源渠道筛选：字段循环只算所选来源下的字段（与明细页签的 source 作用域同口径）
+          if (sourceOn && (!s || F.source.indexOf(s.name) === -1)) return;
           (s.fields || []).forEach(function (fd) { pTotal++; fd.result === 'PASSED' ? pPassed++ : pFailed++; });
         });
       });
     }
     if (needMsgs) {
       const enabledNames = enabledChannelsOf(it).map(function (e) { return e.ch.name; });
-      // 消息 / 日志的作用域判定：item 级（无渠道）恒在作用域内；渠道级必须已启用且命中渠道筛选。
+      // 忽略配置是**批次级**的：多批次累计时按 item 所属批次取；单批次 / 普通配置入参时原样返回。
+      const itemIgnore = ignoreConfigFor(ignoreConfig, it);
+      // 消息 / 日志的作用域判定：渠道级必须已启用且命中渠道筛选；item 级（无渠道）跟着
+      // 「该 item 在本次筛选里是否参与」走 —— 筛了 JSFA 而这个 item 根本没有 JSFA（或它被禁用）时，
+      // 它的 item 级消息也不该计入，否则会出现「字段总数 0、错误却还有 1 条」的自相矛盾。
       const chInScope = function (m) {
+        // 来源渠道筛选：带 source 的消息必须命中所选来源；item 级消息（无 source）跟着 item 走。
+        if (sourceOn && m && m.source && F.source.indexOf(m.source) === -1) return false;
         const name = refChannelName(it, m);
-        if (name == null) return true;
+        if (name == null) return !chans.length || chans.some(function (n) { return enabledNames.indexOf(n) !== -1; });
         if (enabledNames.indexOf(name) === -1) return false;
-        if (channel && channel !== 'ALL' && name !== channel) return false;
+        if (chans.length && chans.indexOf(name) === -1) return false;
         return true;
       };
       // 聚合 key 里的渠道名统一用 `refChannelName`；缺失时写空串（不能把 undefined 拼进 key，
       // 否则表格里会出现一行渠道名为「undefined」的鬼数据）。
-      const aggKey = function (type, m) { return (type || '?') + '|' + (refChannelName(it, m) || ''); };
+      // 分隔符选 `|`，但**两侧的值里自带的 `|` 先换成 \u0001**：否则类型里带一个 `|` 就会把
+      // 「类型 / 渠道」切错位（表格里凭空多一行、渠道列变成半截类型）。展示时由 healthAggEntries 复原。
+      const aggKey = function (type, m) {
+        const t0 = String(type || '?').replace(/\|/g, '\u0001');
+        const c0 = String(refChannelName(it, m) || '').replace(/\|/g, '\u0001');
+        return t0 + '|' + c0;
+      };
       (it.errors || []).forEach(function (e) {
         if (!chInScope(e)) return;
         pErr++;
@@ -1463,25 +1511,74 @@ export function computeHealthPure(items, date, channel, ignoreConfig, plan, filt
         if (!chInScope(w)) return;
         // platform 跟随 item：计算忽略 key 时从 item 注入（source 条目自带，可能为空）。
         const wm = Object.assign({}, w, { platform: it.platform });
-        if (msgIsIgnoredPure('warnings', wm, ignoreConfig)) return;
+        // 忽略配置是**批次级**的：多批次累计时按 item 所属批次取（单批次时就是同一份配置）。
+        if (msgIsIgnoredPure('warnings', wm, itemIgnore)) return;
         pWarn++;
         if (P.agg) { const k = aggKey(w.type, w); warnAgg[k] = (warnAgg[k] || 0) + 1; }
       });
     }
     if (P.fields) { total += pTotal; passed += pPassed; failed += pFailed; }
+    // 「参与统计的 item 数」：当前筛选（渠道 / 来源）下至少有一个字段进统计的 item。
+    // 摘要卡的「Item 数」必须用它（而不是筛选前的 item 总数），否则卡片说 18 个、
+    // 通过率的分母却只有 12 个；明细表也会把 0 字段的 item 当作噪声滤掉。
+    if (needFields && pTotal > 0) counted += 1;
     // 消息循环没跑时 pWarn / pErr 恒为 0，直接累加即可（不需要再判断一次）。
     warnings += pWarn; errors += pErr;
-    if (perItem) perItem.push({
-      id: it.tradeId, pid: it.platformOriTradeId || '',
-      failed: pFailed, total: pTotal, rate: pTotal ? Math.round(pPassed / pTotal * 100) : 0,
-      warnings: pWarn, errors: pErr, loaded: Array.isArray(it.channels),
-      // 平台 Trade ID 分组要用的 item 属性（「按平台 TradeId 统计」）：三个属性相同才允许合成一组，
-      // 校验在 `platformGroupConflicts` 里做，这里只是把它们带到明细行上，避免再去查 DATA.items。
-      platform: it.platform || '', category: it.productCategory || '', product: it.product || '',
-    });
+    if (perItem) {
+      const row = {
+        id: it.tradeId, pid: it.platformOriTradeId || '',
+        failed: pFailed, total: pTotal, rate: pTotal ? Math.round(pPassed / pTotal * 100) : 0,
+        warnings: pWarn, errors: pErr, loaded: Array.isArray(it.channels),
+        // 平台 Trade ID 分组要用的 item 属性（「按平台 TradeId 统计」）：三个属性相同才允许合成一组，
+        // 校验在 `platformGroupConflicts` 里做，这里只是把它们带到明细行上，避免再去查 DATA.items。
+        platform: it.platform || '', category: it.productCategory || '', product: it.product || '',
+      };
+      // 多批次累计：带上批次标识（单批次时**不加这个键**，perItem 行与以前逐字段相同）
+      if (it.__batchId != null && it.__batchId !== '') row.bid = String(it.__batchId);
+      perItem.push(row);
+    }
   });
   const rate = total ? Math.round(passed / total * 100) : 0;
-  return { items: list, perItem: perItem || [], total: total, passed: passed, failed: failed, warnings: warnings, errors: errors, rate: rate, errAgg: errAgg, warnAgg: warnAgg, unloaded: unloaded };
+  return { items: list, perItem: perItem || [], total: total, passed: passed, failed: failed, warnings: warnings, errors: errors, rate: rate, errAgg: errAgg, warnAgg: warnAgg, unloaded: unloaded, counted: counted };
+}
+
+/* ---------- 多批次累计统计的「身份」接入点（不改变现有单批次口径） ----------
+ * 单批次时 item 上没有 `__batchId`：下面三个 helper 的返回值与以前**逐字节相同**，
+ * 现有统计（计数 / 排序 / 冲突检测 / 忽略配置）完全不变。
+ * 多批次累计统计时，同一个 `tradeId`（甚至同一个 `platformOriTradeId`）会在每个批次各出现一次，
+ * 必须带上批次才能区分 —— 因此把「拼 key」这件事故意在集中在三个入口里：
+ *   ① 重复 item id 校验（healthDataConflicts）
+ *   ② 「Item 详细列表（平台）」分组键（healthGroupsPure）
+ *   ③ 同一平台 Item Id 的属性一致性校验（platformGroupConflicts）
+ * 以后接入多批次时只改这里 + 数据层给 item 打 `__batchId`。
+ * 分隔符用 `\u0001`：不会与 item id / 平台 Item Id 里出现的任何可见字符混淆。
+ * ------------------------------------------------------------------ */
+export function healthItemKey(item) {
+  const bid = item && item.__batchId;
+  const id = item && item.tradeId;
+  const base = id == null ? '' : String(id);
+  return (bid == null || bid === '') ? base : String(bid) + '\u0001' + base;
+}
+export function healthGroupKey(row) {
+  const base = (row && (row.pid || row.id)) || '';
+  const bid = row && row.bid;
+  return (bid == null || bid === '') ? String(base) : String(bid) + '\u0001' + String(base);
+}
+/**
+ * 取某个 item 应使用的忽略配置。
+ *
+ * 现状：忽略配置是**单份**（当前批次的 ignore-config），直接返回它。
+ * 多批次累计：忽略配置是 **批次级** 的（每个批次自己有 ignoreUrl），因此允许传入
+ * `{ byBatch: { <batchId>: cfg }, fallback: cfg }`（`item.__batchId` 决定取哪份）。
+ * 两种情况以外的入参一律按“单份配置”处理，行为与以前完全一致。
+ */
+export function ignoreConfigFor(ignoreConfig, item) {
+  if (!ignoreConfig || typeof ignoreConfig !== 'object') return ignoreConfig;
+  const byBatch = ignoreConfig.byBatch;
+  if (!byBatch || typeof byBatch !== 'object') return ignoreConfig;
+  const bid = item && item.__batchId;
+  const own = (bid == null || bid === '') ? null : byBatch[String(bid)];
+  return own || ignoreConfig.fallback || {};
 }
 
 /**
@@ -1499,9 +1596,14 @@ export function healthGroupsPure(perItem) {
   const map = new Map();
   (perItem || []).forEach(function (p) {
     if (!p || !(p.total > 0)) return;
-    const key = p.pid || p.id;
+    // 分组键带批次（healthGroupKey）：单批次时它就是 p.pid || p.id，与以前完全一致
+    const key = healthGroupKey(p);
     let g = map.get(key);
-    if (!g) { g = { id: key, items: 0, total: 0, passed: 0, failed: 0, passItems: 0, failItems: 0, ids: [] }; map.set(key, g); }
+    if (!g) {
+      g = { id: p.pid || p.id, items: 0, total: 0, passed: 0, failed: 0, passItems: 0, failItems: 0, ids: [] };
+      if (p.bid) g.bid = p.bid;
+      map.set(key, g);
+    }
     g.items++;
     g.total += p.total;
     g.failed += p.failed;
@@ -1512,6 +1614,8 @@ export function healthGroupsPure(perItem) {
   const list = Array.from(map.values());
   list.sort(function (a, b) {
     if (b.failed !== a.failed) return b.failed - a.failed;
+    // 多批次时同名的平台 Item Id 会分属不同批次：用批次做第二排序键，保证顺序稳定
+    if (a.bid && b.bid && a.bid !== b.bid) return a.bid < b.bid ? -1 : 1;
     return a.id < b.id ? -1 : (a.id > b.id ? 1 : 0);
   });
   return list;
@@ -1535,8 +1639,14 @@ export function platformGroupConflicts(items) {
   (items || []).forEach(function (it) {
     const pid = it && it.platformOriTradeId;
     if (!pid) return;
-    let g = map.get(pid);
-    if (!g) { g = { pid: pid, items: 0, vals: { platform: [], category: [], product: [] } }; map.set(pid, g); }
+    // 分组键带批次：同一平台 Item Id 在不同批次里是两次独立的比对，不应被当成“一组”判冲突
+    const key = healthGroupKey({ pid: pid, bid: it.__batchId });
+    let g = map.get(key);
+    if (!g) {
+      g = { pid: pid, items: 0, vals: { platform: [], category: [], product: [] } };
+      if (it.__batchId != null && it.__batchId !== '') g.bid = String(it.__batchId);
+      map.set(key, g);
+    }
     g.items++;
     DIMS.forEach(function (d) {
       const v = it[d[1]] == null ? '' : String(it[d[1]]);
@@ -1551,8 +1661,141 @@ export function platformGroupConflicts(items) {
       .map(function (x) { return { key: x[0], values: x[1].slice().sort() }; });
     if (conflicts.length) out.push({ pid: g.pid, items: g.items, conflicts: conflicts });
   });
-  out.sort(function (a, b) { return a.pid < b.pid ? -1 : (a.pid > b.pid ? 1 : 0); });
+  out.sort(function (a, b) {
+    if (a.pid === b.pid && a.bid && b.bid && a.bid !== b.bid) return a.bid < b.bid ? -1 : 1;
+    return a.pid < b.pid ? -1 : (a.pid > b.pid ? 1 : 0);
+  });
   return out;
+}
+
+/**
+ * 健康总览的**数据错误校验**（消息的渠道引用）：一条错误 / 警告要么是 item 级（没有渠道），
+ * 要么必须能归属到**该 item 自己声明过的渠道**上（`channel` 名称命中，或只有 `channelId` 时按 id 命中）。
+ * 否则 —— 渠道改名了、旧数据残留、`channel` 写成了 id 字符串、或 id 不在 item 的渠道表里 ——
+ * 这条消息既进不了任何渠道的统计，也不该被当成"item 级"混进总数，只能判定为**数据错误**：
+ * 由界面报错并**中止统计**（不再悄悄少算）。
+ *
+ * 允许的情况（不算数据错误）：
+ *   - item 级消息：既没有 `channel` 也没有 `channelId`（或 `channel` 是空串）；
+ *   - 渠道命中但该渠道被禁用：数据本身没问题，只是按「只算启用渠道」的口径不进统计；
+ *   - item 还没加载（`channels` 不是数组）：那是「未加载」，有单独的提示条。
+ *
+ * @param {Array} items 本作用域的 item 清单
+ * @returns {Array<{id:string, refs:Array<{channel:string, count:number}>}>}
+ *   `channel` 是原始取值（名称原样，id 形态写 `#3`），`count` 是该引用的消息条数。
+ */
+export function messageChannelConflicts(items) {
+  const out = [];
+  (items || []).forEach(function (it) {
+    if (!it || !Array.isArray(it.channels)) return; // 未加载的 item 由「数据没加载全」提示负责
+    const names = [];
+    const ids = [];
+    it.channels.forEach(function (ch, i) {
+      if (ch && ch.name) names.push(String(ch.name));
+      // 只认**数据里真实声明**的正整数 id：`channelIdOf()` 里「按名称预设 / 按下标猜测」的兜底
+      // 在这里不许用：否则一个真·错配的 channelId 只要刚巧等于猜出来的 id，就会被当成合法引用，
+      // 白漏报一条数据错误。没写 id 的渠道（只可能是老数据）不参与 id 匹配。
+      if (ch && typeof ch.id === 'number' && Number.isInteger(ch.id) && ch.id > 0) ids.push(ch.id);
+    });
+    const bad = new Map();
+    const scan = function (list, label) {
+      (list || []).forEach(function (m) {
+        if (!m) return;
+        const hasName = typeof m.channel === 'string' && m.channel !== '';
+        const hasId = m.channelId != null;
+        if (!hasName && !hasId) return;                                   // item 级：无需归属
+        if (hasName && names.indexOf(String(m.channel)) !== -1) return;    // 名称命中（启用与否都算没问题）
+        if (!hasName && ids.indexOf(Number(m.channelId)) !== -1) return;   // 只有 id 且命中
+        const key = hasName ? String(m.channel) : ('#' + m.channelId);
+        const cur = bad.get(key) || { channel: key, count: 0, errors: 0, warnings: 0 };
+        cur.count++;
+        if (label === 'errors') cur.errors++; else cur.warnings++;
+        bad.set(key, cur);
+      });
+    };
+    scan(it.errors, 'errors');
+    scan(it.warnings, 'warnings');
+    if (bad.size) {
+      out.push({
+        id: it.tradeId || it.id || '(no id)',
+        refs: Array.from(bad.values()).sort(function (a, b) { return b.count - a.count || (a.channel < b.channel ? -1 : 1); }),
+      });
+    }
+  });
+  out.sort(function (a, b) { return a.id < b.id ? -1 : (a.id > b.id ? 1 : 0); });
+  return out;
+}
+
+/**
+ * 健康总览的**数据错误预校验（与统计方式无关，命中即中止）**——两类「以前靠兜底」的情况：
+ *
+ *   ① item 没有稳定标识：`tradeId` 缺失 / 空串 / 非字符串。
+ *      明细表的分页 / 搜索 / 排序、按平台 Item Id 合并、复制结果集都靠它定位；缺了只能渲染出
+ *      `undefined` 行，或者更糟——`pid` 与 `id` 都缺的多条 item 会被并成**同一组**，数字静默合并。
+ *   ② 启用渠道 / 其下来源渠道的**名称为空**（`id` 在顶层声明表里查不到、或声明里没有 name 时
+ *      `hydrateItem` 只能补成 `''`）。
+ *      这类渠道的字段**仍然会被计入「字段总数」**（`enabledChannelsOf` 不看名称），但图表的维度键
+ *      为空会被 `healthGroupStats` 静默跳过 —— 结果就是「卡片总数 ≠ 各渠道图之和」且没有任何提示。
+ *
+ * 两类都判定为**数据错误**：由界面报错并中止统计，不再靠兜底给出看起来正常的数字。
+ *
+ * 不算数据错误：渠道被禁用（本就不参与统计）、item 未加载（`channels` 不是数组，另有提示条）。
+ *
+ * @param {Array} items 本作用域的 item 清单
+ * @returns {{badIds: Array<{index:number, pid:string}>, badNames: Array<{id:string, channels:string[], sources:string[]}>, dupIds: Array<{id:string, count:number}>}}
+ *   `badIds[].index` 是入参下标（没有 id 可用于展示）、`pid` 是平台 Item Id（可能为空串）；
+ *   `badNames[].channels` / `.sources` 是解析不出名称的渠道 id（来源渠道写成 `渠道id/来源id`，
+ *   没有 id 时写成 `#下标`）；`dupIds` 是重复出现的 item id 及其次数。
+ */
+export function healthDataConflicts(items) {
+  const badIds = [];
+  const badNames = [];
+  const idCount = new Map();
+  const label = function (v, i) {
+    return (typeof v === 'number' && Number.isInteger(v) && v > 0) ? String(v) : ('#' + (i + 1));
+  };
+  (items || []).forEach(function (it, i) {
+    if (!it) return;
+    const id = it.tradeId;
+    const idOk = typeof id === 'string' && id.trim() !== '';
+    if (!idOk) badIds.push({ index: i, pid: it.platformOriTradeId == null ? '' : String(it.platformOriTradeId) });
+    if (idOk) {
+      // 按**批次身份**计重：多批次累计时每个批次各有自己的 T-1 是正常的；
+      // 单批次（无 __batchId）时 key 就是 tradeId，与以前完全一致。
+      const k = healthItemKey(it);
+      const bid = (it.__batchId == null || it.__batchId === '') ? '' : String(it.__batchId);
+      const cur = idCount.get(k) || { id: id, bid: bid, count: 0 };
+      cur.count++;
+      idCount.set(k, cur);
+    }
+    if (!Array.isArray(it.channels)) return; // 未加载的 item：由「数据没加载全」提示负责
+    const chans = [];
+    const srcs = [];
+    it.channels.forEach(function (ch, ci) {
+      if (!ch || !isChannelEnabled(ch)) return; // 禁用渠道不参与统计，名字空也无所谓
+      const cid = label(ch.id, ci);
+      if (!ch.name || String(ch.name).trim() === '') chans.push(cid);
+      (ch.sources || []).forEach(function (s, si) {
+        if (!s) { srcs.push(cid + '/#' + (si + 1)); return; }
+        if (!s.name || String(s.name).trim() === '') srcs.push(cid + '/' + label(s.id, si));
+      });
+    });
+    if (chans.length || srcs.length) {
+      badNames.push({ id: idOk ? id : ('#' + (i + 1)), channels: chans, sources: srcs });
+    }
+  });
+  // 重复 id：item 的唯一标识不能重复。
+  // 以前只当“数据有点乱”放过，但「按 Item Id 统计」的图表用 `Map` 按 id 去重（两个同名 item 只算 1 个），
+  // 卡片 / 明细却是 2 —— 于是「通过 Item 数」卡片与各维度图之和又不一致。
+  const dupIds = Array.from(idCount.values())
+    .filter(function (e) { return e.count > 1; })
+    .map(function (e) { return e.bid ? { id: e.id, bid: e.bid, count: e.count } : { id: e.id, count: e.count }; })
+    .sort(function (a, b) {
+      if (a.id !== b.id) return a.id < b.id ? -1 : 1;
+      const ab = a.bid || ''; const bb = b.bid || '';
+      return ab < bb ? -1 : (ab > bb ? 1 : 0);
+    });
+  return { badIds: badIds, badNames: badNames, dupIds: dupIds };
 }
 
 /* ---------- 健康总览分块计算（为大数据提供进度回报） ----------
@@ -1583,6 +1826,7 @@ export function mergeHealthResults(a, b) {
     rate: total ? Math.round(passed / total * 100) : 0,
     errAgg: errAgg, warnAgg: warnAgg,
     unloaded: (a.unloaded || 0) + (b.unloaded || 0),
+    counted: (a.counted || 0) + (b.counted || 0),
   };
 }
 
@@ -1591,7 +1835,7 @@ export function mergeHealthResults(a, b) {
  * @param {number} [chunkSize] 覆盖默认块大小（测试用小块验证合并等价性）
  * @param {(done:number,total:number)=>void} [onProgress] 每块结束后调用
  * @param {object} [plan] 只算界面需要的部分（见上），缺省全算
- * @param {object} [filters] item 级筛选 { platform, category, product }，缺省全不过滤
+ * @param {object} [filters] item 级筛选 { platform, category, product, source }，每个值可以是数组（多选）或字符串，缺省 / 空数组 = 不过滤
  */
 export function computeHealthChunked(items, date, channel, ignoreConfig, onProgress, chunkSize, plan, filters) {
   const list = items || [];
@@ -1613,6 +1857,8 @@ export function computeHealthChunked(items, date, channel, ignoreConfig, onProgr
 // 都走这里，保证「卡片字段数」与「字段表条数」永远一致。
 export function itemStatsPure(item, ignoreConfig) {
   const enabledNames = enabledChannelsOf(item).map(function (e) { return e.ch.name; });
+  // 忽略配置同样支持批次级（多批次累计）；单批次时与以前完全一致。
+  const itemIgnore = ignoreConfigFor(ignoreConfig, item);
   // 与界面（scopeErrors / scopeWarnings）同口径：按**名称**判断作用域，名称缺失才按 id 反查。
   const inScope = function (m) {
     const name = refChannelName(item, m);
@@ -1630,7 +1876,7 @@ export function itemStatsPure(item, ignoreConfig) {
     if (!inScope(w)) return;
     // platform 跟随 item：计算忽略 key 时从 item 注入（source 条目自带，可能为空）。
     const wm = Object.assign({}, w, { platform: item.platform });
-    if (msgIsIgnoredPure('warnings', wm, ignoreConfig)) warningsIgnored++;
+    if (msgIsIgnoredPure('warnings', wm, itemIgnore)) warningsIgnored++;
     else warnings++;
   });
   ((item && item.uncompared) || []).forEach(function (u) { if (inScope(u)) uncompared++; });

@@ -121,6 +121,6 @@ test('界面侧：计划由「结果布局 + 统计方式 + 特性开关」推�
   assert.match(APP, /&& HEALTH_SENT\.plan === planSig/, '计划变化视为输入变化（会重算）');
   assert.match(WORKER, /p\.chunkSize,[\s\S]{0,240}p\.plan,[\s\S]{0,240}p\.filters[\s\S]{0,40}\);/, 'worker 把计划与筛选传给分块计算');
   // 缓存键含计划：关掉再打开图表不能拿旧的半成品结果
-  assert.match(APP, /function healthCacheKey\(date, channel\) \{ return String\(date\) \+ '\|' \+ String\(channel\) \+ '\|' \+ healthPlanSig\(\) \+ '\|' \+ healthFilterSig\(\); \}/);
+  assert.match(APP, /function healthCacheKey\(date, channel\) \{ return String\(date\) \+ '\|' \+ String\(channel\) \+ '\|' \+ healthPlanSig\(\) \+ '\|' \+ healthFilterSig\(\) \+ '\|' \+ healthScopeSig\(\); \}/);
   assert.match(APP, /const plan = healthComputePlan\(\);\s*\r?\n\s*const filters = healthFilters\(\);\s*\r?\n\s*if \(!items\.length\) return computeHealthPure\(items, date, channel, IGNORE_CONFIG, plan, filters\);/, '主线程回退路径也带计划与筛选');
 });

@@ -294,8 +294,8 @@ localStorage（偏好 / 上次批次 / 置顶 / 忽略与收藏镜像）与 Inde
 
 | 键 | 默认值 | 说明 |
 |---|---|---|
-| `mode` | `fields` | 统计方式：`fields` 逐字段 / `items` 逐 Item ID（一个 item 只算一次，含任一失败字段即算失败）/ `platforms` 按平台 Item Id 合并（同一 `platformOriTradeId` 的多个 item 算一个统计单元，组内任一字段失败即该组失败，与「Item 详细列表（平台）」同口径）。**prod 默认 `platforms`** |
-| `cards` | `true` | 摘要卡片（Item 数 / 字段总数 / 通过率 / 警告 / 错误；`items` 与 `platforms` 模式下前两张卡换成对应口径的计数） |
+| `mode` | `fields` | 统计方式：`fields` 逐字段 / `items` 逐 Item ID（一个 item 只算一次，含任一失败字段即算失败）/ `platforms` 按平台 Item Id 合并（同一 `platformOriTradeId` 的多个 item 算一个统计单元，组内任一字段失败即该组失败，与「Item 详细列表（平台）」同口径）。**四份配置（含 prod）默认都是 `fields`** |
+| `cards` | `true` | 摘要卡片（Item 数 / 字段总数 / 通过率 / 警告 / 错误；`items` 与 `platforms` 模式下前两张卡换成对应口径的计数）。**prod 默认 `false`（且选项不可见）** |
 | `charts.overall` | `true` | 整体通过率环图 |
 | `charts.channel` | `true` | 渠道通过率对比 |
 | `charts.failDist` | `true` | 失败分布（按渠道） |
@@ -307,11 +307,12 @@ localStorage（偏好 / 上次批次 / 置顶 / 忽略与收藏镜像）与 Inde
 | `itemsPlatform` | `true` | 下层「Item 详细列表（平台）」：按**平台 Item Id**（`platformOriTradeId`）合并统计，同一平台 Item Id 的多个 item 合成一行（列：Item 数 / 通过 / 失败 / 通过字段数 / 失败字段数 / 字段总数 / 通过率；「通过 / 失败」是**组级**，组内任一字段失败即该组失败，无平台 Item Id 的 item 自成一组）；**四份配置均为 `true`（prod 也启用且选项可见）**。旧键名 `items2` 仍兼容（新配置应用新名） |
 
 > `platforms` 模式要求**同一平台 Item Id 下的 item 属性一致**（`platform` / `productCategory` / `product`）：不一致时该模式下**中止统计**并在顶部提示冲突的平台 Item Id，其它模式只提示、照常统计。
-| `filters.date` | `true` | 筛选行显示「报告日期」 |
-| `filters.channel` | `true` | 筛选行显示「报告渠道」 |
-| `filters.platform` | `true` | 筛选行显示「平台」 |
-| `filters.category` | `false` | 筛选行显示「产品分类」 |
-| `filters.product` | `false` | 筛选行显示「产品」 |
+| `filters.date` | `true` | 筛选行显示「报告日期」（**单选**下拉） |
+| `filters.channel` | `true` | 筛选行显示「报告渠道」（**多选**复选浮层） |
+| `filters.source` | `false` | 筛选行显示「来源渠道」（位置紧跟在「报告渠道」之后；**多选**；默认不勾选） |
+| `filters.platform` | `true` | 筛选行显示「平台」（**多选**） |
+| `filters.category` | `false` | 筛选行显示「产品分类」（**多选**） |
+| `filters.product` | `false` | 筛选行显示「产品」（**多选**） |
 | `show` | 见下 | **统计选项窗口里哪些项对用户可见**（结构与上面的选项一一对应，省略 = 全部可见） |
 
 `show` 子块（完整结构与选项相同，这里只列键名）：
@@ -324,17 +325,19 @@ localStorage（偏好 / 上次批次 / 置顶 / 忽略与收藏镜像）与 Inde
 | `show.dist` | `true` | 显示「错误·警告分布」 |
 | `show.items` | `true` | 显示「Item 详细列表」 |
 | `show.itemsPlatform` | `true` | 显示「Item 详细列表（平台）」 |
-| `show.filters.date` / `.channel` / `.platform` / `.category` / `.product` | `true` | 五个过滤器开关是否可见 |
+| `show.filters.date` / `.channel` / `.source` / `.platform` / `.category` / `.product` | `true` | 六个过滤器开关是否可见 |
 
 要点：
 
 - **未启用的过滤器 = 不存在**：既不显示在筛选行，也不参与统计（内部按「全部」处理）；用户把它关掉时其已选值会重置为「全部」，不会留下「看不见却仍在过滤」的鬼状态。
+- **除「报告日期」外都是多选**：多选之间取并集，一个都不勾 = 全部；底层筛选值是数组（空数组 = 不过滤），所以同一套配置在单选 / 多选上的语义一致。
+- **`filters.source`（来源渠道）是渠道下的子维度**：它的值域来自 `item.channels[].sources[].name`（启用渠道下聚合，选项后面带覆盖的 item 数），不是 `item` 上的一个字符串字段。选中后统计做两件事：① 当前渠道作用域里没有该来源的 item 不参与（也就不会出现在明细表）；② 字段循环只算该来源下的字段、消息只算 `source` 命中该来源的（item 级消息没有 `source`，跟着 item 走）。这样「字段总数 / 通过率 / 明细 / 分布」仍然同源。
 - **`show` 里的 `false` = 对用户隐藏（管理员锁定）**：该项不再出现在「统计选项」窗口里，但仍按 `healthOptions` 里的值生效；`show.filters.date = false` 与 `filters.date` 是两件事——前者让用户看不到这个开关，后者让这个过滤器根本不存在。
 - **整组自动隐藏**：某个分组（统计方式 / 过滤器 / 结果布局，以及结果布局下的 摘要 / 图表 / 明细 子组）一个可见项都不剩时，整组连同标题都不渲染；连整窗一个可见项都没有时，「统计选项」按钮本身也不显示。
 - 「结果布局至少 2 项」的下限会随可见项收缩（`min(2, 可见项数)`），所以把可选项缩到很少时用户仍能应用。
 - 未被统计选项开启的部分**不参与计算**（`healthComputePlan()`），关掉图表 / 分布 / 明细能省掉对应的工作量；已开启部分的数字与全量计算完全一致。
 - 该块省略时使用内置默认值（即上表），只写部分键时其余沿用默认值。
-- **各配置的差异**：`config.json` / `config-dev.json` / `config-test.json` 三项内容相同（`show` 不写 = 全部可见，统计方式默认 `fields`）；`config-prod.json` 则面向「按平台 Item Id 看结果」的场景：`mode` 默认 `platforms`、`itemsPlatform` 为 `true`（「Item 详细列表（平台）」默认启用且选项可见），同时把 `charts.failDist` 与 `dist` 置 `false`（失败分布图、错误·警告分布页签默认不启用），并用 `show` 把「过滤器」整组、`show.charts.failDist`、`show.dist` 置 `false`（这些在统计选项里不显示，用户改不了）——筛选行的日期 / 渠道 / 平台照旧可用，统计方式与平台明细仍可在选项里改。
+- **各配置的差异**：`config.json` / `config-dev.json` / `config-test.json` / `config-prod.json` 的统计方式默认值统一为 `fields`（按 fields 统计）。`config-prod.json` 另外把 `cards` 置 `false`（摘要卡片默认不启用，且 `show.cards` 也置 `false`，用户在统计选项里看不到这个开关），把 `charts.failDist` 与 `dist` 置 `false`（失败分布图、错误·警告分布页签默认不启用），并用 `show` 把「过滤器」整组、`show.charts.failDist`、`show.dist` 置 `false`（这些在统计选项里不显示，用户改不了）；`itemsPlatform` 仍为 `true`（「Item 详细列表（平台）」默认启用且选项可见）。筛选行的日期 / 渠道 / 平台照旧可用，统计方式与平台明细仍可在选项里改。
 
 ## 11. `dataExport`
 

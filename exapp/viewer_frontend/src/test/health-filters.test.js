@@ -40,16 +40,16 @@ function sample() {
   ];
 }
 
-test('筛选默认全部：不传 / 空 / ALL 都等于不过滤', () => {
+test('筛选默认全部：不传 / 空 / ALL / 空数组都等于不过滤', () => {
   const all = computeHealthPure(sample(), 'ALL', 'ALL', {});
   assert.equal(all.total, 8);
   assert.equal(all.perItem.length, 4);
-  assert.deepEqual(normalizeHealthFilters(), { platform: 'ALL', category: 'ALL', product: 'ALL' });
-  assert.deepEqual(normalizeHealthFilters({ platform: '', category: null, product: 'ALL' }),
-    { platform: 'ALL', category: 'ALL', product: 'ALL' });
-  const same = computeHealthPure(sample(), 'ALL', 'ALL', {}, null, { platform: 'ALL', category: 'ALL', product: 'ALL' });
+  const EMPTY = { platform: [], category: [], product: [], source: [] };
+  assert.deepEqual(normalizeHealthFilters(), EMPTY);
+  assert.deepEqual(normalizeHealthFilters({ platform: '', category: null, product: 'ALL', source: [] }), EMPTY);
+  const same = computeHealthPure(sample(), 'ALL', 'ALL', {}, null, { platform: [], category: [], product: [], source: [] });
   assert.equal(same.total, all.total);
-  assert.deepEqual(same.perItem, all.perItem, '筛选为 ALL 时与不传逐字段相同');
+  assert.deepEqual(same.perItem, all.perItem, '筛选为空时与不传逐字段相同');
 });
 
 test('按平台 / 产品分类 / 产品筛选：所有统计结果一起跟着缩小', () => {
@@ -72,6 +72,27 @@ test('按平台 / 产品分类 / 产品筛选：所有统计结果一起跟着�
   assert.equal(prod.failed, 0);
 });
 
+test('多选：数组值取并集（平台 / 产品 / 报告渠道）', () => {
+  const all = computeHealthPure(sample(), 'ALL', 'ALL', {});
+  // 平台多选：两个都勾 = 全部（与不传逐字段相同）
+  const twoPlat = computeHealthPure(sample(), 'ALL', 'ALL', {}, null, { platform: ['P-A', 'P-B'] });
+  assert.equal(twoPlat.total, all.total);
+  assert.deepEqual(twoPlat.perItem, all.perItem);
+  // 只勾一个 = 单选口径
+  const onePlat = computeHealthPure(sample(), 'ALL', 'ALL', {}, null, { platform: ['P-B'] });
+  const singlePlat = computeHealthPure(sample(), 'ALL', 'ALL', {}, null, { platform: 'P-B' });
+  assert.deepEqual(onePlat.perItem, singlePlat.perItem, '数组与字符串入参同口径');
+  // 产品多选：A1(IRS) + A2(FXO)
+  const prods = computeHealthPure(sample(), 'ALL', 'ALL', {}, null, { product: ['IRS', 'FXO'] });
+  assert.deepEqual(prods.items.map((i) => i.tradeId), ['A1', 'A2']);
+  // 报告渠道也是多选：只勾 HKTR 时 total 与单选一致；多选与筛选数组叠加
+  const chMulti = computeHealthPure(sample(), 'ALL', ['HKTR'], {});
+  const chSingle = computeHealthPure(sample(), 'ALL', 'HKTR', {});
+  assert.deepEqual(chMulti.perItem, chSingle.perItem, '渠道数组与字符串同口径');
+  const both = computeHealthPure(sample(), 'ALL', ['HKTR', 'JSFA'], {});
+  assert.equal(both.total, chSingle.total, '样例数据只有 HKTR 有字段，多加一个渠道不改变结果');
+});
+
 test('筛选可与日期 / 渠道叠加，且与分块计算一致', () => {
   const items = sample().concat([item('C1', { reportDate: '2024-08-11', platform: 'P-B', productCategory: 'IR', product: 'IRS' })]);
   const one = computeHealthPure(items, '2024-08-10', 'HKTR', {}, null, { platform: 'P-B' });
@@ -87,25 +108,26 @@ test('筛选可与日期 / 渠道叠加，且与分块计算一致', () => {
   assert.deepEqual(chunked.errAgg, whole.errAgg);
 });
 
-test('界面侧：三个下拉默认「全部」，改值后重新统计，且计入缓存键 / Worker 请求', () => {
-  // 状态：默认全部
-  assert.match(APP, /let HEALTH_PLATFORM = 'ALL';/, '平台默认全部');
-  assert.match(APP, /let HEALTH_CATEGORY = 'ALL';/, '产品分类默认全部');
-  assert.match(APP, /let HEALTH_PRODUCT = 'ALL';/, '产品默认全部');
+test('界面侧：筛选默认全部，多选取并集，改值后重新统计且计入缓存键 / Worker 请求', () => {
+  // 状态：默认全空（空数组 = 全部）；除日期外全部多选
+  assert.match(APP, /let HEALTH_PLATFORM = \[\];/, '平台默认全部');
+  assert.match(APP, /let HEALTH_CATEGORY = \[\];/, '产品分类默认全部');
+  assert.match(APP, /let HEALTH_PRODUCT = \[\];/, '产品默认全部');
   // 值域由数据得出（不写死枚举）+ 各值 item 数
   assert.match(APP, /function healthFilterFacets\(key\) \{/, '筛选值域由数据得出');
-  assert.match(APP, /healthFilterSelect\('healthPlatform', 'sidebarPlatform', 'platform', HEALTH_PLATFORM\)/, '平台下拉');
-  assert.match(APP, /healthFilterSelect\('healthCategory', 'healthProductCategory', 'productCategory', HEALTH_CATEGORY\)/, '产品分类下拉');
-  assert.match(APP, /healthFilterSelect\('healthProduct', 'sidebarProduct', 'product', HEALTH_PRODUCT\)/, '产品下拉');
-  assert.match(APP, /'<option value="ALL"'\s*\+\s*\(value === 'ALL' \? ' selected' : ''\)/, '首项是「全部…」且按当前值选中');
+  assert.match(APP, /if \(healthFilterOn\('platform'\)\) html \+= healthFilterMultiHTML\('platform'\);/, '平台多选');
+  assert.match(APP, /if \(healthFilterOn\('category'\)\) html \+= healthFilterMultiHTML\('category'\);/, '产品分类多选');
+  assert.match(APP, /if \(healthFilterOn\('product'\)\) html \+= healthFilterMultiHTML\('product'\);/, '产品多选');
+  assert.match(APP, /<label class="col-option"><input type="checkbox" data-hval="__ALL__"/, '首项是「全部…」（勾上 = 清空选择）');
   // 改值 → 重新统计（缓存键含筛选签名，不会复用旧结果）
-  assert.match(APP, /if \(e\.target\.id === 'healthPlatform'\) \{ HEALTH_PLATFORM = e\.target\.value; renderHealthBody\(HEALTH_DATE, HEALTH_CHANNEL\); return; \}/);
-  assert.match(APP, /if \(e\.target\.id === 'healthCategory'\) \{ HEALTH_CATEGORY = e\.target\.value; renderHealthBody\(HEALTH_DATE, HEALTH_CHANNEL\); return; \}/);
-  assert.match(APP, /if \(e\.target\.id === 'healthProduct'\) \{ HEALTH_PRODUCT = e\.target\.value; renderHealthBody\(HEALTH_DATE, HEALTH_CHANNEL\); return; \}/);
-  assert.match(APP, /function healthFilterSig\(\) \{ const f = healthFilters\(\); return \[f\.platform, f\.category, f\.product\]\.join\('\|'\); \}/);
+  assert.match(APP, /healthMultiSet\(key, vals\);\s*\n\s*updateHealthMultiBtn\(key\);/, '勾选后写回状态并刷新按钮');
+  assert.match(APP, /listEl\.innerHTML = build\(\); \/\/ 只重绘浮层内部/, '只重绘浮层内部（不重建筛选行）');
+  assert.match(APP, /renderHealthBody\(HEALTH_DATE, HEALTH_CHANNEL\);\s*\n\s*\}\);/, '勾选后重新统计');
+  assert.match(APP, /function healthFilterSig\(\) \{/, '筛选签名计入缓存键');
+  assert.match(APP, /return \[f\.source\.join\(','\),/, '签名按数组展开');
   // 缓存键与 Worker 请求都带上筛选
-  assert.match(APP, /function healthCacheKey\(date, channel\) \{ return String\(date\) \+ '\|' \+ String\(channel\) \+ '\|' \+ healthPlanSig\(\) \+ '\|' \+ healthFilterSig\(\); \}/,
-    '缓存键含筛选签名');
+  assert.match(APP, /function healthCacheKey\(date, channel\) \{ return String\(date\) \+ '\|' \+ String\(channel\) \+ '\|' \+ healthPlanSig\(\) \+ '\|' \+ healthFilterSig\(\) \+ '\|' \+ healthScopeSig\(\); \}/,
+    '缓存键含筛选签名 + 作用域签名');
   assert.match(APP, /const payload = \{ date: date, channel: channel, ignoreConfig: IGNORE_CONFIG, plan: plan, filters: healthFilters\(\) \};/,
     '筛选随 Worker 请求下发');
   assert.match(APP, /computeHealthPure\(items, date, channel, IGNORE_CONFIG, plan, filters\)/, '主线程回退路径也带筛选');

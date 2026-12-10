@@ -91,7 +91,7 @@ test('app：进度条接线（加载 → 计算 → 完成），且大开窗不�
     '多文件加载应上报 load 阶段的 { done, total }');
   // items 只在必要时下发（切日期/渠道时复用 Worker 里那份，避免每次结构化克隆整份数据）。
   assert.match(APP, /const payload = \{ date: date, channel: channel, ignoreConfig: IGNORE_CONFIG, plan: plan, filters: healthFilters\(\) \};/, '健康统计请求应带上计算计划与筛选');
-  assert.match(APP, /if \(!sameInput\) payload\.items = DATA\.items;/);
+  assert.match(APP, /if \(!sameInput\) payload\.items = healthScopeItems\(\);/);
   assert.match(APP, /await workerCall\('health', payload, 8000, notify\)/);
   // ③ 同步回退分块 + 每块让步（否则进度条与界面一起卡死）。
   assert.match(APP, /await new Promise\(function \(r\) \{ setTimeout\(r, 0\); \}\);/);
@@ -179,8 +179,10 @@ test('UI：统计进行中锁定整个健康总览弹窗（✕ / 背景 / ESC / 
   assert.match(APP, /document\.removeEventListener\('keydown', onHoBusyKey, true\);/, '弹窗移除后要摘掉监听');
 
   // ④ 已握焦点的控件：下拉改值 / 搜索框输入都不能在统计中途触发新一轮统计，且显示值要回滚。
+  // （除报告日期外都是多选浮层，它们的锁在 openHealthMulti 的 change 里：忽略并回滚勾选框。）
   assert.match(openBody, /backdrop\.addEventListener\('change', function \(e\) \{\s*\/\/[^\n]*\n\s*(?:\/\/[^\n]*\n\s*)*if \(backdrop\.hasAttribute\('data-ho-busy'\)\) \{/, '锁定时下拉改值应被忽略');
-  assert.match(openBody, /healthDate: HEALTH_DATE, healthChannel: HEALTH_CHANNEL, healthPlatform: HEALTH_PLATFORM/, '下拉回滚用当前已应用的筛选值');
+  assert.match(openBody, /if \(e\.target\.id === 'healthDate'\) e\.target\.value = HEALTH_DATE == null \? '' : String\(HEALTH_DATE\);/, '日期下拉回滚用当前已应用的筛选值');
+  assert.match(APP, /if \(document\.querySelector\('\.modal-backdrop\[data-ho-busy\]'\)\) \{ cb\.checked = !cb\.checked; return; \}/, '锁定时多选勾选应被忽略并回滚');
   assert.match(openBody, /backdrop\.addEventListener\('input', function \(e\) \{\s*\/\/[^\n]*\n\s*if \(backdrop\.hasAttribute\('data-ho-busy'\)\) \{/, '锁定时搜索框输入应被忽略');
   assert.match(openBody, /if \(e\.target\.id === 'healthItemSearch'\) e\.target\.value = HEALTH_ITEM_SEARCH;/, '搜索框显示值要回滚到状态');
 });

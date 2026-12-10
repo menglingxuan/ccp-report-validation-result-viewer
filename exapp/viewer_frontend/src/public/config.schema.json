@@ -321,12 +321,12 @@
             "items",
             "platforms"
           ],
-          "description": "默认统计方式：fields 逐字段 / items 逐 Item ID / platforms 按平台 Trade ID 合并（同一平台 Trade ID 的多个 item 算一个统计单元，组内任一字段失败即该组失败）。",
+          "description": "默认统计方式：fields 逐字段 / items 逐 Item ID / platforms 按平台 Trade ID 合并（同一平台 Trade ID 的多个 item 算一个统计单元，组内任一字段失败即该组失败）。四份配置（含 prod）默认均为 fields。",
           "default": "fields"
         },
         "cards": {
           "type": "boolean",
-          "description": "是否显示摘要卡片。",
+          "description": "是否显示摘要卡片。四份配置中仅 dev / test / config.json 默认 true；prod 默认 false（并且 show.cards 也为 false，选项对用户不可见）。",
           "default": true
         },
         "charts": {
@@ -377,31 +377,36 @@
         },
         "filters": {
           "type": "object",
-          "description": "健康总览筛选行显示哪些下拉（未启用 = 不显示，也不参与统计，按「全部」处理）。",
+          "description": "健康总览筛选行显示哪些筛选器（未启用 = 不显示，也不参与统计，按「全部」处理）。除「报告日期」是单选下拉外，其余均为多选（复选浮层，多选之间取并集，一个都不勾 = 全部）。",
           "properties": {
             "date": {
               "type": "boolean",
-              "description": "报告日期。",
+              "description": "报告日期（单选）。",
               "default": true
             },
             "channel": {
               "type": "boolean",
-              "description": "报告渠道。",
+              "description": "报告渠道（多选）。",
               "default": true
             },
             "platform": {
               "type": "boolean",
-              "description": "平台。",
+              "description": "平台（多选）。",
               "default": true
+            },
+            "source": {
+              "type": "boolean",
+              "description": "来源渠道（多选；位于「报告渠道」之后；默认不启用）。启用后筛选行会多一个按钮，统计只算所选来源渠道下的字段 / 消息。",
+              "default": false
             },
             "category": {
               "type": "boolean",
-              "description": "产品分类。",
+              "description": "产品分类（多选）。",
               "default": false
             },
             "product": {
               "type": "boolean",
-              "description": "产品。",
+              "description": "产品（多选）。",
               "default": false
             }
           },
@@ -469,7 +474,7 @@
             },
             "filters": {
               "type": "object",
-              "description": "五个过滤器开关的可见性。",
+              "description": "六个过滤器开关的可见性。",
               "properties": {
                 "date": {
                   "type": "boolean",
@@ -480,6 +485,10 @@
                   "default": true
                 },
                 "platform": {
+                  "type": "boolean",
+                  "default": true
+                },
+                "source": {
                   "type": "boolean",
                   "default": true
                 },

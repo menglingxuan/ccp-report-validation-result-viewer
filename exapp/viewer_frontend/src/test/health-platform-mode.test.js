@@ -137,7 +137,7 @@ test('healthTotals：fields / items 分支保持不变（未被 platforms 改坏
 });
 
 test('healthGroupStats：platforms 模式下同一平台 Trade ID 在同一维度只算一次', () => {
-  const group = bodyOf('function healthGroupStats(h, channel, keyOf, mode)');
+  const group = bodyOf('function healthGroupStats(h, channel, keyOf, mode, sources)');
   assert.match(group, /const itemMode = mode === 'items' \|\| mode === 'platforms';/, '两种组级口径共用去重逻辑');
   assert.match(group, /const id = byPid\s*\r?\n\s*\? \(it\.platformOriTradeId \|\| it\.tradeId \|\| \('#' \+ idx\)\)/, 'platforms 用平台 Trade ID 作去重键');
   // 行为：同一 pid 的两条 item（其中一条失败）在渠道维度里只算 1 项，且记为失败
@@ -149,7 +149,7 @@ test('healthGroupStats：platforms 模式下同一平台 Trade ID 在同一维�
 test('卡片：platforms 模式换成「Item 数(平台) / 通过 Item(平台)」，不显示字段总数', () => {
   const paint = bodyOf('function paintHealthBody(h)');
   assert.match(paint, /totals\.unit === 'platforms'/, '按口径分支');
-  assert.match(paint, /card\(t\('healthPlatformItems'\), totals\.total\)/, '第一张卡 = Item 数(平台)');
+  assert.match(paint, /card\(t\('healthPlatformItems'\), unitCount\)/, '第一张卡 = Item 数(平台)，取参与统计的组数');
   assert.match(paint, /card\(t\('healthPlatformItemsPassed'\), totals\.passed, 'ok'\)/, '第二张卡 = 通过 Item(平台)');
   // 文案本身就是这两个词（与截图里用户要求的写法一致）
   LANGS.forEach((lang) => {
@@ -158,17 +158,17 @@ test('卡片：platforms 模式换成「Item 数(平台) / 通过 Item(平台)�
   });
   assert.equal(I18N['zh-CN'].healthPlatformItems, 'Item 数(平台)');
   assert.equal(I18N['zh-CN'].healthPlatformItemsPassed, '通过 Item(平台)');
-  // 警告 / 错误卡不随口径变（简单求和口径，与主界面数字一致）
-  assert.match(paint, /warningsEnabled\(\) \? card\(t\('warnings'\), h\.warnings, 'warn'\)/, '警告卡照旧');
-  assert.match(paint, /card\(t\('errors'\), h\.errors, 'bad'\)/, '错误卡照旧');
+  // 警告 / 错误卡不随口径变（简单求和口径，与主界面数字一致）；标签不改编，单位差异放在 hover 说明里
+  assert.match(paint, /warningsEnabled\(\) \? card\(t\('warnings'\), h\.warnings, 'warn', t\('healthMsgCountTip'\)\)/, '警告卡照旧 + hover 说明');
+  assert.match(paint, /card\(t\('errors'\), h\.errors, 'bad', t\('healthMsgCountTip'\)\)/, '错误卡照旧 + hover 说明');
 });
 
 /* ---------------- 4. 列表 2：组级两列 ---------------- */
 
-test('列表 2：表头为 Item 数 | 通过 | 失败 | 通过字段数 | 失败字段数 | 字段总数 | 通过率 | 分布', () => {
+test('列表 2：表头为 Item 数 | 通过 Item 数 | 失败 Item 数 | 字段总数 | 通过字段数 | 失败字段数 | 通过率 | 分布', () => {
   const table = APP.slice(APP.indexOf('function renderHealthPerItem2('), APP.indexOf("/* ---------- 健康总览进度条"));
   const head = table.slice(table.indexOf('<table class="hp-table"><thead><tr>'), table.indexOf('</tr></thead>'));
-  const order = ['healthColItems', "'passItems'", "'failItems'", "'passedFields'", "'failedFields'", 'fieldsTotal', "'rate'", 'healthColDist'];
+  const order = ['healthColItems', 'healthColPassItems', 'healthColFailItems', 'fieldsTotal', 'healthColPassFields', 'healthColFailFields', 'passRate', 'healthColDist'];
   let last = -1;
   order.forEach((k) => {
     const at = head.indexOf(k);
@@ -224,7 +224,7 @@ test('阻断：platforms 模式遇到属性冲突时先提示、直接返回（�
   assert.match(blockSrc, /paintHealthEmpty\(healthNoticeHTML\('err', healthConflictText\(HEALTH_CONFLICTS\)\)\)/, '提示条 + 空态');
   assert.match(blockSrc, /return;/, '直接返回，不继续统计');
   // 预校验本身：在阻断分支之前用「空计划」跑一遍拿 item 清单
-  const preSrc = render.slice(render.indexOf('computeHealthPure(DATA.items'), blockAt);
+  const preSrc = render.slice(render.indexOf('computeHealthPure(healthScopeItems()'), blockAt);
   assert.match(preSrc, /platformGroupConflicts\(scopeItems\)/, '先算冲突清单');
   assert.match(preSrc, /\{ fields: false, perItem: false, counts: false, agg: false \}/, '空计划：不过字段、不看消息');
   // 其它口径：只提示，继续统计
@@ -274,12 +274,11 @@ test('统计选项：三个模式单选，文案按要求改名', () => {
   assert.match(APP, /if \(raw\.mode === 'fields' \|\| raw\.mode === 'items' \|\| raw\.mode === 'platforms'\)/, 'localStorage / 配置同规则');
 });
 
-test('配置契约：schema 允许 platforms，prod 默认用它、其它环境仍是 fields', () => {
+test('配置契约：schema 允许 platforms，四份配置默认都是 fields（可在统计选项里切到平台口径）', () => {
   assert.deepEqual(SCHEMA.properties.healthOptions.properties.mode.enum, ['fields', 'items', 'platforms']);
   CONFIG_FILES.forEach((f) => {
     const cfg = JSON.parse(read(path.join(SRC_DIR, f)));
-    const want = f === 'config-prod.json' ? 'platforms' : 'fields';
-    assert.equal(cfg.healthOptions.mode, want, f + ' 默认统计方式');
+    assert.equal(cfg.healthOptions.mode, 'fields', f + ' 默认统计方式应为按 fields 统计');
   });
 });
 

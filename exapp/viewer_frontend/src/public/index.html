@@ -1383,9 +1383,9 @@
     .hp-seg { height: 100%; }
     .hp-seg.pass { background: var(--pass); }
     .hp-seg.fail { background: var(--fail); }
-    .hp-table .hp-num { font-family: var(--mono); font-variant-numeric: tabular-nums; font-weight: 700; }
+    .hp-table .hp-num { font-family: var(--mono); font-variant-numeric: tabular-nums; font-weight: 400; }
     /* 通过 / 失败 两列与「字段总数」同色（中性色）；红绿只保留在「通过率」列与堆叠条上。 */
-    .hp-item-pct { font-family: var(--mono); font-variant-numeric: tabular-nums; font-weight: 700; white-space: nowrap; }
+    .hp-item-pct { font-family: var(--mono); font-variant-numeric: tabular-nums; font-weight: 400; white-space: nowrap; }
     /* 通过率与其它数值同色（中性）；红绿只保留在「分布」堆叠条上，颜色不再重复编码同一个含义。 */
     .hp-item-open { border: 1px solid var(--ho-line); background: var(--ho-card); color: var(--accent); border-radius: 999px; padding: 3px 10px; font-size: 12px; cursor: pointer; white-space: nowrap; }
     .hp-item-open:hover { border-color: var(--accent); background: var(--accent-bg); }
@@ -2041,6 +2041,9 @@
       background: color-mix(in srgb, var(--fail-bg) 72%, var(--ho-card));
       color: color-mix(in srgb, var(--fail) 78%, var(--text));
     }
+    /* 提示条前缀图标：全部是同一个 ⚠ 形状，警告类用 warn 色、错误 / 阻断类换成 fail 色 */
+    .hn-ico { flex: 0 0 auto; width: 14px; height: 14px; color: var(--warn); }
+    .health-err .hn-ico { color: var(--fail); }
     /* 提示条正文吃掉剩余宽度，✕ 贴在右端；关闭按钮低调但可键盘聚焦 */
     .health-miss .hn-text, .health-skip .hn-text { flex: 1 1 auto; min-width: 0; }
     .health-miss .hn-close, .health-skip .hn-close {
@@ -2058,6 +2061,8 @@
       font-size: 12px;
     }
     .health-card { border: 1px solid var(--ho-line); border-radius: 10px; padding: 9px 12px; background: var(--ho-card); }
+    /* 带 title 说明的卡片（警告 / 错误：按消息条数统计）用 help 光标，提示可以悬停看口径 */
+    .health-card[title] { cursor: help; }
     .health-card .h-label { font-size: 12px; color: var(--muted); }
     .health-card .h-value { font-size: 19px; font-weight: 600; margin-top: 1px; font-family: var(--mono); }
     .health-card .h-value.ok { color: var(--pass); }
@@ -2306,6 +2311,19 @@
     .health-filters { display: contents; }
     /* 平台值最长（OTC-PLATFORM-A / B / C），单独给宽一点的额度；再长才截断。 */
     .health-datebar select#healthPlatform { max-width: 190px; }
+    /* 多选筛选按钮（报告渠道 / 来源渠道 / 平台 / 产品类 / 产品）：与同排的日期下拉同高同圆角，
+       有勾选时高亮；文案过长时截断（完整值在浮层里）。 */
+    .health-datebar .health-multi {
+      display: inline-flex; align-items: center; gap: 4px; max-width: 190px;
+      padding: 5px 8px; border: 1px solid var(--border); border-radius: 8px;
+      background: var(--surface); color: var(--text); font-size: 13px; font-family: inherit;
+      cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .health-datebar .health-multi:hover, .health-datebar .health-multi.active { color: var(--accent); border-color: var(--accent); }
+    .health-datebar .health-multi.has-filter { color: var(--accent); border-color: var(--accent); background: var(--accent-bg); }
+    .health-datebar .health-multi .hm-caret { font-size: 10px; opacity: .7; }
+    /* 浮层内的复选行：值左、item 数右 */
+    .hm-pop .hm-count { margin-left: auto; font-family: var(--mono); font-size: 11px; color: var(--muted); background: var(--hover); border-radius: 999px; padding: 0 7px; }
 
     /* 健康总览统计进度：**整块遮罩 + 背景虚化 + 居中大动画**（仅运行中显示）。
        数据量大时（多文件模式要拉全部 item、或统计几十万字段）这是唯一的「还在跑」信号，

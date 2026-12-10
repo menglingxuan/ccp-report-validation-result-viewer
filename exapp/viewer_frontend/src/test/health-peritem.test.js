@@ -58,20 +58,20 @@ test('「Item 详细列表」：搜索行 + 表格式结果，百分比两位小
   assert.match(body, /id="healthItemSearch"/, '应有搜索框');
   assert.match(body, /placeholder="' \+ esc\(t\('healthItemSearch'\)\)/, '搜索框应提示搜什么');
   assert.equal(/data-fold="peritem"/.test(body), false, '页签里不需要折叠按钮');
-  // 表格列：Item | 通过 | 失败 | 字段总数 | 通过率 | 分布 | 详情
+  // 表格列：Item | 字段总数 | 通过字段数 | 失败字段数 | 通过率 | 分布 | 详情
   assert.match(body, /<table class="hp-table">/, '结果应为表格式');
   const head = body.slice(body.indexOf('<thead>'), body.indexOf('</thead>'));
-  const thOrder = ["t('colItemId')", "t('passed')", "t('failed')", "t('fieldsTotal')", "t('passRate')", "t('healthColDist')"];
+  const thOrder = ["t('colItemId')", "t('fieldsTotal')", "t('healthColPassFields')", "t('healthColFailFields')", "t('passRate')", "t('healthColDist')"];
   let last = -1;
   thOrder.forEach((k) => {
     const at = head.indexOf(k);
     assert.ok(at > last, '表头顺序不对：' + k);
     last = at;
   });
-  // 单元格：通过 / 失败 / 总数 同色（中性色），再是通过率 / 堆叠条 / 详情
-  assert.match(body, /<td class="hp-num mono">' \+ passedN/, '通过列与字段总数同色');
-  assert.match(body, /<td class="hp-num mono">' \+ p\.failed/, '失败列与字段总数同色');
+  // 单元格：字段总数 / 通过字段数 / 失败字段数 同色，再是通过率 / 堆叠条 / 详情
   assert.match(body, /<td class="hp-num mono">' \+ p\.total/, '字段总数列');
+  assert.match(body, /<td class="hp-num mono">' \+ passedN/, '通过字段数列与字段总数同色');
+  assert.match(body, /<td class="hp-num mono">' \+ p\.failed/, '失败字段数列与字段总数同色');
   assert.equal(/hp-num pass|hp-num fail/.test(APP), false, '数值列不再单独着红绿');
   assert.match(body, /class="hp-item-pct">' \+ rateText2\(passedN, p\.total\)/, '通过率列（与其它数值同色）');
   assert.match(body, /class="hp-seg pass" style="width:' \+ passPct/, '绿段 = 通过占比');
@@ -97,7 +97,8 @@ test('搜索：只匹配 item id / 平台 Trade ID，纯前端过滤不重算', 
   const entriesFn = bodyOf('function healthPerItemEntries(h)');
   assert.match(APP, /let HEALTH_ITEM_SEARCH = '';/, '应有列表搜索状态');
   assert.match(entriesFn, /const q = HEALTH_ITEM_SEARCH\.trim\(\)\.toLowerCase\(\);/, '取当前搜索词');
-  assert.match(entriesFn, /p\.id\.toLowerCase\(\)\.indexOf\(q\) !== -1 \|\| pidOf\(p\.id\)\.toLowerCase\(\)\.indexOf\(q\) !== -1/,
+  assert.match(entriesFn, /const id = String\(p\.id == null \? '' : p\.id\)\.toLowerCase\(\);/, '缺 id 的行走安全串而不是崩');
+  assert.match(entriesFn, /id\.indexOf\(q\) !== -1 \|\| String\(pidOf\(p\.id\)\)\.toLowerCase\(\)\.indexOf\(q\) !== -1/,
     '只搜 item id 或平台 Trade ID');
   assert.match(APP, /function platformIdLookup\(on\) \{/, '平台 Trade ID 应走查表');
   assert.match(APP, /m\.set\(it\.tradeId, it\.platformOriTradeId \|\| ''\)/, '查表取 platformOriTradeId');
@@ -192,7 +193,7 @@ test('交互：排序 / 翻页 / 切页签 / 列表搜索走缓存重绘，不�
   assert.match(render, /HEALTH_CACHE = null;/, '开始新一轮计算时应让旧缓存失效');
   assert.match(render, /HEALTH_CACHE = \{ key: healthCacheKey\(HEALTH_DATE, HEALTH_CHANNEL\), result: h \};/, '算完应写入缓存（用归一后的筛选值）');
   // 缓存命中判定必须同时比对日期与渠道（否则切了筛选却拿旧结果）。
-  assert.match(APP, /function healthCacheKey\(date, channel\) \{ return String\(date\) \+ '\|' \+ String\(channel\) \+ '\|' \+ healthPlanSig\(\) \+ '\|' \+ healthFilterSig\(\); \}/, '缓存键带统计计划与筛选');
+  assert.match(APP, /function healthCacheKey\(date, channel\) \{ return String\(date\) \+ '\|' \+ String\(channel\) \+ '\|' \+ healthPlanSig\(\) \+ '\|' \+ healthFilterSig\(\) \+ '\|' \+ healthScopeSig\(\); \}/, '缓存键带统计计划 / 筛选 / 作用域');
   assert.match(APP, /if \(!HEALTH_CACHE \|\| HEALTH_CACHE\.key !== healthCacheKey\(HEALTH_DATE, HEALTH_CHANNEL\)\) \{/);
 });
 
@@ -202,7 +203,7 @@ test('Worker 数据复用：items 仅在输入变化时重新下发（避免每�
   assert.match(WORKER, /if \(!HEALTH_ITEMS\) throw new Error\('health: items not provided'\);/, '无缓存且未下发时应报错，而不是静默算空');
   assert.match(WORKER, /computeHealthChunked\(\s*HEALTH_ITEMS,/, '应基于缓存的 items 计算');
   // 主线程侧：变化条件包含数据数组、懒加载数量、忽略配置 etag、Worker 实例。
-  assert.match(APP, /const sameInput = HEALTH_SENT\.itemsRef === DATA\.items/);
+  assert.match(APP, /const sameInput = HEALTH_SENT\.itemsRef === healthScopeItems\(\)/);
   assert.match(APP, /&& HEALTH_SENT\.loaded === loaded/);
   assert.match(APP, /&& HEALTH_SENT\.ignoreEtag === etag/);
   assert.match(APP, /&& HEALTH_SENT\.instance === WORKER_INSTANCE/);
@@ -228,8 +229,10 @@ test('样式：表格布局、搜索框、两段堆叠条、详情按钮', () =>
   assert.match(HTML, /\.hp-seg\.pass \{ background: var\(--pass\); \}/);
   assert.match(HTML, /\.hp-seg\.fail \{ background: var\(--fail\); \}/);
   assert.match(HTML, /\.hp-table \.hp-num \{[^}]*font-family: var\(--mono\);/, '数值列统一用等宽字体');
+  assert.match(HTML, /\.hp-table \.hp-num \{[^}]*font-weight: 400;/, '明细表统计数字不加粗');
   assert.equal(/\.hp-table \.hp-num\.(pass|fail)/.test(HTML), false, '数值列不再有自己的颜色规则（与字段总数一致）');
   assert.match(HTML, /\.hp-item-pct \{[^}]*font-family: var\(--mono\);/, '通过率用等宽字体');
+  assert.match(HTML, /\.hp-item-pct \{[^}]*font-weight: 400;/, '通过率不加粗');
   assert.equal(/\.hp-item-pct\.(pass|fail)/.test(HTML), false, '通过率不再有自己的颜色规则（与其它数值一致）');
   assert.match(HTML, /\.hp-item-open \{[^}]*border-radius: 999px/, '详情按钮为胶囊形');
   assert.match(HTML, /\.hp-item-meta \{[^}]*text-align: right/, '区间页脚右对齐');

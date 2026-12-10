@@ -42,9 +42,9 @@ test('默认值：按 fields 统计 + 完整布局 + 三个默认过滤器', () 
   assert.match(APP, /const HEALTH_CHARTS = \['overall', 'channel', 'failDist', 'productCat', 'product', 'platform'\];/,
     '六张图表各自可开关');
   assert.match(APP, /charts: \{ overall: true, channel: true, failDist: true, productCat: true, product: true, platform: true \}/);
-  // 过滤器默认：只显示报告日期 / 报告渠道 / 平台（产品分类与产品按需开启）
-  assert.match(APP, /const HEALTH_FILTER_KEYS = \['date', 'channel', 'platform', 'category', 'product'\];/, '五个过滤器键');
-  assert.match(APP, /filters: \{ date: true, channel: true, platform: true, category: false, product: false \}/,
+  // 过滤器默认：只显示报告日期 / 报告渠道 / 平台（来源渠道 / 产品分类 / 产品按需开启）
+  assert.match(APP, /const HEALTH_FILTER_KEYS = \['date', 'channel', 'source', 'platform', 'category', 'product'\];/, '六个过滤器键（来源渠道在报告渠道后）');
+  assert.match(APP, /filters: \{ date: true, channel: true, source: false, platform: true, category: false, product: false \}/,
     '默认启用日期 / 渠道 / 平台');
 });
 
@@ -163,7 +163,7 @@ test('按 item 统计：总数与各维度都按 item 计一次', () => {
   assert.match(totals, /const list = h\.perItem\.filter\(function \(p\) \{ return p\.total > 0; \}\);/, '只算作用域内有字段的 item');
   assert.match(totals, /const failed = list\.filter\(function \(p\) \{ return p\.failed > 0; \}\)\.length;/, '含任一失败字段即算失败 item');
   assert.match(totals, /unit: 'items'/, '标记口径');
-  const group = bodyOf('function healthGroupStats(h, channel, keyOf, mode)');
+  const group = bodyOf('function healthGroupStats(h, channel, keyOf, mode, sources)');
   assert.match(group, /const itemMode = mode === 'items' \|\| mode === 'platforms';/, '支持 item / platforms 口径');
   assert.match(group, /const id = byPid\s*\r?\n\s*\? \(it\.platformOriTradeId \|\| it\.tradeId \|\| \('#' \+ idx\)\)\s*\r?\n\s*: \(it\.tradeId \|\| it\.id \|\| \('#' \+ idx\)\);/, 'item 口径按 id 去重（platforms 按平台 Trade ID）');
   assert.match(group, /m\.set\(id, m\.get\(id\) === true \|\| failed > 0\);/, '多渠道不重复计数，任一失败即失败');
@@ -175,7 +175,7 @@ test('按 item 统计：总数与各维度都按 item 计一次', () => {
   assert.match(paint, /t\('healthPlatformItemsPassed'\)/, 'platforms 口径的正向卡片');
   const charts = bodyOf('function healthChartsHTML(h, channel)');
   assert.match(charts, /const totals = healthTotals\(h\);/, '环图按当前口径');
-  assert.match(charts, /const chList = healthGroupStats\(h, channel, function \(it, ch\) \{ return ch\.name; \}, mode\);/, '图表传入口径');
+  assert.match(charts, /const chList = healthGroupStats\(h, channel, function \(it, ch\) \{ return ch\.name; \}, mode, sources\);/, '图表传入口径 + 来源筛选');
   assert.match(charts, /if \(!healthChartOn\(key\)\) return '';/, '未勾选的图表不渲染');
 });
 
