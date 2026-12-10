@@ -134,6 +134,7 @@
     },
     "fieldLevel": {
       "enabled": true,
+      "defaultOn": true,
       "requiredColumns": [
         "fieldName",
         "eo",

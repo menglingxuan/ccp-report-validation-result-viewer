@@ -205,9 +205,9 @@ REPORT_VIEWER_CONFIG=prod node server.js
 `conversionRule` / `validationRule` / `excelMapping` / `sourceFilter` / `modalRules` /
 `columnHover` / `sidebarSearch` / `compare` /
 `healthOverview` / `globalSearch` / `keyboardShortcuts` / `modalPrints` / `recentBatches` /
-`batchHelp`（docker 帮助图标入口）/ `revealPath`（批次详情「批次目录」双击在系统文件管理器中打开；
-默认仅在 `runType` 为 `dev` / `test` 时开启，生产环境需显式设为 `true`）；
-关闭时批次目录双击不生效，悬停会提示「当前环境未开启『打开目录』功能」/
+`batchHelp`（docker 帮助图标入口）/ `revealPath`（在系统文件管理器中打开目录：批次详情「批次目录」双击 + 数据导出完成后的「在资源管理器中打开」；
+**本仓库四份配置均显式 `true`**（全部本地部署 / 本地运行）；未显式配置时仅 `runType` 为 `dev` / `test` 默认开启，`prod` 需显式设为 `true`）；
+关闭时批次目录双击不生效、导出完成面板改为展示输出目录而不给按钮，悬停会提示「当前环境未开启『打开目录』功能」/
 `descriptionEx`（是否在「任务说明」末尾渲染 `batch-meta.json` 的 `descriptionEx` 扩展内容，只读、懒加载；
 **所有配置文件均显式默认 `true`**，详见 [`DATA_SCHEMA.md` §6.3](DATA_SCHEMA.md)）/
 `clearLocalCache`（是否在**顶栏帮助按钮旁**显示「清除偏好记忆」按钮（逆时针重置箭头图标，内联 SVG）：无二次确认，直接清除**当前作用域**的
@@ -358,6 +358,7 @@ localStorage（偏好 / 上次批次 / 置顶 / 忽略与收藏镜像）与 Inde
 | `requiredItemColumns` | `["tradeId","reportChannel","result"]` | item 级**固定勾选、不可取消**的列（向导里复选框置灰，一定会导出） |
 | `defaultItemColumns` | `["tradeId","reportChannel","result","fieldTotal","fieldPassed","fieldFailed","passRate"]` | item 级列的**默认勾选**（固定列一定在内），用户上次的选择会覆盖它 |
 | `fieldLevel.enabled` | `true` | `false` = 隐藏整个「字段级导出」分区 |
+| `fieldLevel.defaultOn` | **`true`**（本仓库四份配置均开启） | 打开向导时「同时导出字段明细」开关的**默认状态**：`true` 默认已勾选（导出时带上字段明细），`false` 默认关闭、需手动打开；用户上次的开关选择存于 localStorage，优先于本项（`fieldLevel.enabled: false` 时无条件为关） |
 | `fieldLevel.columns.<key>` | 见下 | 字段级列开关，`false` = 不提供该列；**TradeId / 报告渠道两列总是附带** |
 | `fieldLevel.defaultColumns` | — | **已废弃**，改用 `requiredColumns` |
 | `fieldLevel.requiredColumns` | `["fieldName","eo","ao","result"]` | 固定勾选、**不可取消**的明细列（向导里置灰）；其余列（未转换值）由用户自行勾选 |

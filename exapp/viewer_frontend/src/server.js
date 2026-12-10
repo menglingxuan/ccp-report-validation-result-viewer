@@ -31,6 +31,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
+import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { loadConfig, resolveConfigFile, readConfigJson, SRC_ROOT } from './lib/config.js';
 import { scan, sanitizeTags, MAX_BATCH_NAME_LEN, MAX_BATCH_DESC_LEN } from './lib/scanner.js';
@@ -42,7 +43,7 @@ import { writeExportFiles } from './lib/export-writer.js';
 // 验证任务（New Validation 向导）：完全独立的模块 + 独立配置文件 task-config.json
 import { normalizeTaskConfig, sanitizeTaskConfig, TaskRunner, buildTaskArgv, quoteArgv, parseProjectIds } from './lib/task-runner.js';
 // 「在系统文件管理器中打开目录」：Launcher 用绝对路径解析（不依赖 PATH），失败会如实上抛。
-import { openInFileManager } from './lib/reveal.js';
+import { openInFileManager, isNonInteractiveSession } from './lib/reveal.js';
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 // 读取 CLI 参数（--flag value 形式）。
@@ -112,7 +113,8 @@ function resolveFavoritesFile() {
 const FAVORITES_FILE = resolveFavoritesFile();
 
 // 「在系统文件管理器中打开批次目录」开关：features.revealPath 显式设置优先，
-// 否则仅在 dev/test 环境默认开启（生产环境不向客户端暴露打开本地目录的能力）。
+// 否则仅在 dev/test 环境默认开启（未显式配置的 prod 不向客户端暴露打开本地目录的能力）。
+// 本仓库四份配置文件均显式 true（全部本地部署 / 本地运行），与服务默认口径无关。
 const REVEAL_ENABLED = (function () {
   const f = CFG.features || {};
   if (typeof f.revealPath === 'boolean') return f.revealPath;
@@ -612,19 +614,25 @@ function handleBatchAction(req, res) {
 }
 
 // 在系统文件管理器中打开批次目录 / 导出目录。
-// 安全约束：仅当 features.revealPath 开启（dev/test 默认开启，prod 默认关闭）；
+// 安全约束：仅当 features.revealPath 开启（四份配置均显式开启，未配置时 dev/test 默认开启）；
 // 路径必须位于①批次根目录（scan.basedirAbs）或②数据导出根目录（dataExport.output）内，
 // 且为已存在的目录（realpath 后再校验一次）。
 function handleReveal(req, res) {
-  if (!REVEAL_ENABLED) { json(res, 403, { ok: false, error: '当前环境未开启「打开目录」功能' }); return; }
+  if (!REVEAL_ENABLED) { json(res, 403, { ok: false, code: 'disabled', error: '当前环境未开启「打开目录」功能' }); return; }
   // 白名单根目录：批次根 + 导出根（导出根由 resolveExportDir('') 按配置算，可能是相对数据根的子目录或绝对路径）。
   const exportRoot = resolveExportDir('');
   const roots = [path.resolve(CFG.scan.basedirAbs)];
   if (exportRoot && path.isAbsolute(exportRoot)) roots.push(path.resolve(exportRoot));
   // 导出到任意绝对目录时（allowAbsolutePath），只放行「真的刚写过」的那些目录
   RECENT_EXPORT_DIRS.forEach(function (d) { roots.push(path.resolve(d)); });
+  // Windows 路径大小写不敏感（realpath 会把路径改写成磁盘上的真实大小写，配置里的大小写往往不同）
+  const caseFold = function (p) { return process.platform === 'win32' ? String(p).toLowerCase() : String(p); };
   const insideAny = function (p) {
-    return roots.some(function (r) { return p === r || p.startsWith(r + path.sep); });
+    const t = caseFold(p);
+    return roots.some(function (r) {
+      const base = caseFold(r);
+      return t === base || t.startsWith(base + path.sep);
+    });
   };
   let body = '';
   req.on('data', function (c) { body += String(c); });
@@ -640,16 +648,37 @@ function handleReveal(req, res) {
       if (!fs.statSync(real).isDirectory()) { json(res, 400, { ok: false, error: '不是目录：' + real }); return; }
       // 启动文件管理器：成功/失败都要如实回应（失败时前端会提示，不再是无声无息）。
       // 错误消息不带前缀，由前端拼接本地化提示（避免「打开目录失败： 打开目录失败：…」重复）。
+      // 另外把两个「看起来成功但用户看不到」的情况一并告知前端：
+      //   session: 'services' → 服务端跑在 Windows 服务 / 非交互会话，窗口会落在会话 0（用户桌面看不到）；
+      //   remote: true         → 浏览器不在服务器本机，窗口开在服务器上（远程访问时同样看不到）。
+      const session = isNonInteractiveSession(process.platform, process.env) ? 'services' : '';
+      const remote = !isLocalRequest(req);
       openInFileManager(real).then(function (launcher) {
-        json(res, 200, { ok: true, path: real.split(path.sep).join('/'), launcher: launcher });
+        json(res, 200, { ok: true, path: real.split(path.sep).join('/'), launcher: launcher, session: session, remote: remote });
       }).catch(function (e) {
         console.warn('[report-viewer] 打开目录失败：' + (e && e.message ? e.message : e));
-        json(res, 500, { ok: false, error: (e && e.message) ? e.message : String(e) });
+        json(res, 500, { ok: false, session: session, remote: remote, error: (e && e.message) ? e.message : String(e) });
       });
     } catch (e) {
       json(res, 500, { ok: false, error: (e && e.message) ? e.message : String(e) });
     }
   });
+}
+
+// 请求是否来自本机（回环地址或本机任一网卡地址）。
+// 不是本机时，资源管理器窗口会开在**服务器**上，用户在自己电脑上看不到 —— 前端据此给出提示。
+function isLocalRequest(req) {
+  const addr = String((req.socket && req.socket.remoteAddress) || '').replace(/^::ffff:/, '');
+  if (!addr) return true;
+  if (addr === '::1' || addr === '127.0.0.1' || addr.startsWith('127.')) return true;
+  try {
+    const nets = os.networkInterfaces();
+    return Object.keys(nets).some(function (name) {
+      return (nets[name] || []).some(function (n) { return n && n.address === addr; });
+    });
+  } catch (e) {
+    return false;
+  }
 }
 
 // 导出目录的额外限制（默认目录除外）：

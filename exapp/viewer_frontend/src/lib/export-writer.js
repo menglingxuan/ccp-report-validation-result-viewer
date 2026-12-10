@@ -15,12 +15,17 @@ const CSV_BOM = '\uFEFF';
 const CSV_EOL = '\r\n';
 
 // 单元格转义：
-//   含 , " CR LF 时用双引号包裹，内部 " 变 ""（RFC 4180）；
-//   以 = 开头的值前置一个单引号，避免 Excel 当成公式执行（文本本身来自报告数据，可能是任意内容）。
+//   - 含 , " CR LF 或 **制表符**时用双引号包裹，内部 " 变 ""（RFC 4180）；
+//   - **首 / 尾空白**（空格、不换行空格等）也加引号：不加的话部分解析器（含 Excel 的“分列”）
+//     会把两侧空白 trim 掉，存下来就不是原来的值了；
+//   - 公式注入：以 `=` 开头一律前置单引号；`+` / `-` / `@` 开头只在「看起来不像普通数字」时前置，
+//     避免把 `-5`、`+3.2` 这类数值变成文本（单引号只是 Excel 的文本标记，不参与显示）。
+//     数据本身来自报告内容，可能是任意字符，不能让 Excel 当公式执行。
 export function csvCell(value) {
   let s = value == null ? '' : String(value);
-  if (s.charAt(0) === '=') s = "'" + s;
-  if (/[",\r\n]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
+  const looksNumeric = /^[+\-]?\d+(\.\d+)?$/.test(s);
+  if (s.charAt(0) === '=' || (/^[+\-@]/.test(s) && !looksNumeric)) s = "'" + s;
+  if (/[",\r\n\t]/.test(s) || /^\s|\s$/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
   return s;
 }
 
@@ -114,7 +119,13 @@ function xmlEsc(value) {
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;').replace(/'/g, '&apos;')
     // XML 1.0 不允许的控制字符：直接剔除（数据里偶发的 \u0000 等会让 Excel 拒绝打开）
-    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '');
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
+    // 孤立代理项（高位后面没跟低位 / 低位前面没高位）与 U+FFFE / U+FFFF 也不是合法 XML 字符，
+    // 留着会让整个 sheet XML 解析失败（Excel：“发现无法读取的内容”）。先剔高位再剔低位，
+    // 成对的代理项（emoji 等）会被完整保留。
+    .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/g, '')
+    .replace(/(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '')
+    .replace(/[\uFFFE\uFFFF]/g, '');
 }
 
 /** 0 → A，25 → Z，26 → AA…（XLSX 的列引用）。 */
@@ -129,11 +140,22 @@ export function colName(index) {
   return s;
 }
 
-// sheet 名：Excel 限制 31 字符，且不能含 []:*?/\，不能重名。
+// sheet 名 / CSV 文件名：
+//   - Excel 限制 31 字符，不能含 []:*?/\，不能重名，不能以单引号开头/结尾；
+//   - CSV 模式下同一个名字还会当**文件名**用，所以一并按 Windows 文件名的限制处理：
+//     剔除 <>"| 与 C0 控制字符，不以 **点 / 空格** 结尾，避开 CON / PRN / AUX / NUL / COM1-9 / LPT1-9。
+// 前端 app.js 的 exportSheetName() 必须与这里逐字一致（预览清单 = 落盘文件名）。
+const WIN_RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 export function sheetName(raw, used) {
   const seen = used || new Set();
-  let base = String(raw == null ? '' : raw).replace(/[\[\]:*?/\\]/g, '_').replace(/\s+$/g, '').slice(0, 31);
+  let base = String(raw == null ? '' : raw)
+    .replace(/[\[\]:*?/\\<>"|]/g, '_')
+    .replace(/[\u0000-\u001F\u007F]/g, '')
+    .replace(/^'+|'+$/g, '')
+    .slice(0, 31)
+    .replace(/[. ]+$/g, '');
   if (!base) base = 'Sheet';
+  if (WIN_RESERVED.test(base)) base = '_' + base.slice(0, 30);
   let name = base;
   let i = 2;
   while (seen.has(name.toLowerCase())) {

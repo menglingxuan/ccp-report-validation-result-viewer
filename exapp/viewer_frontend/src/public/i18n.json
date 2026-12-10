@@ -66,6 +66,8 @@
     "sidebarStatusWarn": "存在警告",
     "sidebarPlatform": "平台",
     "sidebarProduct": "产品",
+    "sidebarSortTitle": "排序",
+    "sidebarSortRaw": "原始顺序",
     "sidebarDate": "YYYY-mm-dd",
     "sidebarEmpty": "无匹配 item",
     "emptyDataTitle": "暂无数据",
@@ -743,7 +745,14 @@
     "taskSplitHint": "拖动调整输出区宽度",
     "healthMsgCountTip": "温馨提示：该统计项始终仅统计消息条数，而非消息所属的Item数。",
     "healthColPassItems": "通过 Item 数",
-    "healthColFailItems": "失败 Item 数"
+    "healthColFailItems": "失败 Item 数",
+    "sidebarSortIdAsc": "Item Id 升序",
+    "sidebarSortIdDesc": "Item Id 降序",
+    "sidebarSortPidAsc": "Item Id(平台) 升序",
+    "sidebarSortPidDesc": "Item Id(平台) 降序",
+    "exportOpenDirOff": "当前环境未开启「在资源管理器中打开」（features.revealPath），请在服务器上手动打开上面的目录。",
+    "exportOpenRemote": "已在服务器上打开（远程访问时窗口在服务器本机，不会出现在你的电脑上）。",
+    "exportOpenSession0": "服务端运行在非交互会话（Windows 服务 / 计划任务），资源管理器窗口不可见；请在服务器本机打开该目录。"
   },
   "zh-HK": {
     "appTitle": "金融監管報告比較結果",
@@ -812,6 +821,8 @@
     "sidebarStatusWarn": "存在警告",
     "sidebarPlatform": "平台",
     "sidebarProduct": "產品",
+    "sidebarSortTitle": "排序",
+    "sidebarSortRaw": "原始順序",
     "sidebarDate": "YYYY-mm-dd",
     "sidebarEmpty": "無匹配 item",
     "emptyDataTitle": "暫無數據",
@@ -1489,7 +1500,14 @@
     "taskSplitHint": "拖動調整輸出區寬度",
     "healthMsgCountTip": "溫馨提示：該統計項始終僅統計訊息條數，而非訊息所屬的 Item 數。",
     "healthColPassItems": "通過 Item 數",
-    "healthColFailItems": "失敗 Item 數"
+    "healthColFailItems": "失敗 Item 數",
+    "sidebarSortIdAsc": "Item Id 升序",
+    "sidebarSortIdDesc": "Item Id 降序",
+    "sidebarSortPidAsc": "Item Id(平臺) 升序",
+    "sidebarSortPidDesc": "Item Id(平臺) 降序",
+    "exportOpenDirOff": "目前環境未開啟「在檔案總管中開啟」（features.revealPath），請在伺服器上手動開啟上面的目錄。",
+    "exportOpenRemote": "已在伺服器上開啟（遠端存取時視窗在伺服器本機，不會出現在你的電腦上）。",
+    "exportOpenSession0": "伺服器執行於非互動工作階段（Windows 服務 / 排程工作），檔案總管視窗不可見；請在伺服器本機開啟該目錄。"
   },
   "en": {
     "appTitle": "Regulatory Report Comparison Results",
@@ -1558,6 +1576,8 @@
     "sidebarStatusWarn": "Has warnings",
     "sidebarPlatform": "Platform",
     "sidebarProduct": "Product",
+    "sidebarSortTitle": "Sort",
+    "sidebarSortRaw": "Original order",
     "sidebarDate": "YYYY-mm-dd",
     "sidebarEmpty": "No matching item",
     "emptyDataTitle": "No data",
@@ -2235,6 +2255,13 @@
     "taskSplitHint": "Drag to resize the output pane",
     "healthMsgCountTip": "Tip: this figure always counts messages, not the items those messages belong to.",
     "healthColPassItems": "Passed items",
-    "healthColFailItems": "Failed items"
+    "healthColFailItems": "Failed items",
+    "sidebarSortIdAsc": "Item Id ascending",
+    "sidebarSortIdDesc": "Item Id descending",
+    "sidebarSortPidAsc": "Item Id (platform) ascending",
+    "sidebarSortPidDesc": "Item Id (platform) descending",
+    "exportOpenDirOff": "Opening a folder in the file manager is disabled in this environment (features.revealPath); open the folder above manually on the server.",
+    "exportOpenRemote": "Opened on the server (for remote access the window appears on the server, not on your computer).",
+    "exportOpenSession0": "The server runs in a non-interactive session (Windows service / scheduled task), so the file manager window is not visible; open the folder on the server itself."
   }
 }

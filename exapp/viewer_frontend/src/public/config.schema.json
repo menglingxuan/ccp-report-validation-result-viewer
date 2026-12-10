@@ -290,7 +290,7 @@
         },
         "revealPath": {
           "type": "boolean",
-          "description": "批次详情「批次目录」是否支持双击在系统文件管理器中打开（需服务端开启，dev/test 默认 true、prod 默认 false）。"
+          "description": "是否支持在系统文件管理器中打开目录（批次详情「批次目录」双击 / 数据导出完成后的「在资源管理器中打开」）。所有配置文件默认 true；未显式配置时 dev/test 默认开、prod 默认关。"
         },
         "descriptionEx": {
           "type": "boolean",
@@ -668,6 +668,11 @@
             "enabled": {
               "type": "boolean",
               "description": "false 则隐藏「字段级导出」整块。",
+              "default": true
+            },
+            "defaultOn": {
+              "type": "boolean",
+              "description": "打开向导时「同时导出字段明细」开关的默认状态（false = 默认关闭，需手动打开）。用户上次的开关选择存于 localStorage，优先于本项。",
               "default": true
             },
             "columns": {

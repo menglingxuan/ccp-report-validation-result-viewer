@@ -1169,6 +1169,8 @@
     .sidebar-filters { flex-wrap: wrap; }
     .sidebar-filters input[type="search"] { flex: 1 1 100%; }
     .sidebar-filters select { flex: 1 1 auto; }
+    /* 排序下拉：夹在「产品」与「复制」之间，宽度按内容（不抢平台 / 产品的空间） */
+    .sidebar-filters select.side-sort { flex: 0 1 auto; min-width: 148px; max-width: 100%; }
     .sidebar-filters .search-wrap { flex: 1 1 100%; position: relative; }
     .sidebar-filters .search-wrap input { width: 100%; }
     .sidebar-filters .search-clear {
@@ -1979,6 +1981,20 @@
       border: 1px solid var(--exp-line); background: var(--exp-card);
     }
     .exp-done-open { flex: none; }
+    /* 输出目录（「打开目录」不可用时必须展示）与结果面板内的提示行（打开失败 / 会话隔离 / 远程访问） */
+    .exp-done-path {
+      margin-top: 3px;
+      font-family: var(--mono); font-size: 11px; line-height: 1.5; color: var(--muted);
+      word-break: break-all;
+    }
+    .exp-done-note { flex: none; font-size: 12px; line-height: 1.5; color: var(--muted); }
+    .exp-done-note:empty { display: none; }
+    .exp-done-note:not(:empty) {
+      padding: 7px 9px; border-radius: 8px;
+      border: 1px solid color-mix(in srgb, var(--warn) 34%, var(--border));
+      background: color-mix(in srgb, var(--warn) 8%, var(--surface));
+      color: color-mix(in srgb, var(--warn) 60%, var(--text));
+    }
     .exp-filelist {
       flex: none; min-height: 0; overflow: hidden;
       min-width: 0;
@@ -2527,6 +2543,15 @@
           </select>
           <button class="side-multi" id="platformFilterBtn" data-field="itemPlatforms">平台 ▾</button>
           <button class="side-multi" id="productFilterBtn" data-field="itemProducts">产品 ▾</button>
+          <!-- 排序：原始顺序（数据文件顺序）/ Item Id / Item Id(平台)，后两者分升序与降序。
+               取值以 core.js 的 SIDEBAR_SORTS 为准，文案由 applyStaticText() 按语言写入。 -->
+          <select id="itemSort" class="side-sort" title="排序">
+            <option value="raw">原始顺序</option>
+            <option value="id-asc">Item Id 升序</option>
+            <option value="id-desc">Item Id 降序</option>
+            <option value="pid-asc">Item Id(平台) 升序</option>
+            <option value="pid-desc">Item Id(平台) 降序</option>
+          </select>
           <button class="side-multi side-copy" id="itemCopyBtn" type="button" aria-haspopup="menu">复制 ▾</button>
         </div>
         <div class="sidebar-chips" id="sidebarChips"></div>

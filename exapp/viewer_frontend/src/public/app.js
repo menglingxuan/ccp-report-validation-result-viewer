@@ -38,6 +38,8 @@
       normalizeItemSummary,
       // 侧栏「复制结果集」：取 itemId（tradeId）/ platformOriTradeId 的可粘贴值（去重 + 跳过空值）。
       itemFieldValues,
+      // 侧栏列表排序（原始顺序 / Item Id / Item Id(平台)）的纯函数。
+      sortSidebarItems, SIDEBAR_SORTS,
       logFieldKey, logAnchorId, isFieldLogLine,
       // 启用口径（channels[].enabled）与 id 引用解析统一由 core.js 提供，app.js 内不再自行判定。
       enabledChannelsOf, itemStatsPure, refChannelId, refSourceId,
@@ -651,11 +653,15 @@
         msgPageSize: APP_LIMITS.msgPageSize,
         reportDateFilter: '',
         compare: { mode: 'channel', channelA: 'HKTR', channelB: 'JSFA', itemB: '', sort: { key: '', dir: 1 }, filter: { f: '', source: 'ALL', aResult: 'ALL', bResult: 'ALL', diff: 'ALL' }, page: 1, pageSize: 20 },
+        // 侧栏排序：raw（数据文件顺序，默认）/ id-asc / id-desc（tradeId）/
+        // pid-asc / pid-desc（platformOriTradeId）。
+        // 与其它侧栏筛选一样只存在于内存态：切批次 / 回退默认数据时重置。
+        itemSort: 'raw',
       };
       // 从 localStorage 恢复的列可见性可能是「全列隐藏」（历史版本允许），这里兜底为至少 1 列。
       ensureOneFieldCol();
       // 默认选中「侧栏列表的第一项」，而不是数据文件里的第一项：
-      // 侧栏按报告日期倒序展示（filteredItems()），与文件里的顺序无关。
+      // 侧栏顺序来自 filteredItems()（受侧栏「排序」下拉控制，默认原始顺序），与文件里的顺序可能不同。
       // 若固定用 DATA.items[0]，加载批次后常驻导航会显示「26 / 28」这类非 1 的位置，
       // 而且该 item 落在侧栏可视区之外（看起来像选错了 item）。
       const first = filteredItems()[0];
@@ -681,6 +687,9 @@
       // 状态下拉只有 change 事件（没有输入事件驱动），只能显式回写。
       const statusSel = document.getElementById('itemFilter');
       if (statusSel) statusSel.value = state.itemFilter || 'ALL';
+      // 排序下拉同理：切批次 / 回退默认数据后 state.itemSort 重置为 raw，控件要跟着走。
+      const sortSel = document.getElementById('itemSort');
+      if (sortSel) sortSel.value = state.itemSort || 'raw';
       const dateInput = document.getElementById('reportDateFilter');
       if (dateInput) {
         dateInput.value = state.reportDateFilter || '';
@@ -838,6 +847,21 @@
       }
       document.getElementById('platformFilterBtn').textContent = t('sidebarPlatform') + ' ▾';
       document.getElementById('productFilterBtn').textContent = t('sidebarProduct') + ' ▾';
+      // 侧栏排序下拉（原始顺序 / Item Id / Item Id(平台)，分升 / 降序）的选项与提示。
+      // 选项顺序与取值以 core.js 的 SIDEBAR_SORTS 为准，这里只负责按当前语言写文案。
+      const sortSelEl = document.getElementById('itemSort');
+      if (sortSelEl) {
+        const sortKeys = {
+          'raw': 'sidebarSortRaw',
+          'id-asc': 'sidebarSortIdAsc', 'id-desc': 'sidebarSortIdDesc',
+          'pid-asc': 'sidebarSortPidAsc', 'pid-desc': 'sidebarSortPidDesc',
+        };
+        SIDEBAR_SORTS.forEach(function (v, i) {
+          if (sortSelEl.options[i]) sortSelEl.options[i].text = t(sortKeys[v]);
+        });
+        sortSelEl.title = t('sidebarSortTitle');
+        sortSelEl.setAttribute('aria-label', t('sidebarSortTitle'));
+      }
       const copyBtnEl = document.getElementById('itemCopyBtn');
       if (copyBtnEl) copyBtnEl.textContent = t('sidebarCopy') + ' ▾';
       document.querySelectorAll('.report-cat').forEach(function (b) {
@@ -3190,12 +3214,13 @@
         if (state.itemProducts.length && state.itemProducts.indexOf(it.product) === -1) return false;
         return true;
       });
-      list.sort(function (a, b) { return b.reportDate.localeCompare(a.reportDate); });
-      return list;
+      // 排序：原始顺序（数据文件顺序，默认）/ Item Id / Item Id(平台)。
+      // 以前这里恒按报告日期倒序；现在由侧栏的排序下拉决定（默认保持数据文件顺序）。
+      return sortSidebarItems(list, state.itemSort);
     }
 
     function sidebarSig() {
-      return [state.itemSearch, state.reportDateFilter, state.itemFilter, state.itemPlatforms.join(','), state.itemProducts.join(',')].join('|');
+      return [state.itemSearch, state.reportDateFilter, state.itemFilter, state.itemPlatforms.join(','), state.itemProducts.join(','), state.itemSort].join('|');
     }
 
     function sidebarItemHTML(it, q) {
@@ -8415,7 +8440,11 @@ export function parseHash(raw) {
         // 目录策略的服务端校验结果（驱动器根 / 系统目录 / 非空目录），非空即禁止导出
         dirPolicy: '',
         itemFields: itemFields,
-        fieldLevel: prefs.fieldLevel === true && cfg.fieldLevel.enabled !== false,
+        // 字段级开关：用户上次的选择（预置）优先；没有记录时用配置 fieldLevel.defaultOn（默认 true）。
+        // fieldLevel.enabled === false 时整块隐藏，开关强制为关。
+        fieldLevel: cfg.fieldLevel.enabled !== false && (typeof prefs.fieldLevel === 'boolean'
+          ? prefs.fieldLevel
+          : cfg.fieldLevel.defaultOn !== false),
         fieldCols: fieldCols,
         // 列顺序（拖拽可调；导出按此顺序输出）
         itemOrder: exportOrderKeys(EXPORT_ITEM_FIELDS.filter(function (f) { return exportItemFieldOn(cfg, f[0]); }).map(function (f) { return f[0]; }), prefs.itemOrder),
@@ -8556,13 +8585,21 @@ export function parseHash(raw) {
       if (s.split(/[\\/]+/).some(function (x) { return x === '..'; })) return 'bad';
       return '';
     }
-    // 与 lib/export-writer.js 的 sheetName() 完全一致（Excel sheet 名 / CSV 文件名的清洗规则）：
-    // 去掉 []:*?/\ → _、去尾部空白、截到 31 字符、空名回退 Sheet、重名补 -2/-3 后缀。
+    // 与 lib/export-writer.js 的 sheetName() **逐字一致**（Excel sheet 名 / CSV 文件名的清洗规则）：
+    // 去掉 []:*?/\<>"| → _、剔除控制字符、去首尾单引号、截到 31 字符、不以点/空格结尾、
+    // 避开 Windows 保留名（CON/PRN/AUX/NUL/COM1-9/LPT1-9）、空名回退 Sheet、重名补 -2/-3 后缀。
     // 预览的「文件清单 / 工作表清单」必须用它算出同样的名字，否则用户看到的和落盘的对不上。
+    const EXPORT_WIN_RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
     function exportSheetName(raw, used) {
       const seen = used || new Set();
-      let base = String(raw == null ? '' : raw).replace(/[\[\]:*?/\\]/g, '_').replace(/\s+$/g, '').slice(0, 31);
+      let base = String(raw == null ? '' : raw)
+        .replace(/[\[\]:*?/\\<>"|]/g, '_')
+        .replace(/[\u0000-\u001F\u007F]/g, '')
+        .replace(/^'+|'+$/g, '')
+        .slice(0, 31)
+        .replace(/[. ]+$/g, '');
       if (!base) base = 'Sheet';
+      if (EXPORT_WIN_RESERVED.test(base)) base = '_' + base.slice(0, 30);
       let name = base;
       let i = 2;
       while (seen.has(name.toLowerCase())) {
@@ -9082,6 +9119,10 @@ export function parseHash(raw) {
       const r = st.result;
       if (!r) return '<div class="empty">' + esc(t('exportNothing')) + '</div>';
       const files = Array.isArray(r.files) ? r.files : [];
+      // 服务端没开 features.revealPath 时不渲染「打开目录」按钮（否则点了只会得到 403，静默失败）；
+      // 改为把输出目录直接展示出来，用户自己拷到资源管理器里打开。
+      const revealOn = !!APP_FEATURES.revealPath;
+      const outDir = String(r.baseDir || r.dir || '');
       const totalBytes = files.reduce(function (a, f) { return a + (Number(f.bytes) || 0); }, 0);
       // 只列前 8 个（够看清产物构成），剩下的折成一行文字，不再给长列表加满屏滚动
       const head = files.slice(0, 8);
@@ -9096,7 +9137,7 @@ export function parseHash(raw) {
         '</div>';
       }).join('');
       // 布局：成功横幅（标题 + 摘要 + 打开目录）→ 文件清单（表头带数量，可滚动）
-      // 输出路径不再重复展示（预览里已经有，直接点「在资源管理器中打开」就行）
+      // 输出路径：能点「在资源管理器中打开」时不再重复展示；按钮不可用时必须给出来，否则用户无从下手。
       return '<div class="exp-done">' +
         '<div class="exp-done-banner">' +
           '<span class="exp-done-ico" aria-hidden="true">✓</span>' +
@@ -9104,9 +9145,11 @@ export function parseHash(raw) {
             '<div class="exp-done-title">' + esc(t('exportDoneTitle')) + '</div>' +
             '<div class="exp-done-sub">' + esc(t('exportDoneTotal').replace('{n}', String(files.length)).replace('{size}', exportSize(totalBytes))) +
               '<span class="exp-done-fmt">' + esc(st.format === 'xlsx' ? 'Excel (.xlsx)' : 'CSV') + '</span></div>' +
+            (revealOn ? '' : '<div class="exp-done-path" title="' + esc(outDir) + '">' + esc(outDir) + '</div>') +
           '</div>' +
-          '<button type="button" class="tool-btn primary exp-done-open" data-exp-open>' + esc(t('exportOpenDir')) + '</button>' +
+          (revealOn ? '<button type="button" class="tool-btn primary exp-done-open" data-exp-open>' + esc(t('exportOpenDir')) + '</button>' : '') +
         '</div>' +
+        '<div class="exp-done-note" id="expDoneNote">' + (revealOn ? '' : esc(t('exportOpenDirOff'))) + '</div>' +
         '<div class="exp-filelist">' +
           '<div class="exp-file exp-file-head">' +
             '<span class="exp-file-ico" aria-hidden="true"></span>' +
@@ -9669,10 +9712,23 @@ export function parseHash(raw) {
         }
         if (tgt.hasAttribute('data-exp-open')) {
           if (!st.result || !st.result.dir) return;
+          tgt.disabled = true;
           fetch('/api/reveal', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: st.result.dir }) })
-            .then(function (r) { return r.json(); })
-            .then(function (j) { if (!j || j.ok !== true) setExportNote(tgt, (j && j.error) ? j.error : t('exportOpenDirFail')); })
-            .catch(function () { setExportNote(tgt, t('exportOpenDirFail')); });
+            .then(function (r) { return r.json().catch(function () { return null; }); })
+            .then(function (j) {
+              tgt.disabled = false;
+              // 失败：把原因写到结果面板里的 #expDoneNote（第 3 步 footer 是隐藏的，写到那里用户看不见）
+              if (!j || j.ok !== true) {
+                const msg = (j && j.code === 'disabled') ? t('exportOpenDirOff')
+                  : ((j && j.error) ? t('exportOpenDirFail') + '：' + j.error : t('exportOpenDirFail'));
+                setExportNote(tgt, msg);
+                return;
+              }
+              // 成功但用户很可能「看不到窗口」的两种情况，如实说明
+              if (j.session === 'services') setExportNote(tgt, t('exportOpenSession0'));
+              else if (j.remote === true) setExportNote(tgt, t('exportOpenRemote'));
+            })
+            .catch(function () { tgt.disabled = false; setExportNote(tgt, t('exportOpenDirFail')); });
         }
       });
       document.body.appendChild(backdrop);
@@ -9681,6 +9737,9 @@ export function parseHash(raw) {
     function setExportNote(btn, msg) {
       const note = document.getElementById('expNote');
       if (note) note.textContent = msg;
+      // 第 3 步（结果面板）footer 整条隐藏，同一个提示必须同时写到结果面板里才看得见
+      const done = document.getElementById('expDoneNote');
+      if (done) done.textContent = msg;
     }
 
     function openHelp() {
@@ -10322,6 +10381,15 @@ export function parseHash(raw) {
         state.sidebarPage = 1;
         renderSidebar();
         renderSidebarChips();
+      });
+
+      // 侧栏排序：原始顺序 / Item Id 升•降 / Item Id(平台) 升•降。
+      // 只换顺序，不重算任何统计；非法值回落 raw。
+      document.getElementById('itemSort').addEventListener('change', function (e) {
+        const v = e.target.value;
+        state.itemSort = SIDEBAR_SORTS.indexOf(v) === -1 ? 'raw' : v;
+        state.sidebarPage = 1;
+        renderSidebar();
       });
 
       document.getElementById('sidebarChips').addEventListener('click', function (e) {

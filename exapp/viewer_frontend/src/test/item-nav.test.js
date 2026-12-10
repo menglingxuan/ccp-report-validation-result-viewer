@@ -106,7 +106,7 @@ test('重算时机：渲染（含筛选标签）后刷新常驻导航', () => {
 test('默认选中「侧栏列表第一项」，而不是数据文件里的第一项', () => {
   const init = bodyOf('function initState() {', 2600);
   assert.equal(/itemId: DATA\.items\.length \? DATA\.items\[0\]\.tradeId/.test(init), false,
-    '不应再用数据文件里的第一项（侧栏按报告日期倒序，两者顺序不同）');
+    '不应再用数据文件里的第一项（侧栏顺序受「排序」下拉控制，两者可能不同）');
   assert.match(init, /const first = filteredItems\(\)\[0\];/, '应按侧栏（排序 + 筛选后）列表取首项');
   assert.match(init, /if \(first\) state\.itemId = first\.tradeId;/, '默认 itemId = 侧栏首项');
   // 多文件模式的预加载也要跟着走，否则选中项还没 hydrate

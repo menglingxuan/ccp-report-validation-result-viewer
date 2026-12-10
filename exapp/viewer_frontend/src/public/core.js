@@ -1888,6 +1888,46 @@ export function itemStatsPure(item, ignoreConfig) {
   };
 }
 
+/* ---------- 侧栏列表排序（纯函数，便于单测） ---------- */
+// 侧栏「排序」下拉的全部取值（也是 HTML <option> 与 state 白名单的唯一来源）。
+//   raw        = 原始顺序（数据文件 / 批次清单里的顺序，不做任何比较）
+//   id-asc/desc    = 按 tradeId
+//   pid-asc/desc   = 按 platformOriTradeId
+// 注意：`raw` **不等于**「报告日期降序」—— 数据文件里的先后由生成方决定，两者可能完全不同。
+export const SIDEBAR_SORTS = ['raw', 'id-asc', 'id-desc', 'pid-asc', 'pid-desc'];
+
+/**
+ * 侧栏 item 列表的排序。
+ *
+ * `mode` 取 `SIDEBAR_SORTS` 之一；非法值（含 `undefined`）按 `raw` 处理，永远不抛错。
+ *
+ * 三点约定：
+ *   - **空值恒排最后**（不随升 / 降序翻转）：缺 `platformOriTradeId` 的 item
+ *     不该因为选了降序就顶到最前面；
+ *   - **稳定排序**：主键相同时保留入参里的相对顺序（ES2019 起 `Array#sort` 保证稳定），
+ *     因此同一平台 Item Id 下多条 item 的顺序仍与数据一致；
+ *   - **自然排序**（`numeric: true`）：`T-1-2` 排在 `T-1-10` 前面，不会按字典序错位。
+ * 永远返回新数组，不改入参。
+ */
+export function sortSidebarItems(items, mode) {
+  const list = Array.isArray(items) ? items.slice() : [];
+  const m = String(mode == null ? 'raw' : mode);
+  if (SIDEBAR_SORTS.indexOf(m) === -1 || m === 'raw') return list; // raw：保持原顺序
+  const desc = /-desc$/.test(m);
+  const base = m.replace(/-(asc|desc)$/, '');
+  const keyOf = base === 'pid'
+    ? function (it) { return it && it.platformOriTradeId ? String(it.platformOriTradeId) : ''; }
+    : function (it) { return it && it.tradeId ? String(it.tradeId) : ''; };
+  list.sort(function (a, b) {
+    const ka = keyOf(a), kb = keyOf(b);
+    // 空值排最后（缺失键的 item 不该顶到最前面，两个方向一致）
+    if (!ka || !kb) return ka ? -1 : (kb ? 1 : 0);
+    const c = ka.localeCompare(kb, undefined, { numeric: true });
+    return desc ? -c : c;
+  });
+  return list;
+}
+
 /* ---------- 侧栏「复制结果集」：取某个标识字段的可粘贴值 ---------- */
 // 只允许 item 上真实存在的稳定标识列（白名单，避免误复制派生的统计字段）。
 export const COPYABLE_ITEM_FIELDS = ['tradeId', 'platformOriTradeId'];
@@ -1895,7 +1935,7 @@ export const COPYABLE_ITEM_FIELDS = ['tradeId', 'platformOriTradeId'];
 /**
  * 从一批 item 里取出某个标识字段的值，供「复制当前结果集的 itemId / platformOriTradeId」使用。
  *
- *   - 顺序 = 入参顺序（即侧栏列表顺序：报告日期降序，同日期保持原序）；
+ *   - 顺序 = 入参顺序（即侧栏列表顺序：受侧栏「排序」下拉控制，默认数据文件原始顺序）；
  *   - 空值 / 非字符串 / 纯空白 → **跳过**并计入 `skipped`（不产出空行，避免粘贴出脏数据）；
  *   - `dedupe`（默认 **true**）按**首次出现顺序**去重：同一个 `platformOriTradeId` 可能对应多条 item；
  *   - 非白名单字段直接返回空结果（`field` 非法时不复制任何东西，而不是复制 `undefined`）。

@@ -55,7 +55,7 @@
     "modalPrints": true,
     "recentBatches": true,
     "batchHelp": false,
-    "revealPath": false,
+    "revealPath": true,
     "descriptionEx": true,
     "clearLocalCache": false,
     "homeButton": false,
@@ -157,6 +157,7 @@
     },
     "fieldLevel": {
       "enabled": true,
+      "defaultOn": true,
       "requiredColumns": [
         "fieldName",
         "eo",

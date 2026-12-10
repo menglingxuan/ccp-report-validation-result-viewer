@@ -13,6 +13,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { sheetName as writerSheetName } from '../lib/export-writer.js';
 
 const SRC_DIR = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const PUBLIC_DIR = path.join(SRC_DIR, 'public');
@@ -87,6 +88,23 @@ test('配置：四份配置都带 dataExport，且每个键都被 schema 声明'
   Object.keys(CONFIGS).forEach(function (name) {
     assert.equal(JSON.stringify(CONFIGS[name].dataExport), base, name + ' 的 dataExport 应与 config.json 相同');
   });
+});
+
+test('字段明细默认导出：四份配置 fieldLevel.defaultOn = true，schema 已声明，向导默认勾选', () => {
+  Object.keys(CONFIGS).forEach(function (name) {
+    assert.equal(CONFIGS[name].dataExport.fieldLevel.defaultOn, true, name + ' 应默认导出字段明细');
+    assert.equal(CONFIGS[name].dataExport.fieldLevel.enabled, true, name + ' 字段级导出应可见');
+  });
+  const fl = SCHEMA.properties.dataExport.properties.fieldLevel.properties;
+  assert.equal(fl.defaultOn.type, 'boolean', 'schema 应声明 fieldLevel.defaultOn');
+  assert.equal(fl.defaultOn.default, true, 'schema 默认值应为 true');
+  assert.equal(SCHEMA.properties.dataExport.properties.fieldLevel.additionalProperties, false, 'fieldLevel 不应允许未知键');
+  const dflt = bodyOf('function exportDefaultState()');
+  // 用户上次的开关选择优先；没有记录时用配置默认值（以前是「没记录就关」）
+  assert.match(dflt, /typeof prefs\.fieldLevel === 'boolean'/, '用户上次的开关选择优先');
+  assert.match(dflt, /: cfg\.fieldLevel\.defaultOn !== false\)/, '没有记录时取配置默认值（默认导出）');
+  assert.match(dflt, /cfg\.fieldLevel\.enabled !== false &&/, 'fieldLevel.enabled = false 时强制关闭');
+  assert.equal(/fieldLevel: prefs\.fieldLevel === true/.test(dflt), false, '不再固化为「没记录就关」');
 });
 
 test('配置：features.dataExport 四份都显式 true，schema 已声明', () => {
@@ -340,7 +358,8 @@ test('预览与执行：sheet 数超阈值提示改用 CSV，超硬上限禁止�
   assert.match(step3, /const head = files\.slice\(0, 8\);/, '最多只列前 8 个文件');
   assert.match(step3, /class="exp-file-more" title=/, '超过 8 个只给一个省略号');
   assert.match(step3, /class="exp-done-banner"/, '顶部成功横幅（标题 + 摘要 + 打开目录）');
-  assert.equal(/exp-done-path/.test(step3), false, '结果面板不再重复展示输出路径');
+  // 输出路径：能点「在资源管理器中打开」时不重复展示；revealPath 关闭时必须给出来（否则点了也没反应）
+  assert.match(step3, /\(revealOn \? '' : '<div class="exp-done-path"/, '仅在无法打开目录时展示输出路径');
   assert.equal(/exp-done-stats/.test(step3), false, '不再有统计块（数字已在横幅摘要里）');
   assert.equal(/exp-block-label/.test(step3), false, '不再有「输出目录 / 文件」小标题');
   assert.equal(/exp-done-actions/.test(step3), false, '结果面板底部不再放按钮行');
@@ -443,6 +462,47 @@ test('后端：/api/export 落盘、baseName 拒绝越界、请求体上限、/a
   assert.ok(APP.indexOf('sizeBytes') === -1, '不应再保留异步体积状态');
   // CSV 侧：同名不覆盖（文件数 = 报告数 = 磁盘数）
   assert.match(WRITER, /const used = new Set\(\);\s*\n\s*\(o\.fields \|\| \[\]\)\.forEach/, 'CSV 字段文件名共享一个 used 集合');
+});
+
+test('sheet 名规则：前端 exportSheetName 与 lib/export-writer.js 的 sheetName 逐字一致（预览清单 = 落盘文件名）', () => {
+  const src = bodyOf('function exportSheetName(raw, used)');
+  const front = new Function('EXPORT_WIN_RESERVED', 'return ' + src)(/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i);
+  const cases = ['T-20240814-1001', 'a<>b"c|d', 'con', 'lpt9', 'x. ', "'q'", 'a\u0001b', '', '   ',
+    'x'.repeat(40), 'a[b]:c*d?e/f\\g', 'T-1', 'T-1', 'trail  '];
+  const frontSeen = new Set();
+  const writerSeen = new Set();
+  cases.forEach((c, i) => {
+    assert.equal(front(c, frontSeen), writerSheetName(c, writerSeen), '第 ' + i + ' 个不一致：' + JSON.stringify(c));
+  });
+  assert.equal(Array.from(frontSeen).join('|'), Array.from(writerSeen).join('|'), '去重后的集合也一致');
+});
+
+test('打开目录：revealPath 关闭时不渲染按钮但给出路径；失败 / 会话隔离 / 远程访问都有可见提示', () => {
+  const done = bodyOf('function expStep3HTML(st)');
+  assert.match(done, /const revealOn = !!APP_FEATURES\.revealPath;/, '按钮显隐跟随 features.revealPath');
+  assert.match(done, /\(revealOn \? '<button type="button" class="tool-btn primary exp-done-open" data-exp-open>/, '未开启时不渲染按钮（避免点了只得 403）');
+  assert.match(done, /id="expDoneNote"/, '结果面板内要有提示行（第 3 步 footer 是隐藏的，写那里用户看不见）');
+  assert.match(done, /exportOpenDirOff/, '未开启时直接说明原因');
+  // 提示必须同时写到结果面板，而不是只写隐藏的 footer
+  assert.match(APP, /const done = document\.getElementById\('expDoneNote'\);/, 'setExportNote 同步写结果面板');
+  assert.match(APP, /if \(j\.session === 'services'\) setExportNote\(tgt, t\('exportOpenSession0'\)\);/, '会话隔离（Windows 服务）提示');
+  assert.match(APP, /else if \(j\.remote === true\) setExportNote\(tgt, t\('exportOpenRemote'\)\);/, '远程访问提示');
+  assert.match(APP, /j\.code === 'disabled'/, '403 disabled 走专门文案');
+  // 服务端：会话类型 / 是否本机访问 / Windows 路径大小写不敏感 / 可判别 code
+  assert.match(SERVER, /isNonInteractiveSession\(process\.platform, process\.env\)/, '服务端上报会话类型');
+  assert.match(SERVER, /const remote = !isLocalRequest\(req\);/, '服务端判断是否本机访问');
+  assert.match(SERVER, /function isLocalRequest\(req\)/, '应有本机访问判断');
+  assert.match(SERVER, /process\.platform === 'win32' \? String\(p\)\.toLowerCase\(\)/, 'Windows 白名单比较大小写不敏感');
+  assert.match(SERVER, /code: 'disabled'/, '未开启时给出可判别 code');
+  // 文案三语齐全
+  ['exportOpenDirOff', 'exportOpenRemote', 'exportOpenSession0'].forEach(function (k) {
+    LANGS.forEach(function (lang) { assert.equal(typeof I18N[lang][k], 'string', lang + ' 缺 ' + k); });
+  });
+  // 本地部署 / 本地运行：四份配置都显式开启「打开目录」（含 prod），否则导出后按钮根本不出现
+  Object.keys(CONFIGS).forEach(function (name) {
+    assert.equal(CONFIGS[name].features.revealPath, true, name + ' 应显式开启 features.revealPath');
+  });
+  assert.equal(SCHEMA.properties.features.properties.revealPath.description.indexOf('默认 true') !== -1, true, 'schema 说明应写明四份配置默认 true');
 });
 
 test('布局：选项分 ① 格式与范围 / ② 导出内容，Item 级与字段级视觉区隔', () => {
