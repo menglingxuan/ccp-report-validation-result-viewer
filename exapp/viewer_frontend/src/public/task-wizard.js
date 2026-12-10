@@ -5,8 +5,12 @@
 //     `task-config.json`（由服务端 /api/task/config 下发），前端不硬编码任何 CLI 参数；
 //   · 执行时把抽屉切成「终端面板」，用 SSE 接收子进程输出（保留 ANSI 转义），
 //     由 ./ansi.js 增量渲染成彩色 HTML；
-//   · 执行期间整窗锁定：✕ / 背景点击 / ESC / Tab / 已握焦点的控件全部无效，
-//     只留一个【停止】（配置限制之外唯一可用的操作）。
+//   · 执行期间整窗锁定：✕ / Tab / 已握焦点的控件全部无效，
+//     只留一个【停止】（配置限制之外唯一可用的操作）；
+//   · 关窗只有一个入口：右上角的 ✕。点遮罩、按 ESC 都不关（ESC 的全局处理在 app.js 里
+//     遇到 .tw-backdrop 直接返回）—— 避免误点把这一轮填写或已经跑完的结果关掉；
+//   · 版式分两种：第 1 步（验证路径）是一排可选路线卡；其余步骤统一「居中大标题 + 一句话 +
+//     一张卡片」（卡片里分别是可选卡 / 大号数字 + 输入区 / 复选行 / 字段 / 提醒清单）。
 import { AnsiStream, stripAnsi } from './ansi.js';
 
 const MAX_DOM_CHARS = 400000;
@@ -42,11 +46,19 @@ export function openTaskWizard(deps) {
   const st = {
     cfg: null,
     step: 0,
+    // 已经走到过的最大步序：预览只拼「走到过」的步骤（第 2 步不出现 --env），
+    // 而从后面的步骤退回前面时不会缩小它（选过的参数仍在命令里）。
+    reached: 0,
     typeId: '',
     date: yesterday(),
     env: '',
     projectsText: '',
+    // 验证项目的选项卡：projTab = 当前选项卡的参数名，projTexts = 每个选项卡各自的输入内容
+    projTab: '',
+    projTexts: {},
     fileName: '',
+    // 「选择文件」单独绑定到参数时，真正传给命令行的路径（可手动改）
+    filePath: '',
     options: {},
     meta: { name: '', desc: '', tags: '' },
     acknowledged: false,
@@ -71,8 +83,9 @@ export function openTaskWizard(deps) {
     '<aside class="tw-drawer" role="dialog" aria-modal="true" aria-label="' + esc(t('taskWizardTitle')) + '">' +
       '<header class="tw-head">' +
         '<span class="tw-title">' + esc(t('taskWizardTitle')) + '</span>' +
-        '<span class="tw-sub" id="twSub"></span>' +
-        '<button type="button" class="tw-close" data-tw-close aria-label="' + esc(t('closeLabel')) + '" title="' + esc(t('closeLabel')) + '">✕</button>' +
+        '<span class="tw-typebadge" id="twTypeBadge" hidden></span>' +
+        // 全窗唯一的关闭入口：右上角 ✕（点遮罩 / ESC 都不关，见下方 click 与 app.js 的 ESC 处理）
+        '<button type="button" class="tw-close" data-tw-close aria-label="' + esc(t('taskClose')) + '" title="' + esc(t('taskClose')) + '">✕</button>' +
       '</header>' +
       '<div class="tw-stage">' +
         '<button type="button" class="tw-nav tw-nav-prev" data-tw-prev aria-label="' + esc(t('taskPrev')) + '" title="' + esc(t('taskPrev')) + '">‹</button>' +
@@ -87,8 +100,8 @@ export function openTaskWizard(deps) {
   const closeBtn = backdrop.querySelector('[data-tw-close]');
   const bodyEl = backdrop.querySelector('#twBody');
   const footEl = backdrop.querySelector('#twFoot');
-  const subEl = backdrop.querySelector('#twSub');
   const previewBarEl = backdrop.querySelector('#twPreviewBar');
+  const typeBadgeEl = backdrop.querySelector('#twTypeBadge');
   const navPrevEl = backdrop.querySelector('[data-tw-prev]');
   const navNextEl = backdrop.querySelector('[data-tw-next]');
 
@@ -111,6 +124,14 @@ export function openTaskWizard(deps) {
   }
   function maxProjects() { return (st.cfg && st.cfg.steps.projects.maxItems) || 2000; }
 
+  // 默认报告日期：按配置 steps.date.defaultOffsetDays 偏移（默认 -1 = 昨天）。
+  // 打开向导与【新报告验证】都走这里，保证两条路径的默认值一致。
+  function defaultDate() {
+    const d = st.cfg && st.cfg.steps && st.cfg.steps.date;
+    const off = d && Number.isFinite(d.defaultOffsetDays) ? d.defaultOffsetDays : -1;
+    return shiftYmd(off);
+  }
+
   // 当前步骤的校验结果：{ ok, msg }
   function validateStep(id) {
     const cfg = st.cfg || { steps: {} };
@@ -123,11 +144,15 @@ export function openTaskWizard(deps) {
       return { ok: true, msg: '' };
     }
     if (id === 'env') {
-      const values = (cfg.steps.env && cfg.steps.env.values) || [];
+      const conf = cfg.steps.env || {};
+      const values = conf.values || [];
+      // 环境是必填项（steps.env.required，默认 true）：没选就不能进入下一步；
+      // 允许上一步。配了 required:false 时留空也算通过。
+      if (!st.env && conf.required === false) return { ok: true, msg: '' };
       return values.some(function (v) { return v.id === st.env; }) ? { ok: true, msg: '' } : { ok: false, msg: t('taskEnvRequired') };
     }
     if (id === 'projects') {
-      const parsed = splitIds(st.projectsText);
+      const parsed = splitIds(projText());
       const required = !cfg.steps.projects || cfg.steps.projects.required !== false;
       if (required && !parsed.ids.length) return { ok: false, msg: t('taskProjectsEmpty') };
       if (parsed.ids.length > maxProjects()) return { ok: false, msg: t('taskProjectsTooMany').replace('{n}', String(maxProjects())) };
@@ -165,30 +190,45 @@ export function openTaskWizard(deps) {
 
   /* ---------------- 渲染 ---------------- */
 
+  // 额外参数的提交值：{ id: true }（bool）/ { id: [值...] }（list）/ { id: '路径' }（file）
+  function optionPayload() {
+    const out = {};
+    optList().forEach(function (o) {
+      if (!optChecked(o)) return;
+      out[o.id] = st.options[o.id];
+    });
+    return out;
+  }
+
   function selection() {
     return {
       typeId: st.typeId,
       date: st.date,
       env: st.env,
-      projects: splitIds(st.projectsText).ids,
-      options: Object.keys(st.options).filter(function (k) { return st.options[k]; }),
+      projects: splitIds(projText()).ids,
+      // 选项卡：服务端按它决定用哪个参数名；文件路径单独绑一个参数
+      projectsFlag: st.projTab,
+      projectsFile: st.filePath,
+      options: optionPayload(),
       meta: { name: st.meta.name, desc: st.meta.desc, tags: st.meta.tags },
       acknowledged: st.acknowledged,
+      // 预览用：还没走到的步骤不拼进命令（服务端忽略这个字段的是执行请求）
+      reached: st.reached,
     };
   }
 
-  // 每一页的「大标题 + 一句话说明」：一屏只讲一件事
+  // 每一页的「大标题 + 一句话说明」：一屏只讲一件事。
+  // 第一步（类型）有专门的「路径卡片」版式（自带标题），不在这里取文案。
   function slideMeta(id) {
     const map = {
-      type: { title: t('taskChooseType'), lead: t('taskLeadType') },
-      date: { title: t('taskStepDate'), lead: t('taskDateHint') },
+      date: { title: t('taskDateTitle'), lead: t('taskDateHint') },
       env: { title: t('taskStepEnv'), lead: t('taskEnvHint') },
       projects: { title: t('taskProjectsTitle'), lead: t('taskProjectsHint') },
       options: { title: t('taskStepOptions'), lead: t('taskOptionsHint') },
       meta: { title: t('taskStepMeta'), lead: t('taskMetaHint') },
       warnings: { title: t('taskStepWarnings'), lead: t('taskLeadWarnings') },
     };
-    return map[id] || map.type;
+    return map[id] || { title: '', lead: '' };
   }
 
   // 底部页码圆点（PPT 的页导航）：当前页拉长成胶囊，已完成的可以点回退
@@ -202,43 +242,86 @@ export function openTaskWizard(deps) {
     }).join('');
   }
 
+  // 第一步「验证路径」：居中大标题 + 两张大卡片（图标 / 名称 / 一句话 / 量级胶囊 / 推荐角标），
+  // 背景用两条淡色虚线把两张卡片“汇”到底部，视觉上强调「两条不同路线」。
+  const PATH_ART = {
+    download: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4.5v9.4"/><path d="m7.9 10.2 4.1 4.1 4.1-4.1"/><path d="M5 18.6h14"/></svg>',
+    validate: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5.2 12.3 4.3 4.3L18.8 7"/></svg>',
+  };
+  const PATH_ART_FALLBACK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="7.6"/><path d="M12 8.4v3.6l2.4 1.6"/></svg>';
+
+  // 推荐路线：配置里标了 recommended 的优先；没标就取步数最多的那条（通常是「完整」路线）
+  function recommendedTypeId(list) {
+    const pick = list.find(function (ty) { return ty.recommended === true; });
+    if (pick) return pick.id;
+    let best = list[0];
+    list.forEach(function (ty) {
+      if (((ty.steps || []).length) > ((best.steps || []).length)) best = ty;
+    });
+    return best ? best.id : '';
+  }
+
   function typeStepHTML() {
     const list = types();
     if (!list.length) return '<div class="tw-empty">' + esc(t('taskNoTypes')) + '</div>';
-    const GLYPH = { download: '↓', validate: '✓' };
-    return '<div class="tw-choices">' + list.map(function (ty) {
-        const on = ty.id === st.typeId ? ' on' : '';
-        return '<button type="button" class="tw-choice' + on + '" data-tw-type="' + esc(ty.id) + '"' +
-            (on ? ' aria-pressed="true"' : ' aria-pressed="false"') + '>' +
-          '<span class="tw-choice-check" aria-hidden="true">✓</span>' +
-          '<span class="tw-choice-ico" aria-hidden="true">' + (GLYPH[ty.id] || '›') + '</span>' +
-          '<span class="tw-choice-name">' + esc(ty.label) + '</span>' +
-          '<span class="tw-choice-sub">' + esc(t('taskTypeMeta').replace('{n}', String(ty.steps.length))) + '</span>' +
-        '</button>';
-      }).join('') + '</div>';
+    // 只有一条路线时不做「推荐」区分，避免自己给自己挂牌
+    const recId = list.length > 1 ? recommendedTypeId(list) : '';
+    return '<div class="tw-paths">' +
+        '<div class="tw-paths-head">' +
+          '<h2 class="tw-paths-title">' + esc(t('taskPathTitle')) + '</h2>' +
+          '<p class="tw-paths-lead">' + esc(t('taskPathLead')) + '</p>' +
+        '</div>' +
+        '<svg class="tw-paths-art" viewBox="0 0 880 300" preserveAspectRatio="none" aria-hidden="true">' +
+          '<path class="is-a" d="M232 6C232 150 340 178 440 294"/>' +
+          '<path class="is-b" d="M648 6C648 150 540 178 440 294"/>' +
+        '</svg>' +
+        '<div class="tw-paths-grid">' + list.map(function (ty) {
+          const on = ty.id === st.typeId;
+          const rec = ty.id === recId;
+          const n = (ty.steps || []).length;
+          const kind = n <= 4 ? t('taskPathKindLight') : t('taskPathKindFull');
+          return '<button type="button" class="tw-path' + (on ? ' on' : '') + (rec ? ' is-rec' : '') + '"' +
+              ' data-tw-type="' + esc(ty.id) + '" aria-pressed="' + (on ? 'true' : 'false') + '">' +
+            (rec ? '<span class="tw-path-ribbon">★ ' + esc(t('taskPathRecommended')) + '</span>' : '') +
+            '<span class="tw-path-ico" aria-hidden="true">' + (PATH_ART[ty.id] || PATH_ART_FALLBACK) + '</span>' +
+            '<span class="tw-path-name">' + esc(ty.label) + '</span>' +
+            (ty.desc ? '<span class="tw-path-desc">' + esc(ty.desc) + '</span>' : '') +
+            '<span class="tw-path-pill"><i aria-hidden="true"></i>' +
+              esc(kind + ' · ' + t('taskPathSteps').replace('{n}', String(n))) + '</span>' +
+          '</button>';
+        }).join('') + '</div>' +
+        '<p class="tw-paths-hint">' + esc(t('taskPathHint')) + '</p>' +
+      '</div>';
   }
 
+  const CALENDAR_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.6" y="5.2" width="16.8" height="15.2" rx="2.8"/><path d="M3.6 9.9h16.8"/><path d="M8.3 3.1v4.2"/><path d="M15.7 3.1v4.2"/></svg>';
+
+  // 第二步：大号日期 + 三颗快选胶囊 + 带图标的日期框（居中版式）
   function dateStepHTML() {
     const quick = [[-1, t('taskDateYesterday')], [0, t('taskDateToday')], [-2, t('taskDateDayBefore')]];
-    return '<div class="tw-datecard">' +
+    return '<div class="tw-card tw-datecard">' +
         '<div class="tw-bigvalue" id="twBigDate">' + esc(st.date) + '</div>' +
         '<div class="tw-quick">' + quick.map(function (q) {
           const on = st.date === shiftYmd(q[0]) ? ' on' : '';
           return '<button type="button" class="tw-chipbtn' + on + '" data-tw-quickdate="' + q[0] + '">' + esc(q[1]) + '</button>';
         }).join('') + '</div>' +
-        '<label class="tw-field tw-field-narrow">' +
-          '<span class="tw-label">' + esc(t('taskDateLabel')) + '</span>' +
-          '<input type="date" class="tw-input" id="twDate" value="' + esc(st.date) + '">' +
-        '</label>' +
+        '<div class="tw-datefield">' +
+          '<span class="tw-datefield-k">' + esc(t('taskDateLabel')) + '</span>' +
+          '<input type="date" class="tw-datefield-in" id="twDate" value="' + esc(st.date) + '" aria-label="' + esc(t('taskDateLabel')) + '">' +
+          '<button type="button" class="tw-datefield-ico" data-tw-datepick tabindex="-1" aria-label="' + esc(t('taskDateLabel')) + '">' + CALENDAR_ICON + '</button>' +
+        '</div>' +
       '</div>';
   }
 
+  // ③ 环境：与「验证路径」同一套卡片语言 —— 一排可选卡（圆形字标 / 名称 / 说明），
+  // 选中 = 强调色描边 + 右上角对勾。**默认不选**：环境是必填项，没选就不能进入下一步（可以回上一步）。
   function envStepHTML() {
-    const values = (st.cfg.steps.env && st.cfg.steps.env.values) || [];
-    return '<div class="tw-choices">' + values.map(function (v) {
-        const on = v.id === st.env ? ' on' : '';
-        return '<button type="button" class="tw-choice' + on + '" data-tw-env="' + esc(v.id) + '"' +
-            (on ? ' aria-pressed="true"' : ' aria-pressed="false"') + '>' +
+    const conf = (st.cfg && st.cfg.steps && st.cfg.steps.env) || {};
+    const values = conf.values || [];
+    return '<div class="tw-cardgrid">' + values.map(function (v) {
+        const on = v.id === st.env;
+        return '<button type="button" class="tw-choice' + (on ? ' on' : '') + '" data-tw-env="' + esc(v.id) + '"' +
+            ' aria-pressed="' + (on ? 'true' : 'false') + '">' +
           '<span class="tw-choice-check" aria-hidden="true">✓</span>' +
           '<span class="tw-choice-ico" aria-hidden="true">' + esc(v.id) + '</span>' +
           '<span class="tw-choice-name">' + esc(v.label) + '</span>' +
@@ -247,56 +330,240 @@ export function openTaskWizard(deps) {
       }).join('') + '</div>';
   }
 
+  // 验证项目的选项卡清单：第一个是父项（父项 flag 指定的参数名 = 默认值），
+  // 后面是配置里的 subprojects（每个对象一处参数名 + 选项卡标题 + 说明）。
+  function projTabs() {
+    const p = (st.cfg && st.cfg.steps && st.cfg.steps.projects) || {};
+    const main = { flag: p.flag || '--projects', label: p.label || t('taskProjectsTitle'), desc: '' };
+    return [main].concat(p.subprojects || []);
+  }
+  function projActiveTab() {
+    const list = projTabs();
+    return list.find(function (x) { return x.flag === st.projTab; }) || list[0];
+  }
+  // 当前选项卡下的输入内容（每个选项卡各自一份，切回来不会丢）
+  function projText() {
+    return st.projTexts[st.projTab] || '';
+  }
+  function setProjText(v) {
+    const s = String(v);
+    st.projTexts[st.projTab] = s;
+    st.projectsText = s;   // 兼容旧逻辑（校验 / 侧栏统计都读它）
+  }
+
+  // ④ 验证项目：与「日期」页同一套「一个大号数字 + 一张卡」的版式 —— 大号计数是视觉主体，
+  // 上面一行选项卡（切到哪个选项卡，命令行就用哪个参数名），中间是输入区，
+  // 最底下一行是「从文件导入 + 文件路径（可单独绑定一个参数）」。
   function projectsStepHTML() {
-    const parsed = splitIds(st.projectsText);
+    const conf = (st.cfg && st.cfg.steps && st.cfg.steps.projects) || {};
+    const tabs = projTabs();
+    const active = projActiveTab();
+    const parsed = splitIds(projText());
     const dup = parsed.duplicates ? '<span class="tw-dup">' + esc(t('taskProjectsDup').replace('{n}', String(parsed.duplicates))) + '</span>' : '';
-    return '<textarea class="tw-textarea big" id="twProjects" rows="10" spellcheck="false" placeholder="' +
-        esc(t('taskProjectsPlaceholder')) + '">' + esc(st.projectsText) + '</textarea>' +
-      '<div class="tw-row">' +
-        '<button type="button" class="tw-btn" data-tw-pickfile>' + esc(t('taskProjectsFile')) + '</button>' +
-        '<span class="tw-file">' + esc(st.fileName || t('taskProjectsNoFile')) + '</span>' +
-        '<span class="tw-spacer"></span>' +
-        '<span class="tw-count">' + esc(t('taskProjectsCount').replace('{n}', String(parsed.ids.length))) + dup + '</span>' +
-      '</div>' +
-      '<input type="file" id="twFile" accept=".txt,.csv,text/plain" hidden>';
+    const tabsHTML = tabs.length > 1 ? '<div class="tw-tabs" role="tablist">' + tabs.map(function (x) {
+        const on = x.flag === active.flag;
+        return '<button type="button" role="tab" class="tw-tab' + (on ? ' on' : '') + '"' +
+          ' aria-selected="' + (on ? 'true' : 'false') + '"' +
+          ' data-tw-projtab="' + esc(x.flag) + '"' +
+          (x.desc ? ' title="' + esc(x.desc) + '"' : '') + '>' +
+          '<span class="tw-tab-flag">' + esc(x.flag) + '</span>' +
+          '<span class="tw-tab-label">' + esc(x.label) + '</span>' +
+        '</button>';
+      }).join('') + '</div>' : '';
+    const descHTML = active.desc ? '<div class="tw-tabdesc">' + esc(active.desc) + '</div>' : '';
+    // 有选项卡时输入区少一行：多出来的高度留给选项卡，卡片整体高度不至于把小窗口撑到要滚动
+    const rows = tabs.length > 1 ? 4 : 5;
+    // 选中的文件要不要单独绑定一个参数，由配置决定（file.flag 为空时只把内容读进输入框）
+    const fileCfg = conf.file || {};
+    const fileHTML = fileCfg.flag
+      ? '<input type="text" class="tw-textarea tw-filepath" id="twFilePath" spellcheck="false" value="' + esc(st.filePath) + '"' +
+        ' placeholder="' + esc(t('taskProjectsFilePathPh').replace('{flag}', fileCfg.flag)) + '"' +
+        ' title="' + esc(t('taskProjectsFilePathTip').replace('{flag}', fileCfg.flag)) + '">'
+      : '<span class="tw-file">' + esc(st.fileName || t('taskProjectsNoFile')) + '</span>';
+    return '<div class="tw-card tw-card-wide">' +
+        tabsHTML +
+        '<div class="tw-hero">' +
+          '<span class="tw-bigvalue" id="twProjBig">' + String(parsed.ids.length) + '</span>' +
+          '<span class="tw-count">' + esc(t('taskProjectsCount').replace('{n}', String(parsed.ids.length))) + dup + '</span>' +
+        '</div>' +
+        '<textarea class="tw-textarea big" id="twProjects" rows="' + rows + '" spellcheck="false" placeholder="' +
+          esc(t('taskProjectsPlaceholder')) + '">' + esc(projText()) + '</textarea>' +
+        descHTML +
+        '<div class="tw-cardrow">' +
+          '<button type="button" class="tw-btn" data-tw-pickfile>' + esc(t('taskProjectsFile')) + '</button>' +
+          fileHTML +
+        '</div>' +
+        '<input type="file" id="twFile" accept=".txt,.csv,text/plain" hidden>' +
+      '</div>';
+  }
+
+  // ⑤ 额外参数：一张卡内是「复选行」清单（行内左侧勾选框 / 中间名称 / 右侧绑定的命令行参数），
+  // 行与行之间用细线分隔，选中行整行上色。勾选后按 type 展开子面板：
+  //   bool → 无子面板；list → 候选值多选；file → 路径框 + 选择文件；
+  //   date → 日期框；input → 单行文本框；text → 多行文本框（逐行去空、按 separator 连接）。
+  const OPT_PLACEHOLDER = '…';
+  // 当前任务类型可用的额外参数 = 全局里 when 命中它的 + 类型自带的（同 id 时类型自带优先），
+  // 与 warningsOf() 同一套用法；某个类型没配就只看全局项。
+  function optList() {
+    const own = (currentType() && currentType().extraOptions) || [];
+    const ownIds = own.map(function (o) { return o.id; });
+    const shared = ((st.cfg && st.cfg.extraOptions) || []).filter(function (o) {
+      if (o.when && o.when.length && o.when.indexOf(st.typeId) === -1) return false;
+      return ownIds.indexOf(o.id) === -1;
+    });
+    return shared.concat(own);
+  }
+  function findOpt(id) { return optList().find(function (o) { return o.id === id; }) || null; }
+  function optChecked(o) { return Object.prototype.hasOwnProperty.call(st.options, o.id); }
+  // 勾选一项时的初始值：bool = true，list = 空数组，file/date/input/text = 字符串（可用 default 预填）
+  function optInitValue(o) {
+    if (o.type === 'list') return [];
+    if (o.type === 'bool') return true;
+    return String(o.default || '');
+  }
+  // 多行文本的逐行去空（与 task-runner 的 optionLines 一致，用于行内预览）
+  function optLines(v) {
+    return String(v == null ? '' : v).replace(/\r\n?/g, '\n').split('\n')
+      .map(function (s) { return s.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim(); })
+      .filter(Boolean);
+  }
+  // 这一项会往命令行里加什么（列表右侧的 code，值变了就地刷新）
+  function optArgv(o) {
+    const j = o.joining == null ? '=' : String(o.joining);
+    const sep = j === '' ? ' ' : j;
+    if (o.type === 'list') {
+      const picked = st.options[o.id] || [];
+      return o.flag + sep + (picked.length ? picked.join(o.separator) : OPT_PLACEHOLDER);
+    }
+    if (o.type === 'file') {
+      const v = String(st.options[o.id] || '');
+      // 只做分隔符风格的展示（相对 → 绝对要按 cli.cwd 解析，那是服务端的事，命令行里看最终结果）
+      const shown = v
+        ? (o.pathStyle === 'linux' ? v.replace(/\\/g, '/') : v.replace(/\//g, '\\'))
+        : OPT_PLACEHOLDER;
+      return o.flag + sep + shown;
+    }
+    if (o.type === 'date' || o.type === 'input') {
+      const v = String(st.options[o.id] || '').trim();
+      return o.flag + sep + (v || OPT_PLACEHOLDER);
+    }
+    if (o.type === 'text') {
+      const joined = optLines(st.options[o.id]).join(o.separator);
+      return o.flag + sep + (joined || OPT_PLACEHOLDER);
+    }
+    const args = o.args || [];
+    if (!args.length) return o.flag;
+    return o.flag + sep + args.join(' ');
+  }
+
+  // 列表右侧的参数预览就地刷新（勾选候选值 / 改路径时用，避免整页重绘丢焦点）
+  function syncOptCode(id) {
+    const o = findOpt(id);
+    const code = bodyEl.querySelector('[data-tw-optcode="' + id + '"]');
+    if (o && code) code.textContent = optArgv(o);
+  }
+
+  // list 类型的子面板：候选值一排胶囊式复选框
+  function optListPanelHTML(o) {
+    const picked = st.options[o.id] || [];
+    const boxes = (o.values || []).map(function (v) {
+      const on = picked.indexOf(v.value) !== -1;
+      return '<label class="tw-subopt' + (on ? ' on' : '') + '">' +
+          '<input type="checkbox" data-tw-optval="' + esc(o.id) + '" value="' + esc(v.value) + '"' + (on ? ' checked' : '') + '>' +
+          '<span>' + esc(v.label) + '</span>' +
+        '</label>';
+    }).join('');
+    return '<div class="tw-subpanel">' +
+        '<div class="tw-subhint">' + esc(t('taskOptionsListHint').replace('{flag}', o.flag).replace('{sep}', o.separator)) + '</div>' +
+        '<div class="tw-subopts">' + boxes + '</div>' +
+      '</div>';
+  }
+
+  // date / input / text 类型的子面板：一个控件（日期框 / 单行 / 多行），值原样交给服务端
+  function optFreePanelHTML(o) {
+    const v = String(st.options[o.id] || '');
+    const ph = o.placeholder;
+    if (o.type === 'date') {
+      return '<div class="tw-subpanel">' +
+          '<input type="date" class="tw-input tw-fielddate" data-tw-optfree="' + esc(o.id) + '" value="' + esc(v) + '">' +
+        '</div>';
+    }
+    if (o.type === 'text') {
+      const hint = t('taskOptionsTextHint').replace('{flag}', o.flag).replace('{sep}', o.separator);
+      return '<div class="tw-subpanel">' +
+          '<div class="tw-subhint">' + esc(hint) + '</div>' +
+          '<textarea class="tw-textarea tw-field100" data-tw-optfree="' + esc(o.id) + '" rows="3" spellcheck="false"' +
+            ' maxlength="' + o.maxLength + '" placeholder="' + esc(ph || t('taskOptionsTextPh')) + '">' + esc(v) + '</textarea>' +
+        '</div>';
+    }
+    return '<div class="tw-subpanel">' +
+        '<input type="text" class="tw-input tw-field100" data-tw-optfree="' + esc(o.id) + '" spellcheck="false"' +
+          ' maxlength="' + o.maxLength + '"' +
+          ' placeholder="' + esc(ph || t('taskOptionsInputPh').replace('{flag}', o.flag)) + '"' +
+          ' title="' + esc(t('taskOptionsInputTip').replace('{flag}', o.flag)) + '" value="' + esc(v) + '">' +
+      '</div>';
+  }
+
+  // file 类型的子面板：选择文件 + 可编辑的路径框（路径风格 / 相对绝对由配置决定）
+  function optFilePanelHTML(o) {
+    const v = String(st.options[o.id] || '');
+    return '<div class="tw-subpanel tw-filepick">' +
+        '<button type="button" class="tw-btn" data-tw-optpick="' + esc(o.id) + '">' + esc(t('taskOptionsPickFile')) + '</button>' +
+        '<input type="text" class="tw-textarea tw-filepath" data-tw-optpath="' + esc(o.id) + '" spellcheck="false" value="' + esc(v) + '"' +
+          ' placeholder="' + esc(t('taskOptionsFilePathPh').replace('{flag}', o.flag)) + '"' +
+          ' title="' + esc(t('taskOptionsFilePathTip').replace('{flag}', o.flag)) + '">' +
+        '<input type="file" data-tw-optfile="' + esc(o.id) + '" hidden>' +
+      '</div>';
   }
 
   function optionsStepHTML() {
-    const list = (st.cfg && st.cfg.extraOptions) || [];
-    if (!list.length) return '<div class="tw-empty">' + esc(t('taskOptionsNone')) + '</div>';
-    return '<div class="tw-opts">' + list.map(function (o) {
-        const on = st.options[o.id] ? ' checked' : '';
-        const argv = Array.isArray(o.args) ? o.args.join(' ') : '';
-        return '<label class="tw-opt">' +
-          '<input type="checkbox" data-tw-opt="' + esc(o.id) + '"' + on + '>' +
-          '<span class="tw-opt-label">' + esc(o.label) + '</span>' +
-          '<code class="tw-opt-args">' + esc(argv) + '</code>' +
-        '</label>';
-      }).join('') + '</div>';
+    const list = optList();
+    const rows = list.length ? '<div class="tw-opts">' + list.map(function (o) {
+        const on = optChecked(o);
+        // 未勾选时子面板不渲染（bool 永远没有子面板），勾选后才按类型展开
+        const panel = !on ? '' : (o.type === 'list' ? optListPanelHTML(o)
+          : (o.type === 'file' ? optFilePanelHTML(o)
+            : (o.type === 'bool' ? '' : optFreePanelHTML(o))));
+        return '<div class="tw-optwrap' + (on ? ' on' : '') + '">' +
+            '<label class="tw-opt">' +
+              '<input type="checkbox" data-tw-opt="' + esc(o.id) + '"' + (on ? ' checked' : '') + '>' +
+              '<span class="tw-opt-label">' + esc(o.label) + '</span>' +
+              '<code class="tw-opt-args" data-tw-optcode="' + esc(o.id) + '">' + esc(optArgv(o)) + '</code>' +
+            '</label>' +
+            panel +
+          '</div>';
+      }).join('') + '</div>'
+      : '<div class="tw-empty">' + esc(t('taskOptionsNone')) + '</div>';
+    return '<div class="tw-card tw-card-wide">' + rows + '</div>';
   }
 
+  // ⑥ 任务信息：一张卡内三组「小标签在上、控件在下」的字段（与日期页的日期框同一套堆叠结构）。
   function metaStepHTML() {
-    const m = (st.cfg.steps.meta || {});
-    return '<label class="tw-field"><span class="tw-label">' + esc(t('taskMetaName')) + (m.name ? ' <code>' + esc(m.name.flag) + '</code>' : '') + '</span>' +
-        '<input type="text" class="tw-input" id="twName" maxlength="' + ((m.name && m.name.maxLength) || 120) + '" value="' + esc(st.meta.name) + '" placeholder="' + esc(t('taskMetaNamePh')) + '"></label>' +
-      '<label class="tw-field"><span class="tw-label">' + esc(t('taskMetaDesc')) + (m.desc ? ' <code>' + esc(m.desc.flag) + '</code>' : '') + '</span>' +
-        '<textarea class="tw-textarea" id="twDesc" rows="3" placeholder="' + esc(t('taskMetaDescPh')) + '">' + esc(st.meta.desc) + '</textarea></label>' +
-      '<label class="tw-field"><span class="tw-label">' + esc(t('taskMetaTags')) + (m.tags ? ' <code>' + esc(m.tags.flag) + '</code>' : '') + '</span>' +
-        '<input type="text" class="tw-input" id="twTags" value="' + esc(st.meta.tags) + '" placeholder="' + esc(t('taskMetaTagsPh')) + '"></label>';
+    const m = (st.cfg && st.cfg.steps && st.cfg.steps.meta) || {};
+    const flag = function (k) { return m[k] ? ' <code>' + esc(m[k].flag) + '</code>' : ''; };
+    return '<div class="tw-card tw-card-wide">' +
+        '<label class="tw-field"><span class="tw-label">' + esc(t('taskMetaName')) + flag('name') + '</span>' +
+          '<input type="text" class="tw-input" id="twName" maxlength="' + ((m.name && m.name.maxLength) || 120) + '" value="' + esc(st.meta.name) + '" placeholder="' + esc(t('taskMetaNamePh')) + '"></label>' +
+        '<label class="tw-field"><span class="tw-label">' + esc(t('taskMetaDesc')) + flag('desc') + '</span>' +
+          '<textarea class="tw-textarea" id="twDesc" rows="3" placeholder="' + esc(t('taskMetaDescPh')) + '">' + esc(st.meta.desc) + '</textarea></label>' +
+        '<label class="tw-field"><span class="tw-label">' + esc(t('taskMetaTags')) + flag('tags') + '</span>' +
+          '<input type="text" class="tw-input" id="twTags" value="' + esc(st.meta.tags) + '" placeholder="' + esc(t('taskMetaTagsPh')) + '"></label>' +
+      '</div>';
   }
 
+  // ⑦ 执行前提醒：一张卡内是提醒清单 + 底部的「我已知悉」确认行（未勾选不能执行）。
   function warningsStepHTML() {
     const list = warningsOf(st.typeId);
-    const box = list.length
-      ? '<ul class="tw-warns">' + list.map(function (w) {
-        return '<li class="tw-warn ' + (w.level === 'warn' ? 'is-warn' : 'is-info') + '">' +
-          '<span class="tw-warn-ico">' + (w.level === 'warn' ? '!' : 'i') + '</span>' +
-          '<span class="tw-warn-text">' + esc(w.text) + '</span>' +
-        '</li>';
-      }).join('') + '</ul>' +
-      '<label class="tw-ack"><input type="checkbox" id="twAck"' + (st.acknowledged ? ' checked' : '') + '> ' + esc(t('taskWarningsAck')) + '</label>'
-      : '<div class="tw-empty">' + esc(t('taskWarningsNone')) + '</div>';
-    return box;
+    if (!list.length) return '<div class="tw-card"><div class="tw-empty">' + esc(t('taskWarningsNone')) + '</div></div>';
+    return '<div class="tw-card tw-card-wide">' +
+        '<ul class="tw-warns">' + list.map(function (w) {
+          return '<li class="tw-warn ' + (w.level === 'warn' ? 'is-warn' : 'is-info') + '">' +
+            '<span class="tw-warn-ico">' + (w.level === 'warn' ? '!' : 'i') + '</span>' +
+            '<span class="tw-warn-text">' + esc(w.text) + '</span>' +
+          '</li>';
+        }).join('') + '</ul>' +
+        '<label class="tw-ack"><input type="checkbox" id="twAck"' + (st.acknowledged ? ' checked' : '') + '> ' + esc(t('taskWarningsAck')) + '</label>' +
+      '</div>';
   }
 
   function stepBodyHTML() {
@@ -315,70 +582,59 @@ export function openTaskWizard(deps) {
   function footHTML() {
     const last = st.step >= steps().length - 1;
     const v = validateStep(stepId());
-    return '<div class="tw-dots">' + dotsHTML() + '</div>' +
-      summaryHTML() +
-      '<div class="tw-err" id="twErr">' + (v.ok ? '' : esc(v.msg)) + '</div>' +
-      (last
-        ? '<div class="tw-actions"><button type="button" class="tw-btn primary" data-tw-run' + (allValid() ? '' : ' disabled') + '>' + esc(t('taskRun')) + '</button></div>'
-        : '') +
-    '</div>';
+    return '<div class="tw-footmain">' +
+        '<div class="tw-err" id="twErr">' + (v.ok ? '' : esc(v.msg)) + '</div>' +
+        '<div class="tw-dots">' + dotsHTML() + '</div>' +
+        (last
+          ? '<div class="tw-actions"><button type="button" class="tw-btn primary" data-tw-run' + (allValid() ? '' : ' disabled') + '>' + esc(t('taskRun')) + '</button></div>'
+          : '<div class="tw-actions"></div>') +
+      '</div>' +
+      (last ? '' : '<p class="tw-foothint">' + esc(t('taskFootHint')) + '</p>');
   }
 
-  // 底部「已选摘要」：像 PPT 的页脚，把当前配置压缩成几个胶囊（没有选完就不显）
-  function summaryHTML() {
-    const ty = currentType();
-    if (!ty) return '';
-    const chips = [ty.label];
-    if (st.date) chips.push(st.date);
-    if (st.env) chips.push(st.env);
-    const n = splitIds(st.projectsText).ids.length;
-    if (n) chips.push(t('taskProjectsCount').replace('{n}', String(n)));
-    return '<div class="tw-chips" aria-hidden="true">' +
-      chips.map(function (c) { return '<span class="tw-chip">' + esc(c) + '</span>'; }).join('') +
-    '</div>';
+  // 除第一步（验证路径）外，所有步骤共用同一版式：居中大标题 + 一句话说明 + 一张卡片
+  // （内容按步骤类型分别是：一排可选卡 / 输入区 / 复选行 / 字段 / 提醒清单）。
+  function centerSlideHTML(id, bodyHTML) {
+    const meta = slideMeta(id);
+    return '<div class="tw-center">' +
+        '<h2 class="tw-center-title">' + esc(meta.title) + '</h2>' +
+        '<p class="tw-center-lead">' + esc(meta.lead) + '</p>' +
+        bodyHTML +
+      '</div>';
   }
-
-  // 三步「选一个」的步骤（类型 / 日期 / 环境）用「左说明 + 右大卡片」的分栏布局，
-  // 其余步骤仍是上方大标题 + 内容的单栏结构。
-  const PICK_STEPS = ['type', 'date', 'env'];
-  const PICK_ART = {
-    type: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.2 20.6 7.6 12 12 3.4 7.6 12 3.2Z"/><path d="M3.4 12.2 12 16.6l8.6-4.4"/><path d="M3.4 16.6 12 21l8.6-4.4"/></svg>',
-    date: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2.6"/><path d="M3.5 9.8h17"/><path d="M8.2 3v4"/><path d="M15.8 3v4"/><path d="M7.6 13.4h2.2M13.8 13.4h2.6M7.6 16.8h2.2"/></svg>',
-    env: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.4" width="17" height="6.2" rx="2"/><rect x="3.5" y="13.4" width="17" height="6.2" rx="2"/><path d="M7.2 7.5h.01M7.2 16.5h.01M11 7.5h5.8M11 16.5h5.8"/></svg>',
-  };
 
   function render() {
     if (st.view === 'term') { renderTerm(); return; }
     const id = stepId();
-    const meta = slideMeta(id);
-    const ty = currentType();
-    subEl.textContent = ty ? ty.label : '';
-    const pick = PICK_STEPS.indexOf(id) !== -1;
-    // 卡片区高度按列数分档（2 张可以更高更方；3 张要给宽度留余地）
-    const pickN = id === 'type' ? types().length
-      : id === 'env' ? ((st.cfg.steps.env && st.cfg.steps.env.values) || []).length
-      : 1;
-    const inner = pick
-      ? '<div class="tw-pick is-' + Math.min(Math.max(pickN, 1), 3) + '">' +
-          '<div class="tw-pick-side">' +
-            '<span class="tw-pick-art" aria-hidden="true">' + (PICK_ART[id] || '') + '</span>' +
-            '<h2 class="tw-pick-title">' + esc(meta.title) + '</h2>' +
-            '<p class="tw-pick-desc">' + esc(meta.lead) + '</p>' +
-          '</div>' +
-          '<div class="tw-pick-body">' + stepBodyHTML() + '</div>' +
-        '</div>'
-      : '<h2 class="tw-headline">' + esc(meta.title) + '</h2>' +
-        '<p class="tw-lead">' + esc(meta.lead) + '</p>' +
-        stepBodyHTML();
-    bodyEl.innerHTML = '<div class="tw-slide' + (pick ? ' is-pick' : '') + '" data-anim="' + (st.anim || 'none') + '" data-n="' + String(st.step + 1).padStart(2, '0') + '">' +
+    const paths = id === 'type';
+    // 记录「最大已到达步序」：往前进就抬高，往回翻不降低（预览里已选过的参数不该消失）
+    st.reached = Math.max(st.reached, st.step);
+    const inner = paths ? typeStepHTML() : centerSlideHTML(id, stepBodyHTML());
+    bodyEl.innerHTML = '<div class="tw-slide' + (paths ? ' is-paths' : ' is-center') + '" data-anim="' + (st.anim || 'none') + '" data-n="' + String(st.step + 1).padStart(2, '0') + '">' +
         inner +
       '</div>';
-    bodyEl.classList.toggle('is-pick', pick);
+    bodyEl.classList.toggle('is-paths', paths);
+    bodyEl.classList.toggle('is-center', !paths);
+    bodyEl.classList.remove('is-term');
+    // 顶栏右侧的类型胶囊：选了路线且已经离开第一步时才显示
+    if (typeBadgeEl) setTypeBadge(st.step > 0);
+    footEl.hidden = false;
     footEl.innerHTML = footHTML();
     backdrop.setAttribute('data-task-busy', '0');
     st.anim = '';
     renderPreviewBar();
+    // 箭头 / 主按钮的可用性必须每页都同步：第一步没有预览请求（requestPreview 会提前返回），
+    // 不在这里同步的话「‹ / ›」会停留在上一次的状态（第一步不该有后退、未选路线不能前进）。
+    syncFoot();
     requestPreview();
+  }
+
+  // 顶栏的类型胶囊：on = false 时清空并隐藏（第一步 / 失败页）
+  function setTypeBadge(on) {
+    const ty = currentType();
+    const show = !!(on && ty);
+    typeBadgeEl.hidden = !show;
+    typeBadgeEl.textContent = show ? ty.label : '';
   }
 
   /* ---------------- 常驻命令预览条 ----------------
@@ -397,9 +653,12 @@ export function openTaskWizard(deps) {
     } else {
       const pend = st.preview.complete ? '' : '<span class="tw-prevbar-tag">' + esc(t('taskPreviewIncomplete')) + '</span>';
       body = '<code>' + esc(st.preview.display) + '</code>' + pend +
-        '<button type="button" class="tw-mini" data-tw-copycmd>' + esc(t('taskCopy')) + '</button>';
+        '<button type="button" class="tw-mini" data-tw-copycmd><span class="tw-copyico" aria-hidden="true">⧉</span>' + esc(t('taskCopy')) + '</button>';
     }
-    previewBarEl.innerHTML = '<span class="tw-prevbar-k">' + esc(t('taskPreviewTitle')) + '</span>' + body;
+    // 左侧用终端提示符图标代替文字标签（标题走 title / aria-label，保持可访问性与 i18n）
+    previewBarEl.title = t('taskPreviewTitle');
+    previewBarEl.setAttribute('aria-label', t('taskPreviewTitle'));
+    previewBarEl.innerHTML = '<span class="tw-prevbar-prompt" aria-hidden="true">&gt;_</span>' + body;
   }
 
   /* ---------------- 命令预览（防抖） ---------------- */
@@ -439,6 +698,8 @@ export function openTaskWizard(deps) {
     const canRun = allValid() && !!st.preview && !st.previewError;
     if (navPrevEl) { navPrevEl.hidden = st.step === 0 || st.busy; navPrevEl.disabled = st.step === 0; }
     if (navNextEl) {
+      // 第一步（验证路径）不提供导航键：选中卡片即自动进入下一步，没选就停在这一页
+      navNextEl.hidden = st.step === 0;
       navNextEl.innerHTML = last ? '▶' : '›';
       navNextEl.title = last ? t('taskRun') : t('taskNext');
       navNextEl.classList.toggle('is-run', last);
@@ -502,42 +763,75 @@ export function openTaskWizard(deps) {
 
   // 左侧信息栏：状态 + 任务 id + 本次参数 + 命令 + 结果操作
   // 结构：顶部「状态胶囊 + id(可复制)」→ 参数定义表 → 命令代码块 → 底部吸底的两列按钮
+  // 左欄「执行结果」摘要（跑完后出现）：用时 / 退出码 / 输出行数。
+  // 侧栏内容往往比终端矮，这块填住中间大片空白，同时把结果集中在一处。
+  function resultSummaryHTML() {
+    if (!st.result) return '';
+    const dur = ((st.result.durationMs || 0) / 1000).toFixed(1) + 's';
+    const code = st.result.code == null ? '-' : String(st.result.code);
+    const text = st.outputForCopy();
+    const lines = text ? text.split('\n').filter(function (l) { return l.trim() !== ''; }).length : 0;
+    return '<div class="tw-side-block">' +
+        '<div class="tw-side-k">' + esc(t('taskResultTitle')) + '</div>' +
+        '<div class="tw-sum">' +
+          '<span class="tw-sum-line">' + esc(t('taskDuration').replace('{s}', dur)) + '</span>' +
+          '<span class="tw-sum-line">' + esc(t('taskExitCode').replace('{code}', code)) + '</span>' +
+          '<span class="tw-sum-line">' + esc(t('taskOutputLines').replace('{n}', String(lines))) + '</span>' +
+        '</div>' +
+      '</div>';
+  }
+
   function sideHTML() {
     const ty = currentType();
     const rows = [];
     if (ty) rows.push([t('taskStepType'), ty.label]);
     if (st.date) rows.push([t('taskDateLabel'), st.date]);
     if (st.env) rows.push([t('taskStepEnv'), st.env]);
-    const n = splitIds(st.projectsText).ids.length;
-    if (n) rows.push([t('taskProjectsTitle'), t('taskProjectsCount').replace('{n}', String(n))]);
-    const opts = Object.keys(st.options).filter(function (k) { return st.options[k]; });
-    if (opts.length) rows.push([t('taskStepOptions'), opts.join(', ')]);
+    const n = splitIds(projText()).ids.length;
+    // 非默认选项卡时把参数名一并写出来：命令里换的就是它
+    if (n) {
+      const tabFlag = st.projTab || '';
+      const defFlag = (st.cfg && st.cfg.steps && st.cfg.steps.projects && st.cfg.steps.projects.flag) || '';
+      const label = t('taskProjectsCount').replace('{n}', String(n));
+      rows.push([t('taskProjectsTitle'), (tabFlag && tabFlag !== defFlag ? tabFlag + ' · ' : '') + label]);
+    }
+    if (st.filePath) rows.push([t('taskProjectsFilePath'), st.filePath]);
+    const opts = optList().filter(optChecked);
+    if (opts.length) rows.push([t('taskStepOptions'), opts.map(function (o) { return o.label; }).join(', ')]);
     const id = st.task ? st.task.id : '';
-    return '<div class="tw-side-top">' +
-        statusBadge() +
-        '<div class="tw-side-idrow">' +
-          '<code class="tw-side-id' + (id ? '' : ' is-empty') + '">' + esc(id || '—') + '</code>' +
-          (id ? '<button type="button" class="tw-iconbtn" data-tw-copyid title="' + esc(t('taskCopyId')) + '" aria-label="' + esc(t('taskCopyId')) + '">⧉</button>' : '') +
+    return '<div class="tw-side-body">' +
+        '<div class="tw-side-top">' +
+          statusBadge() +
+          '<div class="tw-side-idrow">' +
+            '<code class="tw-side-id' + (id ? '' : ' is-empty') + '">' + esc(id || '—') + '</code>' +
+            (id ? '<button type="button" class="tw-iconbtn" data-tw-copyid title="' + esc(t('taskCopyId')) + '" aria-label="' + esc(t('taskCopyId')) + '">⧉</button>' : '') +
+          '</div>' +
         '</div>' +
+        '<div class="tw-side-block">' +
+          '<div class="tw-side-k">' + esc(t('taskSideParams')) + '</div>' +
+          '<dl class="tw-kv">' +
+            rows.map(function (r) {
+              return '<div class="tw-kv-row"><dt>' + esc(r[0]) + '</dt><dd>' + esc(r[1]) + '</dd></div>';
+            }).join('') +
+          '</dl>' +
+        '</div>' +
+        // 结果摘要放在命令块之前：命令块可能很长，摘要才是这个面板最该被看见的东西
+        resultSummaryHTML() +
+        (st.preview && st.preview.display
+          ? '<div class="tw-side-block">' +
+              '<div class="tw-side-k">' + esc(t('taskPreviewTitle')) + '</div>' +
+              '<pre class="tw-side-cmd">' + esc(st.preview.display) + '</pre>' +
+            '</div>'
+          : '') +
       '</div>' +
-      '<div class="tw-side-block">' +
-        '<div class="tw-side-k">' + esc(t('taskSideParams')) + '</div>' +
-        '<dl class="tw-kv">' +
-          rows.map(function (r) {
-            return '<div class="tw-kv-row"><dt>' + esc(r[0]) + '</dt><dd>' + esc(r[1]) + '</dd></div>';
-          }).join('') +
-        '</dl>' +
-      '</div>' +
-      (st.preview && st.preview.display
-        ? '<div class="tw-side-block">' +
-            '<div class="tw-side-k">' + esc(t('taskPreviewTitle')) + '</div>' +
-            '<pre class="tw-side-cmd">' + esc(st.preview.display) + '</pre>' +
-          '</div>'
-        : '') +
       '<div class="tw-side-acts">' +
         '<button type="button" class="tw-side-btn" data-tw-copyterm>' + esc(t('taskCopy')) + '</button>' +
         '<button type="button" class="tw-side-btn" data-tw-dl>' + esc(t('taskDownload')) + '</button>' +
-        (onRefresh && st.status !== '' ? '<button type="button" class="tw-side-btn" data-tw-refresh>' + esc(t('taskRefresh')) + '</button>' : '') +
+        // 跑完后才有意义的两颗（执行中整窗锁定，不给入口）：
+        // 【再执行一次】= 留在本向导、回到最后一页（参数都还在）；专属色（强调色渐变）
+        (st.status !== '' ? '<button type="button" class="tw-side-btn is-primary" data-tw-newrun>' + esc(t('taskAgain')) + '</button>' : '') +
+        // 【新报告验证】= 回到第一步（验证路径）并清空这一轮的选择
+        (st.status !== '' ? '<button type="button" class="tw-side-btn is-accent" data-tw-restart>' + esc(t('taskNewBtn')) + '</button>' : '') +
       '</div>';
   }
 
@@ -559,7 +853,11 @@ export function openTaskWizard(deps) {
     if (navPrevEl) navPrevEl.hidden = true;
     if (navNextEl) navNextEl.hidden = true;
     if (previewBarEl) { previewBarEl.hidden = true; previewBarEl.innerHTML = ''; }
-    subEl.textContent = st.typeId ? ((currentType() || {}).label || '') : '';
+    // 执行视图把类型胶囊当标题旁的标识（顶栏没有别的副标题了）
+    setTypeBadge(true);
+    // 向导的页面类不能带进终端视图（.tw-body.is-center 会盖掉 is-term 的 padding / align-items，
+    // 左右两栏会被居中并缩成内容宽，看着像一大片空白）
+    bodyEl.classList.remove('is-paths', 'is-center');
     bodyEl.innerHTML =
       '<div class="tw-run">' +
         '<aside class="tw-run-side" id="twRunSide">' + sideHTML() + '</aside>' +
@@ -579,10 +877,8 @@ export function openTaskWizard(deps) {
           '</div>' +
         '</div>' +
       '</div>';
-    footEl.innerHTML = '<div class="tw-actions tw-actions-end">' +
-      (st.status === '' ? '' : '<button type="button" class="tw-btn" data-tw-newrun>' + esc(t('taskAgain')) + '</button>') +
-      '<button type="button" class="tw-btn primary" data-tw-close>' + esc(t('taskClose')) + '</button>' +
-    '</div>';
+    footEl.innerHTML = '';
+    footEl.hidden = true;
 
     term.outEl = document.getElementById('twTermOut');
     term.liveEl = document.getElementById('twTermLive');
@@ -749,10 +1045,9 @@ export function openTaskWizard(deps) {
     if (side) side.innerHTML = sideHTML();
     const foot = document.getElementById('twTermFoot');
     if (foot) foot.innerHTML = termFootHTML();
-    footEl.innerHTML = '<div class="tw-actions tw-actions-end">' +
-      '<button type="button" class="tw-btn" data-tw-newrun>' + esc(t('taskAgain')) + '</button>' +
-      '<button type="button" class="tw-btn primary" data-tw-close>' + esc(t('taskClose')) + '</button>' +
-    '</div>';
+    // 结果页的操作全部在左栏（侧栏）：底部条不再需要，直接收起
+    footEl.innerHTML = '';
+    footEl.hidden = true;
     feed('\n');
   }
 
@@ -799,7 +1094,7 @@ export function openTaskWizard(deps) {
   document.addEventListener('keydown', onNavKey);
 
   backdrop.addEventListener('click', function (e) {
-    if (e.target === backdrop) { if (!st.busy) closeWizard(); return; }
+    // 关窗只认右上角的 ✕：点遮罩 / 点空白一律不关（避免误点把正在填写或已经跑完的结果关掉）。
     const btn = e.target.closest('button, [data-tw-goto]');
     if (!btn) return;
     if (btn.hasAttribute('data-tw-close')) { if (!st.busy) closeWizard(); return; }
@@ -822,9 +1117,17 @@ export function openTaskWizard(deps) {
     }
     if (btn.hasAttribute('data-tw-type')) {
       const id = btn.getAttribute('data-tw-type');
-      if (id === st.typeId) return;
-      st.typeId = id;
-      st.step = 1; // 类型变了，步骤列表也跟着变，回到第 2 步
+      const same = id === st.typeId;
+      // 换路线：步骤列表跟着换，所以回到第 2 步并把「已到达步序」重置；
+      // 同一路线再点一次也要能进入下一步 —— 否则从后面的步骤退回第一张卡后就卡住了
+      // （第一步没有左右箭头，只能靠点卡片前进）。
+      if (!same) {
+        st.typeId = id;
+        st.reached = 1;
+        // 额外参数是按类型给的：换路线就把上一轮的勾选清掉，避免带着不属于这个类型的参数
+        st.options = {};
+      }
+      st.step = 1;
       st.anim = 'next';
       const ty = currentType();
       if (ty && ty.steps.indexOf('env') !== -1 && !st.env) st.env = (st.cfg.steps.env && st.cfg.steps.env.default) || '';
@@ -833,19 +1136,45 @@ export function openTaskWizard(deps) {
     }
     if (btn.hasAttribute('data-tw-env')) {
       st.env = btn.getAttribute('data-tw-env');
-      bodyEl.innerHTML = envStepHTML();
-      syncFoot();
+      render();
       return;
     }
     if (btn.hasAttribute('data-tw-quickdate')) {
       st.date = shiftYmd(btn.getAttribute('data-tw-quickdate'));
-      bodyEl.innerHTML = dateStepHTML();
-      syncFoot();
+      // 整页重绘（居中标题 / 卡片是一体的，只换卡片会把标题和副标题弄没了）
+      render();
+      return;
+    }
+    // 日期框右侧的日历按钮：打开浏览器原生日历（不支持 showPicker 时退回聚焦）
+    if (btn.hasAttribute('data-tw-datepick')) {
+      const input = document.getElementById('twDate');
+      if (input) {
+        if (typeof input.showPicker === 'function') { try { input.showPicker(); return; } catch (e) { /* 忽略 */ } }
+        input.focus();
+      }
       return;
     }
     if (btn.hasAttribute('data-tw-pickfile')) {
       const input = document.getElementById('twFile');
       if (input) input.click();
+      return;
+    }
+    // file 类型的额外参数：点「选择文件…」打开它自己的隐藏 file input
+    if (btn.hasAttribute('data-tw-optpick')) {
+      const id = btn.getAttribute('data-tw-optpick');
+      const input = bodyEl.querySelector('[data-tw-optfile="' + id + '"]');
+      if (input) input.click();
+      return;
+    }
+    // 验证项目的选项卡：只换「用哪个参数名」，各选项卡的输入内容各自保留
+    if (btn.hasAttribute('data-tw-projtab')) {
+      const flag = btn.getAttribute('data-tw-projtab');
+      if (flag === st.projTab) return;
+      st.projTab = flag;
+      st.projectsText = projText();
+      render();
+      // 参数名变了 → 预览里的那个参数也要立刻跟着换
+      requestPreview();
       return;
     }
     if (btn.hasAttribute('data-tw-copycmd')) { copyText(st.preview ? st.preview.display : ''); return; }
@@ -855,12 +1184,34 @@ export function openTaskWizard(deps) {
     if (btn.hasAttribute('data-tw-stop')) { stopTask(); return; }
     if (btn.hasAttribute('data-tw-refresh')) { if (onRefresh) onRefresh(); return; }
     if (btn.hasAttribute('data-tw-newrun')) { resetToWizard(); return; }
+    if (btn.hasAttribute('data-tw-restart')) { restartWizard(); return; }
   });
 
   backdrop.addEventListener('input', function (e) {
     if (st.busy) return;
     const el = e.target;
-    if (el.id === 'twProjects') { st.projectsText = el.value; st.fileName = ''; updateProjectCount(); syncFoot(); return; }
+    if (el.id === 'twFilePath') { st.filePath = el.value; syncFoot(); requestPreview(); return; }
+    // file 类型的额外参数：手改路径
+    if (el.hasAttribute && el.hasAttribute('data-tw-optpath')) {
+      const id = el.getAttribute('data-tw-optpath');
+      if (!findOpt(id)) return;
+      st.options[id] = el.value;
+      syncOptCode(id);
+      syncFoot();
+      requestPreview();
+      return;
+    }
+    if (el.id === 'twProjects') { setProjText(el.value); st.fileName = ''; updateProjectCount(); syncFoot(); requestPreview(); return; }
+    // date / input / text 类型的额外参数：日期框或文本框，值原样保存（格式由服务端按类型校验）
+    if (el.hasAttribute && el.hasAttribute('data-tw-optfree')) {
+      const id = el.getAttribute('data-tw-optfree');
+      if (!findOpt(id)) return;
+      st.options[id] = el.value;
+      syncOptCode(id);
+      syncFoot();
+      requestPreview();
+      return;
+    }
     if (el.id === 'twName') { st.meta.name = el.value; syncFoot(); return; }
     if (el.id === 'twDesc') { st.meta.desc = el.value; syncFoot(); return; }
     if (el.id === 'twTags') { st.meta.tags = el.value; syncFoot(); return; }
@@ -881,17 +1232,60 @@ export function openTaskWizard(deps) {
     if (st.busy) return;
     const el = e.target;
     if (el.id === 'twAck') { st.acknowledged = !!el.checked; syncFoot(); }
+    // 额外参数：勾选 / 取消勾选 → 按类型初始化值并展开子面板
     if (el.hasAttribute && el.hasAttribute('data-tw-opt')) {
-      st.options[el.getAttribute('data-tw-opt')] = !!el.checked;
+      const id = el.getAttribute('data-tw-opt');
+      const o = findOpt(id);
+      if (!o) return;
+      if (el.checked) st.options[id] = optInitValue(o);
+      else delete st.options[id];
+      // 子面板要跟着出现 / 消失，整页重绘最省事（这一页没有需要保留焦点的文本框）
+      render();
       syncFoot();
       requestPreview();
+      return;
+    }
+    // list 类型：勾选候选值 → 就地刷新右侧的参数预览（不重绘，避免丢焦点）
+    if (el.hasAttribute && el.hasAttribute('data-tw-optval')) {
+      const id = el.getAttribute('data-tw-optval');
+      if (!findOpt(id)) return;
+      const cur = Array.isArray(st.options[id]) ? st.options[id].slice() : [];
+      const at = cur.indexOf(el.value);
+      if (el.checked && at === -1) cur.push(el.value);
+      if (!el.checked && at !== -1) cur.splice(at, 1);
+      st.options[id] = cur;
+      const box = el.closest('.tw-subopt');
+      if (box) box.classList.toggle('on', !!el.checked);
+      syncOptCode(id);
+      syncFoot();
+      requestPreview();
+      return;
+    }
+    // file 类型：选完文件先把文件名填进路径框（相对路径，可手改）
+    if (el.hasAttribute && el.hasAttribute('data-tw-optfile') && el.files && el.files[0]) {
+      const id = el.getAttribute('data-tw-optfile');
+      if (!findOpt(id)) return;
+      st.options[id] = el.files[0].name;
+      const ip = bodyEl.querySelector('[data-tw-optpath="' + id + '"]');
+      if (ip) ip.value = st.options[id];
+      syncOptCode(id);
+      syncFoot();
+      requestPreview();
+      return;
     }
     if (el.id === 'twFile' && el.files && el.files[0]) {
       const file = el.files[0];
       st.fileName = file.name;
+      // 配了「单独绑定参数」时，路径框先填文件名（相对路径，可手改）
+      const conf = (st.cfg && st.cfg.steps && st.cfg.steps.projects) || {};
+      if (conf.file && conf.file.flag) {
+        st.filePath = file.name;
+        const ip = document.getElementById('twFilePath');
+        if (ip) ip.value = st.filePath;
+      }
       if (file.text) {
         file.text().then(function (text) {
-          st.projectsText = String(text || '').replace(/\r\n?/g, '\n');
+          setProjText(String(text || '').replace(/\r\n?/g, '\n'));
           const ta = document.getElementById('twProjects');
           if (ta) ta.value = st.projectsText;
           const box = footEl.querySelector('.tw-actions');
@@ -899,15 +1293,21 @@ export function openTaskWizard(deps) {
           if (meta) meta.textContent = st.fileName;
           updateProjectCount();
           syncFoot();
+          requestPreview();
           if (box) box.classList.add('bump');
           setTimeout(function () { if (box) box.classList.remove('bump'); }, 240);
         });
+      } else {
+        requestPreview();
       }
     }
   });
 
   function updateProjectCount() {
     const parsed = splitIds(st.projectsText);
+    // 大号计数（卡片主体）与说明文字一起刷新
+    const big = document.getElementById('twProjBig');
+    if (big) big.textContent = String(parsed.ids.length);
     const el = bodyEl.querySelector('.tw-count');
     if (el) {
       el.innerHTML = esc(t('taskProjectsCount').replace('{n}', String(parsed.ids.length))) +
@@ -967,6 +1367,42 @@ export function openTaskWizard(deps) {
     const drawer = backdrop.querySelector('.tw-drawer');
     if (drawer) drawer.classList.remove('is-term');
     backdrop.setAttribute('data-task-busy', '0');
+    closeBtn.setAttribute('aria-disabled', 'false');
+    render();
+  }
+
+  // 【新报告验证】：回到第一张卡（验证路径）并把这一轮的选择全清空 ——
+  // 与「再执行一次」（留在本页、参数都还在）区分开。
+  function restartWizard() {
+    stopClock();
+    closeEs();
+    st.view = 'wizard';
+    st.step = 0;
+    st.reached = 0;
+    st.anim = '';
+    st.typeId = '';
+    st.date = defaultDate();
+    st.env = (st.cfg && st.cfg.steps && st.cfg.steps.env && st.cfg.steps.env.default) || '';
+    st.projectsText = '';
+    st.projTab = (st.cfg && st.cfg.steps && st.cfg.steps.projects && st.cfg.steps.projects.flag) || '--projects';
+    st.projTexts = {};
+    st.fileName = '';
+    st.filePath = '';
+    st.options = {};
+    st.meta = { name: '', desc: '', tags: '' };
+    st.acknowledged = false;
+    st.status = '';
+    st.busy = false;
+    st.task = null;
+    st.result = null;
+    st.preview = null;
+    st.previewError = '';
+    st.previewSeq += 1;            // 丢弃还在飞的预览响应
+    bodyEl.classList.remove('is-term');
+    const drawer = backdrop.querySelector('.tw-drawer');
+    if (drawer) drawer.classList.remove('is-term');
+    backdrop.setAttribute('data-task-busy', '0');
+    closeBtn.setAttribute('aria-disabled', 'false');
     render();
   }
 
@@ -985,22 +1421,23 @@ export function openTaskWizard(deps) {
     st.cfg = cfg;
     if (!cfg || cfg.ok === false || cfg.enabled === false) { fail(t('taskDisabled')); return; }
     if (cfg.configured === false) { fail(t('taskNotConfigured')); return; }
-    st.env = (cfg.steps.env && cfg.steps.env.default) || ((cfg.steps.env && cfg.steps.env.values[0]) || {}).id || '';
-    if (cfg.steps.date && Number.isFinite(cfg.steps.date.defaultOffsetDays)) {
-      const d = new Date();
-      d.setDate(d.getDate() + cfg.steps.date.defaultOffsetDays);
-      st.date = ymd(d);
-    }
+    // 环境默认不选：只有配置显式给了 default 才预选（不再回落到第一个值）。
+    st.env = (cfg.steps.env && cfg.steps.env.default) || '';
+    // 验证项目的选项卡：默认停在父项（= 父项 flag 指定的参数名）
+    st.projTab = (cfg.steps.projects && cfg.steps.projects.flag) || '--projects';
+    st.projTexts = {};
+    st.date = defaultDate();
     render();
   }).catch(function (e) { fail(String((e && e.message) || e)); });
 
   function fail(msg) {
-    subEl.textContent = '';
+    setTypeBadge(false);
     if (navPrevEl) navPrevEl.hidden = true;
     if (navNextEl) navNextEl.hidden = true;
     if (previewBarEl) { previewBarEl.hidden = true; previewBarEl.innerHTML = ''; }
     bodyEl.innerHTML = '<div class="tw-fail"><div class="tw-fail-ico">!</div><div class="tw-fail-text">' + esc(msg) + '</div></div>';
-    footEl.innerHTML = '<div class="tw-actions tw-actions-end"><button type="button" class="tw-btn primary" data-tw-close>' + esc(t('taskClose')) + '</button></div>';
+    footEl.innerHTML = '';
+    footEl.hidden = true;
   }
 
   // 供复制使用：拼出当前已产出的纯文本（不含 ANSI）

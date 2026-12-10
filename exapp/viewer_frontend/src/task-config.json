@@ -5,6 +5,10 @@
       "java",
       "tools/DemoTaskCli.java"
     ],
+    "alias": "run-report",
+    "script": "",
+    "launcher": "auto",
+    "bashPath": "",
     "cwd": "",
     "shell": false,
     "timeoutMs": 0,
@@ -14,6 +18,8 @@
     {
       "id": "download",
       "label": "下载报告",
+      "desc": "走捷径，直接获取报告文件",
+      "recommended": false,
       "subcommand": [
         "download"
       ],
@@ -39,6 +45,8 @@
     {
       "id": "validate",
       "label": "新的验证",
+      "desc": "完整配置，从零开始验证",
+      "recommended": true,
       "subcommand": [
         "validate"
       ],
@@ -57,17 +65,28 @@
           "level": "warn",
           "text": "请再次确认验证项目清单（环境 C 上会真实发起验证）。"
         }
+      ],
+      "extraOptions": [
+        {
+          "id": "strict",
+          "label": "严格模式（字段缺失即失败）",
+          "type": "bool",
+          "flag": "--strict"
+        }
       ]
     }
   ],
   "steps": {
     "date": {
       "flag": "--date",
+      "joining": "=",
       "defaultOffsetDays": -1
     },
     "env": {
       "flag": "--env",
-      "default": "A",
+      "joining": "=",
+      "required": true,
+      "default": "",
       "values": [
         {
           "id": "A",
@@ -88,21 +107,38 @@
     },
     "projects": {
       "flag": "--projects",
+      "joining": "=",
       "separator": ",",
       "required": true,
-      "maxItems": 2000
+      "maxItems": 2000,
+      "label": "项目 Id",
+      "subprojects": [
+        {
+          "flag": "--subprojects",
+          "label": "子项目 Id",
+          "desc": "按子项目 id 传递：同样的输入框，换一个参数名"
+        }
+      ],
+      "file": {
+        "flag": "--projects-file",
+        "pathStyle": "win",
+        "pathMode": "relative"
+      }
     },
     "meta": {
       "name": {
         "flag": "--task-name",
+        "joining": "=",
         "maxLength": 120
       },
       "desc": {
         "flag": "--task-desc",
+        "joining": "=",
         "maxLength": 4000
       },
       "tags": {
         "flag": "--tags",
+        "joining": "=",
         "separator": ",",
         "maxLength": 200
       }
@@ -111,32 +147,65 @@
   "extraOptions": [
     {
       "id": "force",
-      "label": "跳过前置校验（--force）",
-      "args": [
-        "--force"
-      ]
+      "label": "跳过前置校验",
+      "type": "bool",
+      "flag": "--force"
     },
     {
       "id": "noCache",
-      "label": "忽略本地缓存（--no-cache）",
-      "args": [
-        "--no-cache"
-      ]
+      "label": "忽略本地缓存",
+      "type": "bool",
+      "flag": "--no-cache"
     },
     {
       "id": "trace",
-      "label": "输出调试日志（--log-level trace）",
-      "args": [
-        "--log-level",
-        "trace"
-      ]
+      "label": "输出调试日志",
+      "type": "bool",
+      "flag": "--log-level",
+      "args": ["trace"],
+      "joining": ""
     },
     {
       "id": "keepReports",
-      "label": "保留中间报告文件（--keep-reports）",
-      "args": [
-        "--keep-reports"
-      ]
+      "label": "保留中间报告文件",
+      "type": "bool",
+      "flag": "--keep-reports"
+    },
+    {
+      "id": "since",
+      "label": "起始日期",
+      "type": "date",
+      "flag": "--since"
+    },
+    {
+      "id": "note",
+      "label": "备注",
+      "type": "input",
+      "flag": "--note",
+      "maxLength": 200
+    },
+    {
+      "id": "scopes",
+      "label": "限定范围",
+      "type": "text",
+      "flag": "--scopes",
+      "separator": ","
+    },
+    {
+      "id": "platforms",
+      "label": "限定平台",
+      "type": "list",
+      "flag": "--platforms",
+      "args": ["OTC", "HKTR", "CFTC"],
+      "separator": ","
+    },
+    {
+      "id": "ignoreFile",
+      "label": "自定义忽略清单",
+      "type": "file",
+      "flag": "--ignore-file",
+      "pathStyle": "win",
+      "pathMode": "relative"
     }
   ],
   "warnings": [

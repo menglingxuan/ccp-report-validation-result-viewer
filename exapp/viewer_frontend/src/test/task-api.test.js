@@ -81,7 +81,7 @@ test('验证任务接口：配置不下发命令 / 预览等于执行 / SSE 流�
 
   const taskCfg = {
     enabled: true,
-    cli: { command: [process.execPath, cliFile] },
+    cli: { command: [process.execPath, cliFile], alias: 'run-report' },
     taskTypes: [
       { id: 'download', label: '下载报告', subcommand: ['download'], steps: ['type', 'date', 'env'] },
       { id: 'validate', label: '新的验证', subcommand: ['validate'], steps: ['type', 'date', 'env', 'projects', 'options', 'meta', 'warnings'] },
@@ -89,12 +89,22 @@ test('验证任务接口：配置不下发命令 / 预览等于执行 / SSE 流�
     steps: {
       date: { flag: '--date', defaultOffsetDays: -1 },
       env: { flag: '--env', default: 'A', values: [{ id: 'A' }, { id: 'B' }, { id: 'C' }] },
-      projects: { flag: '--projects', separator: ',', required: true, maxItems: 10 },
+      projects: {
+        flag: '--projects', separator: ',', required: true, maxItems: 10,
+        label: '项目 Id',
+        subprojects: [{ flag: '--subprojects', label: '子项目 Id', desc: '按子项目传' }],
+        file: { flag: '--projects-file', pathStyle: 'win', pathMode: 'relative' },
+      },
       meta: { name: { flag: '--task-name' }, desc: { flag: '--task-desc' }, tags: { flag: '--tags' } },
     },
     extraOptions: [
       { id: 'slow', label: 'slow', args: ['--slow'] },
-      { id: 'force', label: 'force', args: ['--force'] },
+      { id: 'force', label: 'force', type: 'bool', flag: '--force' },
+      { id: 'plats', label: '限定平台', type: 'list', flag: '--platforms', args: ['OTC', 'HKTR'], separator: ',' },
+      { id: 'ign', label: '忽略清单', type: 'file', flag: '--ignore-file', pathStyle: 'win', pathMode: 'relative' },
+      { id: 'scopes', label: '限定范围', type: 'text', flag: '--scopes', separator: ',' },
+      { id: 'since', label: '起始日期', type: 'date', flag: '--since' },
+      { id: 'note', label: '备注', type: 'input', flag: '--note' },
     ],
     warnings: [{ id: 'w', level: 'warn', text: '注意：这是提醒' }],
   };
@@ -119,11 +129,48 @@ test('验证任务接口：配置不下发命令 / 预览等于执行 / SSE 流�
     assert.deepEqual(cfg.taskTypes.map((t) => t.id), ['download', 'validate']);
     assert.equal(cfg.warnings.length, 1);
 
-    // 2) 预览：与真正执行拼出的命令行一致
+    // 2) 预览：UI 看到的命令以别名开头，真正执行的参数仍是 command
     const pv = await (await post('/api/task/preview', selection())).json();
     assert.equal(pv.ok, true);
-    assert.match(pv.display, /validate --date 2026-12-09 --env B --projects P-1,P-2/);
+    assert.match(pv.display, /^run-report validate --date=2026-12-09 --env=B --projects=P-1,P-2/, '展示串以别名开头');
+    assert.equal(pv.alias, 'run-report');
+    assert.equal(pv.display.indexOf('cli'), -1, '展示串不暴露真实命令与脚本路径');
+    assert.equal(pv.argv[0], process.execPath, '执行 argv 仍是真实命令');
     assert.equal(pv.projectCount, 2);
+
+    // 2b) 「已经走到第几步」：没走到的步骤不拼进预览，并且算「待补全」
+    const pvStep2 = await (await post('/api/task/preview', selection({ reached: 1, projects: '' }))).json();
+    assert.equal(pvStep2.display.indexOf('--env'), -1, '还没到环境步 → 预览不带 --env');
+    assert.equal(pvStep2.complete, false, '有步骤没走到 → 待补全');
+    // 下载报告只有 3 步、环境还有默认值：以前第 2 步会直接显示成“完整命令”
+    const dlStep2 = await (await post('/api/task/preview', { typeId: 'download', date: '2026-12-09', env: 'A', reached: 1 })).json();
+    assert.equal(dlStep2.display.indexOf('--env'), -1);
+    assert.equal(dlStep2.complete, false, '下载报告第 2 步也应显示待补全');
+    // 走到环境步之后再退回前面的步骤：已选参数不能丢，命令已经是完整的
+    const dlStep3 = await (await post('/api/task/preview', { typeId: 'download', date: '2026-12-09', env: 'A', reached: 2 })).json();
+    assert.match(dlStep3.display, /--env=A$/, '退回前面的步骤仍保留 --env');
+    assert.equal(dlStep3.complete, true);
+
+    // 2c) 选项卡：换的是参数名；选中的文件单独绑一个参数
+    const pvTab = await (await post('/api/task/preview', selection({ projectsFlag: '--subprojects' }))).json();
+    assert.match(pvTab.display, /--subprojects=P-1,P-2/, '切到子项目选项卡 → 参数名跟着换');
+    assert.equal(pvTab.display.indexOf('--projects='), -1, '不同时带父项参数');
+    const pvFile = await (await post('/api/task/preview', selection({ projectsFile: 'data/ids.txt' }))).json();
+    assert.match(pvFile.display, /--projects-file=data\\ids\.txt/, 'win 风格 + 相对路径');
+    assert.equal(pvFile.complete, true, '文件路径不是必填，不影响完整度');
+
+    // 2d) 额外参数：id → 值 的对象（bool true / list 数组 / file 路径）
+    const pvOpt = await (await post('/api/task/preview', selection({ options: { force: true, plats: ['OTC', 'HKTR'], ign: 'data/ids.txt' } }))).json();
+    assert.match(pvOpt.display, /--force/, 'bool：勾选即加参数');
+    assert.match(pvOpt.display, /--platforms=OTC,HKTR/, 'list：选中值用 separator 连接');
+    assert.ok(pvOpt.display.indexOf('--ignore-file=data\\ids.txt') !== -1, 'file：路径按 pathStyle 整理');
+    const pvOptNone = await (await post('/api/task/preview', selection({ options: { plats: [], ign: '' } }))).json();
+    assert.equal(pvOptNone.display.indexOf('--platforms'), -1, 'list 没选值 → 不带参数');
+    assert.equal(pvOptNone.display.indexOf('--ignore-file'), -1, 'file 空路径 → 不带参数');
+    const pvFree = await (await post('/api/task/preview', selection({ options: { scopes: 'CN\nHK', since: '2026-12-01', note: ' 回归 ' } }))).json();
+    assert.match(pvFree.display, /--scopes=CN,HK/, 'text：逐行连接');
+    assert.match(pvFree.display, /--since=2026-12-01/, 'date：原样传给命令行');
+    assert.match(pvFree.display, /--note=回归/, 'input：trim 后传入');
 
     // 3) 预览：不完整也返回部分命令（complete=false），执行则严格拒绝
     const pvFull = await (await post('/api/task/preview', selection())).json();
@@ -155,7 +202,7 @@ test('验证任务接口：配置不下发命令 / 预览等于执行 / SSE 流�
     assert.equal(exit.code, 0);
     const text = events.filter((e) => e.type === 'chunk').map((e) => e.text).join('');
     assert.match(text, /\u001b\[32mHELLO\u001b\[0m/, 'ANSI 转义要原样传下去（前端负责着色）');
-    assert.match(text, /validate\|--date\|2026-12-09\|--env\|B\|--projects\|P-1,P-2/);
+    assert.match(text, /validate\|--date=2026-12-09\|--env=B\|--projects=P-1,P-2/);
 
     // 5) 日志下载：原始文本
     const logRes = await fetch(BASE + '/api/task/log?id=' + encodeURIComponent(run.id));

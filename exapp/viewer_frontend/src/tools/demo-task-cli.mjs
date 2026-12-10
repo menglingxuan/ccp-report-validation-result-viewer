@@ -5,19 +5,25 @@
  * 存在的意义：`task-config.json` 的 `cli.command` 默认指向这里，让 New Validation 向导
  * 开箱就能跑通（含 ANSI 彩色输出、\r 进度行、失败退出码），也顺带给出**参数名约定**：
  *
- *   demo-task-cli.mjs <子命令> [--date YYYY-MM-DD] [--env A|B|C] [--projects a,b,c]
+ *   demo-task-cli.mjs <子命令> [--date YYYY-MM-DD] [--env A|B|C] [--projects a,b,c] [--subprojects a,b] [--projects-file path] [--platforms a,b] [--ignore-file path]
  *                     [--task-name "..." --task-desc "..." --tags x,y]
  *                     [--force] [--no-cache] [--log-level X] [--keep-reports]
  *                     [--simulate-fail] [--exit-code N]
+ *
+ * 参数两种写法都认：`--date 2026-12-10`（两步）与 `--date=2026-12-10`（一步）——
+ * 向导默认用后者（`task-config.json` 的 `steps.*.joining` 默认 `"="`）。
  *
  * 接真实 CLI 时把 `cli.command` 改掉即可，本文件可以删。
  */
 
 const argv = process.argv.slice(2);
-const has = (flag) => argv.includes(flag);
+const has = (flag) => argv.some((a) => a === flag || a.startsWith(flag + '='));
 const val = (flag, dflt) => {
-  const i = argv.indexOf(flag);
-  return i !== -1 && i + 1 < argv.length ? argv[i + 1] : dflt;
+  for (let i = 0; i < argv.length; i += 1) {
+    if (argv[i] === flag) return i + 1 < argv.length ? argv[i + 1] : dflt;
+    if (argv[i].startsWith(flag + '=')) return argv[i].slice(flag.length + 1);
+  }
+  return dflt;
 };
 
 // ANSI 颜色（不需要第三方库）
@@ -48,11 +54,18 @@ async function main() {
   const projects = String(val('--projects', '') || '');
   const ids = projects ? projects.split(',').filter(Boolean) : [];
   out(`${C.blue}验证项目${C.reset}: ${ids.length ? ids.join(', ') : '(无)'}`);
+  if (val('--subprojects')) out(`${C.blue}子项目${C.reset}  : ${val('--subprojects')}`);
+  if (val('--projects-file')) out(`${C.blue}项目文件${C.reset}: ${val('--projects-file')}`);
   if (val('--task-name')) out(`${C.blue}任务名称${C.reset}: ${val('--task-name')}`);
   if (val('--tags')) out(`${C.blue}任务标签${C.reset}: ${val('--tags')}`);
 
-  const extra = ['--force', '--no-cache', '--keep-reports'].filter((f) => has(f));
-  if (argv.includes('--log-level')) extra.push('--log-level ' + val('--log-level'));
+  const extra = ['--force', '--no-cache', '--keep-reports', '--strict'].filter((f) => has(f));
+  if (has('--log-level')) extra.push('--log-level ' + val('--log-level'));
+  if (val('--platforms')) extra.push('--platforms ' + val('--platforms'));
+  if (val('--ignore-file')) extra.push('--ignore-file ' + val('--ignore-file'));
+  if (val('--since')) extra.push('--since ' + val('--since'));
+  if (val('--note')) extra.push('--note ' + val('--note'));
+  if (val('--scopes')) extra.push('--scopes ' + val('--scopes'));
   out(`${C.blue}附加参数${C.reset}: ${extra.length ? extra.join(', ') : '(无)'}`);
   out('');
 

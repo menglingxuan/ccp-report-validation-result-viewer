@@ -10733,6 +10733,8 @@ export function parseHash(raw) {
           if (document.querySelector('.modal-backdrop[data-ho-busy="1"]')) return;
           // 验证任务执行中：ESC 不关抽屉（输出还在流，关了面板就丢了）
           if (document.querySelector('.tw-backdrop[data-task-busy="1"]')) return;
+          // 验证任务向导：全窗只有右上角的 ✕ 能关 —— ESC 一律不关（点遮罩也不关，见 task-wizard.js）
+          if (document.querySelector('.tw-backdrop')) return;
           if (document.querySelector('.modal-backdrop')) { closeModal(); return; }
           if (POPOVER.el) { closePopover(); return; }
           return;

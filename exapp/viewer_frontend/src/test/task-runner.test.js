@@ -6,7 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   normalizeTaskConfig, sanitizeTaskConfig, parseProjectIds, isValidProjectId,
-  buildTaskArgv, quoteArgv, TaskRunner, TASK_STEPS,
+  buildTaskArgv, quoteArgv, TaskRunner, TASK_STEPS, formatTaskPath, TASK_OPTION_TYPES, optionsForType,
+  launcherKindFor, resolveExecutable, TASK_LAUNCHERS,
 } from '../lib/task-runner.js';
 
 const RAW = {
@@ -38,6 +39,14 @@ test('normalizeTaskConfig：补默认值 / 丢弃不认识的步骤 / command �
   assert.deepEqual(c.cli.command, []);
   assert.deepEqual(c.taskTypes, []);
   assert.equal(c.steps.date.flag, '--date');
+  assert.equal(c.steps.date.joining, '=', '默认用 "=" 拼接（--date=xxx）');
+  assert.equal(c.steps.env.joining, '=');
+  assert.equal(c.steps.env.required, true, '环境缺省是必填');
+  assert.equal(c.steps.env.default, '', '环境缺省没有默认值（不自动预选）');
+  assert.equal(c.steps.projects.joining, '=');
+  assert.equal(c.steps.meta.name.joining, '=');
+  assert.equal(c.steps.meta.desc.joining, '=');
+  assert.equal(c.steps.meta.tags.joining, '=');
   assert.equal(c.steps.date.defaultOffsetDays, -1);
   assert.equal(c.steps.projects.required, true);
   assert.equal(c.limits.maxOutputBytes, 5 * 1024 * 1024);
@@ -61,6 +70,8 @@ test('sanitizeTaskConfig：不下发 cli（命令 / 工作目录 / 环境变量�
   assert.equal(/cli\.mjs/.test(json), false, '不应泄露命令入口');
   assert.deepEqual(pub.taskTypes.map((t) => t.id), ['download', 'validate']);
   assert.equal(pub.steps.env.values.length, 3);
+  assert.equal(pub.steps.env.required, true, '必填标记要下发（向导靠它判断能不能留空）');
+  assert.equal(pub.steps.date.joining, '=', '拼接符要下发（向导的选项胶囊要显示 --env=A）');
   assert.equal(sanitizeTaskConfig(normalizeTaskConfig({})).configured, false);
 });
 
@@ -81,11 +92,11 @@ test('buildTaskArgv：按配置拼出完整命令行（子命令 → 各步 flag
   const plan = buildTaskArgv(CFG, SEL);
   assert.deepEqual(plan.argv, [
     'node', 'cli.mjs', 'validate',
-    '--date', '2026-12-09',
-    '--env', 'B',
-    '--projects', 'P-1,P-2',
-    '--task-name', '回归',
-    '--tags', 'a,b',
+    '--date=2026-12-09',
+    '--env=B',
+    '--projects=P-1,P-2',
+    '--task-name=回归',
+    '--tags=a,b',
     '--log-level', 'trace',
   ]);
   assert.equal(plan.projectCount, 2);
@@ -96,7 +107,7 @@ test('buildTaskArgv：按配置拼出完整命令行（子命令 → 各步 flag
 
 test('buildTaskArgv：下载报告只有 3 步 —— 不带项目 / 元信息 / 额外参数', () => {
   const plan = buildTaskArgv(CFG, { typeId: 'download', date: '2026-12-09', env: 'A', projects: 'IGNORED', options: ['force'] });
-  assert.deepEqual(plan.argv, ['node', 'cli.mjs', 'download', '--date', '2026-12-09', '--env', 'A']);
+  assert.deepEqual(plan.argv, ['node', 'cli.mjs', 'download', '--date=2026-12-09', '--env=A']);
 });
 
 test('buildTaskArgv：额外参数按配置顺序追加，与勾选顺序无关', () => {
@@ -125,11 +136,344 @@ test('buildTaskArgv：校验类错误都带 code（前端按 code 定位到具�
 
 test('buildTaskArgv：描述里的换行 / 控制字符被清理成空格，空值不产生参数', () => {
   const plan = buildTaskArgv(CFG, Object.assign({}, SEL, { meta: { name: '  ', desc: '第一行\n第二行\tX', tags: '' } }));
-  const i = plan.argv.indexOf('--task-desc');
-  assert.notEqual(i, -1);
-  assert.equal(plan.argv[i + 1], '第一行 第二行 X');
-  assert.equal(plan.argv.indexOf('--task-name'), -1, '空名称不传');
-  assert.equal(plan.argv.indexOf('--tags'), -1, '空标签不传');
+  assert.equal(plan.argv.find((a) => a.indexOf('--task-desc=') === 0), '--task-desc=第一行 第二行 X');
+  assert.equal(plan.argv.some((a) => a.indexOf('--task-name') === 0), false, '空名称不传');
+  assert.equal(plan.argv.some((a) => a.indexOf('--tags') === 0), false, '空标签不传');
+});
+
+test('joining：默认 "=" → --date=xxx；显式空串 → --date xxx；可改成其他分隔符', () => {
+  assert.equal(buildTaskArgv(CFG, SEL).argv.indexOf('--date=2026-12-09'), 3, '默认拼成一个参数');
+  const patchSteps = (patch) => normalizeTaskConfig(Object.assign({}, RAW, { steps: Object.assign({}, RAW.steps, patch) }));
+  const spaced = buildTaskArgv(patchSteps({
+    date: { flag: '--date', joining: '', defaultOffsetDays: -1 },
+    env: { flag: '--env', joining: '', default: 'A', values: [{ id: 'A' }, { id: 'B' }, { id: 'C' }] },
+  }), SEL);
+  const di = spaced.argv.indexOf('--date');
+  assert.ok(di !== -1, '空串时仍是两个参数');
+  assert.equal(spaced.argv[di + 1], '2026-12-09');
+  assert.equal(spaced.argv.indexOf('--env=B'), -1);
+
+  const colon = patchSteps({ date: { flag: '--date', joining: ':', defaultOffsetDays: -1 } });
+  assert.equal(colon.steps.date.joining, ':');
+  assert.ok(buildTaskArgv(colon, SEL).argv.indexOf('--date:2026-12-09') !== -1, '可自定义分隔符');
+
+  // 非法 / 缺省 / 纯空白 / 控制字符：一律归一到可预期的值
+  assert.equal(patchSteps({ date: { flag: '--date', joining: 123 } }).steps.date.joining, '=', '非字符串退回默认');
+  assert.equal(patchSteps({ date: { flag: '--date', joining: '   ' } }).steps.date.joining, '', '纯空白 = 两个参数');
+  assert.equal(patchSteps({ date: { flag: '--date', joining: '=\u0000\u0007' } }).steps.date.joining, '=', '控制字符被剔除');
+  assert.equal(patchSteps({ date: { flag: '--date', joining: '='.repeat(10) } }).steps.date.joining, '='.repeat(8), '长度封顶 8');
+
+  // 展示串与执行串参数部分完全相同（别名只换命令前缀）
+  const shown = buildTaskArgv(cfgWith({ alias: 'run-report' }), SEL);
+  assert.deepEqual(shown.displayArgv.slice(1), shown.argv.slice(2));
+  assert.match(quoteArgv(shown.displayArgv), /^run-report validate --date=2026-12-09/);
+});
+
+test('reached：预览只拼「已经走到过」的步骤（第 2 步不带 --env），执行时忽略它', () => {
+  const at = (n) => buildTaskArgv(CFG, Object.assign({}, SEL, { reached: n }), { partial: true });
+
+  const step2 = at(1);
+  assert.deepEqual(step2.argv.slice(2), ['validate', '--date=2026-12-09'], '还没到环境步 → 不拼 --env');
+  assert.ok(step2.problems.indexOf('env') !== -1, '没走到的步骤算「待补全」');
+  assert.ok(step2.problems.indexOf('projects') !== -1);
+
+  const step3 = at(2);
+  assert.deepEqual(step3.argv.slice(2), ['validate', '--date=2026-12-09', '--env=B'], '走到环境步后就带上 --env');
+
+  const step4 = at(3);
+  assert.deepEqual(step4.argv.slice(2), ['validate', '--date=2026-12-09', '--env=B', '--projects=P-1,P-2'], '额外参数 / 元信息还没走到，先不拼');
+
+  // 从后面的步骤退回前面的步骤：前端传的是最大已到达步序 → 命令仍是完整的
+  const back = at(6);
+  assert.deepEqual(back.argv, buildTaskArgv(CFG, SEL).argv);
+  assert.deepEqual(back.problems, []);
+
+  // 真正执行（非 partial）不接受 reached 缩水，参数仍然齐全
+  assert.deepEqual(buildTaskArgv(CFG, Object.assign({}, SEL, { reached: 1 })).argv, buildTaskArgv(CFG, SEL).argv);
+
+  // 非法值归一：负数 / 越界 / 非数字
+  assert.deepEqual(at(-5).argv.slice(2), ['validate']);
+  assert.deepEqual(at(99).argv, buildTaskArgv(CFG, SEL).argv);
+  assert.deepEqual(buildTaskArgv(CFG, SEL, { partial: true }).argv, buildTaskArgv(CFG, SEL).argv, '不传 reached = 视为都走过了');
+});
+
+test('env：默认不选 + 必填 → 不会自动补默认值；required:false 才允许留空', () => {
+  const patched = (envPatch) => normalizeTaskConfig(Object.assign({}, RAW, {
+    steps: Object.assign({}, RAW.steps, { env: Object.assign({ flag: '--env', values: [{ id: 'A' }, { id: 'B' }] }, envPatch) }),
+  }));
+  const sel = Object.assign({}, SEL, { env: '' });
+
+  const required = patched({});
+  assert.throws(() => buildTaskArgv(required, sel), (e) => e.code === 'env', '必填时不能执行');
+  const partial = buildTaskArgv(required, sel, { partial: true });
+  assert.equal(partial.argv.some((a) => a.indexOf('--env') === 0), false, '不会凭空补一个默认环境');
+  assert.ok(partial.problems.indexOf('env') !== -1, '预览里算待补全');
+
+  const optional = patched({ required: false });
+  const p2 = buildTaskArgv(optional, sel, { partial: true });
+  assert.equal(p2.problems.indexOf('env'), -1, '非必填不算待补全');
+  assert.equal(p2.argv.some((a) => a.indexOf('--env') === 0), false, '非必填且留空 → 不带该参数');
+  assert.equal(buildTaskArgv(optional, sel).argv.some((a) => a.indexOf('--env') === 0), false, '执行时也不带');
+
+  // 配了 default 时仍然预选（required 与 default 是两个独立旋钮）
+  const withDefault = patched({ default: 'B' });
+  assert.ok(buildTaskArgv(withDefault, { typeId: 'validate', date: '2026-12-09', projects: 'P-1' }).argv.indexOf('--env=B') !== -1);
+});
+
+/* ---------------- 验证项目：选项卡（subprojects）+ 单独绑定的文件参数 ---------------- */
+
+function projCfg(projPatch, cliPatch) {
+  const raw = {
+    cli: Object.assign({ command: ['node', 'cli.mjs'] }, cliPatch || {}),
+    taskTypes: [{ id: 'validate', label: '新的验证', subcommand: ['validate'], steps: ['type', 'date', 'env', 'projects'] }],
+    steps: Object.assign({}, RAW.steps, { projects: Object.assign({}, RAW.steps.projects, projPatch || {}) }),
+    extraOptions: [],
+    limits: { maxOutputBytes: 4096 },
+  };
+  return normalizeTaskConfig(raw);
+}
+
+const PSEL = { typeId: 'validate', date: '2026-12-09', env: 'A', projects: 'P-1,P-2' };
+
+function projArgv(cfg, patch) {
+  return buildTaskArgv(cfg, Object.assign({}, PSEL, patch)).argv;
+}
+
+test('subprojects：选项卡换的是参数名（父项 flag = 默认值）', () => {
+  const cfg = projCfg({ flag: '--projects', label: '项目 Id', subprojects: [{ flag: '--subprojects', label: '子项目 Id', desc: '按子项目传' }] });
+  assert.equal(cfg.steps.projects.flag, '--projects', '父项 flag 就是默认选项卡');
+  assert.equal(cfg.steps.projects.label, '项目 Id');
+  assert.deepEqual(cfg.steps.projects.subprojects, [{ flag: '--subprojects', label: '子项目 Id', desc: '按子项目传' }]);
+
+  assert.ok(projArgv(cfg, {}).includes('--projects=P-1,P-2'), '默认用父项的参数名');
+  const sub = projArgv(cfg, { projectsFlag: '--subprojects' });
+  assert.ok(sub.includes('--subprojects=P-1,P-2'), '切到子项目选项卡 → 换参数名');
+  assert.equal(sub.some((a) => a.indexOf('--projects=') === 0), false, '不同时带父项参数');
+  assert.ok(projArgv(cfg, { projectsFlag: '--nope' }).includes('--projects=P-1,P-2'), '不认识的选项卡名 → 回落父项');
+  assert.ok(projArgv(cfg, { projectsFlag: '' }).includes('--projects=P-1,P-2'));
+
+  // 归一：与父项同名 / 没 flag 的丢掉，label 缺省 = flag
+  const dup = projCfg({
+    flag: '--projects',
+    subprojects: [{ flag: '--projects' }, { flag: '--x' }, { flag: '--x', label: '再来一个' }, { label: '没有 flag' }],
+  });
+  assert.deepEqual(dup.steps.projects.subprojects, [{ flag: '--x', label: '--x', desc: '' }]);
+  assert.deepEqual(projCfg({}).steps.projects.subprojects, [], '没配就是普通单参数');
+});
+
+test('file：选中的文件单独绑参数，路径风格 / 相对绝对按配置转换', () => {
+  const rel = projCfg({ file: { flag: '--projects-file', pathStyle: 'win', pathMode: 'relative' } }, { cwd: 'E:/repo/app' });
+  const relArgv = projArgv(rel, { projectsFile: 'batches/2026-08-16/ids.txt' });
+  assert.ok(relArgv.includes('--projects-file=batches\\2026-08-16\\ids.txt'), 'win 风格分隔符 + 相对路径');
+
+  const abs = projCfg({ file: { flag: '--ids-file', pathStyle: 'linux', pathMode: 'absolute' } }, { cwd: 'E:/repo/app' });
+  const want = path.resolve('E:/repo/app', 'data/ids.txt').split(path.sep).join('/');
+  const absArgv = projArgv(abs, { projectsFile: 'data/ids.txt' });
+  assert.equal(absArgv.find((a) => a.indexOf('--ids-file=') === 0), '--ids-file=' + want, 'linux 风格 + 相对 cli.cwd 转绝对');
+
+  // 默认值：pathStyle=win、pathMode=relative
+  const bare = projCfg({ file: { flag: '--f' } });
+  assert.deepEqual(bare.steps.projects.file, { flag: '--f', pathStyle: 'win', pathMode: 'relative' });
+  // 没配 flag：命令行不加参数（只把文件内容读进输入框）
+  assert.equal(projArgv(projCfg({}), { projectsFile: 'x.txt' }).some((a) => a.indexOf('x.txt') !== -1), false);
+  assert.equal(projCfg({}).steps.projects.file.flag, '', '没配 file 时 flag 为空');
+  // 空白路径不产生参数
+  assert.equal(projArgv(rel, { projectsFile: '   ' }).some((a) => a.indexOf('--projects-file') === 0), false);
+  // 还没走到项目步（预览）→ 文件参数也不出现
+  const early = buildTaskArgv(rel, Object.assign({}, PSEL, { reached: 2 }), { partial: true });
+  assert.equal(early.argv.some((a) => a.indexOf('--projects-file') === 0), false);
+
+  // formatTaskPath：给绝对路径 + relative 模式 → 相对化；控制字符剔除
+  const base = path.resolve('E:/repo/app');
+  assert.equal(formatTaskPath(path.join(base, 'a', 'b.txt'), { pathStyle: 'win', pathMode: 'relative' }, { baseDir: 'E:/repo/app' }), 'a\\b.txt');
+  assert.equal(formatTaskPath('a\u0000b.txt', { pathStyle: 'linux', pathMode: 'relative' }), 'ab.txt');
+  assert.equal(formatTaskPath('  ', { pathStyle: 'win' }), '');
+});
+
+test('sanitizeTaskConfig：选项卡 / 文件参数配置要下发到浏览器', () => {
+  const pub = sanitizeTaskConfig(projCfg({
+    label: '项目 Id',
+    subprojects: [{ flag: '--subprojects', label: '子项目 Id', desc: '按子项目传' }],
+    file: { flag: '--projects-file', pathStyle: 'linux', pathMode: 'absolute' },
+  }));
+  assert.equal(pub.steps.projects.label, '项目 Id');
+  assert.deepEqual(pub.steps.projects.subprojects, [{ flag: '--subprojects', label: '子项目 Id', desc: '按子项目传' }]);
+  assert.deepEqual(pub.steps.projects.file, { flag: '--projects-file', pathStyle: 'linux', pathMode: 'absolute' });
+});
+
+/* ---------------- 额外参数：bool / list / file 三种类型 ---------------- */
+
+function optCfg(opts, cliPatch) {
+  return normalizeTaskConfig({
+    cli: Object.assign({ command: ['node', 'cli.mjs'] }, cliPatch || {}),
+    taskTypes: [{ id: 'validate', label: '新的验证', subcommand: ['validate'], steps: ['type', 'date', 'env', 'options'] }],
+    steps: RAW.steps,
+    extraOptions: opts,
+    limits: { maxOutputBytes: 4096 },
+  });
+}
+
+const OSEL = { typeId: 'validate', date: '2026-12-09', env: 'A' };
+
+// 只取「额外参数」追加的那一段（前面 date / env 等步骤参数与它无关）
+function optArgvOf(cfg, options) {
+  const base = buildTaskArgv(cfg, OSEL).argv;
+  const argv = buildTaskArgv(cfg, Object.assign({}, OSEL, { options })).argv;
+  return argv.slice(base.length);
+}
+
+test('extraOptions：bool（勾选即加参数）与带字面量的 bool', () => {
+  const cfg = optCfg([
+    { id: 'force', label: '跳过前置校验', type: 'bool', flag: '--force' },
+    { id: 'trace', label: '调试日志', type: 'bool', flag: '--log-level', args: ['trace'], joining: '' },
+    { id: 'lvl', label: '日志等级', type: 'bool', flag: '--level', args: ['debug'] },
+  ]);
+  assert.deepEqual(optArgvOf(cfg, {}), [], '什么都没勾 → 不带参数');
+  assert.deepEqual(optArgvOf(cfg, { force: true }), ['--force']);
+  assert.deepEqual(optArgvOf(cfg, { force: false }), [], '值为假 = 没勾');
+  assert.deepEqual(optArgvOf(cfg, { trace: true }), ['--log-level', 'trace'], 'joining 空 → 两段式');
+  assert.deepEqual(optArgvOf(cfg, { lvl: true }), ['--level=debug'], 'joining 默认 "=" → 一个参数');
+  assert.deepEqual(optArgvOf(cfg, { trace: true, force: true }), ['--force', '--log-level', 'trace'], '顺序按配置，与勾选顺序无关');
+  // 归一：类型不认识退回 bool；没有 flag 的项丢掉
+  const bad = optCfg([{ id: 'x', label: 'X', type: 'nope', flag: '--x' }, { id: 'y', label: 'Y' }]);
+  assert.equal(bad.extraOptions.length, 1);
+  assert.equal(bad.extraOptions[0].type, 'bool');
+  assert.deepEqual(TASK_OPTION_TYPES, ['bool', 'list', 'file', 'date', 'input', 'text']);
+});
+
+test('extraOptions：list（候选值多选 + separator 连接）', () => {
+  const cfg = optCfg([{
+    id: 'plats', label: '限定平台', type: 'list', flag: '--platforms',
+    args: ['OTC', 'HKTR', { value: 'CFTC', label: 'CFTC 平台' }], separator: '|',
+  }]);
+  assert.deepEqual(cfg.extraOptions[0].values, [
+    { value: 'OTC', label: 'OTC' }, { value: 'HKTR', label: 'HKTR' }, { value: 'CFTC', label: 'CFTC 平台' },
+  ], '候选值支持字符串与 { value, label }');
+  assert.deepEqual(optArgvOf(cfg, { plats: ['OTC', 'CFTC'] }), ['--platforms=OTC|CFTC'], '按 separator 连接');
+  assert.deepEqual(optArgvOf(cfg, { plats: [] }), [], '一个都没选 → 不带这个参数');
+  assert.deepEqual(optArgvOf(cfg, { plats: ['OTC', 'NOPE'] }), ['--platforms=OTC'], '候选值之外的丢弃（不允许前端自造参数）');
+  const comma = optCfg([{ id: 'p', label: 'P', type: 'list', flag: '--p', args: ['a', 'b'] }]);
+  assert.deepEqual(optArgvOf(comma, { p: ['a', 'b'] }), ['--p=a,b'], 'separator 默认 ","');
+});
+
+test('extraOptions：file（路径按 pathStyle / pathMode 取值）', () => {
+  const win = optCfg([{ id: 'ign', label: '忽略清单', type: 'file', flag: '--ignore-file', pathStyle: 'win', pathMode: 'relative' }]);
+  assert.deepEqual(optArgvOf(win, { ign: 'data/ids.txt' }), ['--ignore-file=data\\ids.txt'], 'win 分隔符 + 相对路径');
+  assert.deepEqual(optArgvOf(win, { ign: '' }), [], '留空 → 不带参数');
+  const lin = optCfg([{ id: 'ign', label: '忽略清单', type: 'file', flag: '--ignore-file', pathStyle: 'linux', pathMode: 'absolute' }], { cwd: 'E:/repo/app' });
+  const want = path.resolve('E:/repo/app', 'data/ids.txt').split(path.sep).join('/');
+  assert.deepEqual(optArgvOf(lin, { ign: 'data/ids.txt' }), ['--ignore-file=' + want], 'linux 风格 + 相对 cli.cwd 转绝对');
+  assert.deepEqual(lin.extraOptions[0].pathMode, 'absolute');
+});
+
+test('extraOptions：类型专属项（taskTypes[].extraOptions）+ 全局项的 when 圈定', () => {
+  const cfg = normalizeTaskConfig({
+    cli: { command: ['node', 'cli.mjs'] },
+    taskTypes: [
+      { id: 'download', label: '下载报告', subcommand: ['download'], steps: ['type', 'date', 'env', 'options'] },
+      {
+        id: 'validate', label: '新的验证', subcommand: ['validate'], steps: ['type', 'date', 'env', 'options'],
+        extraOptions: [{ id: 'strict', label: '严格模式', flag: '--strict' }],
+      },
+    ],
+    steps: RAW.steps,
+    extraOptions: [
+      { id: 'force', label: '跳过前置校验', flag: '--force' },
+      { id: 'zip', label: '保留压缩包', flag: '--zip', when: ['download'] },
+    ],
+    limits: { maxOutputBytes: 4096 },
+  });
+  assert.deepEqual(cfg.taskTypes[1].extraOptions.map((o) => o.id), ['strict'], '类型自带的项存在类型上');
+  assert.deepEqual(optionsForType(cfg, 'download').map((o) => o.id), ['force', 'zip'], '全局 when 命中 + 无专属');
+  assert.deepEqual(optionsForType(cfg, 'validate').map((o) => o.id), ['force', 'strict'], '专属项排在后，未命中的全局项不出现');
+
+  const selAll = { date: '2026-12-09', env: 'A', options: { force: true, zip: true, strict: true } };
+  const dl = buildTaskArgv(cfg, Object.assign({}, selAll, { typeId: 'download' })).argv;
+  assert.ok(dl.includes('--force') && dl.includes('--zip'));
+  assert.equal(dl.includes('--strict'), false, '别的类型的专属参数不会混进来');
+  const va = buildTaskArgv(cfg, Object.assign({}, selAll, { typeId: 'validate' })).argv;
+  assert.ok(va.includes('--strict'), '自己类型的专属参数生效');
+  assert.equal(va.includes('--zip'), false, 'when 圈给 download 的全局项不出现在 validate');
+
+  // 同 id：类型自带的覆盖全局那项（只出现一次）
+  const override = normalizeTaskConfig({
+    cli: { command: ['node', 'cli.mjs'] },
+    taskTypes: [{
+      id: 'validate', subcommand: ['validate'], steps: ['type', 'date', 'env', 'options'],
+      extraOptions: [{ id: 'force', label: '仅本类型', flag: '--force-strict' }],
+    }],
+    steps: RAW.steps,
+    extraOptions: [{ id: 'force', label: '全局', flag: '--force' }],
+    limits: { maxOutputBytes: 4096 },
+  });
+  assert.deepEqual(optionsForType(override, 'validate').map((o) => o.flag), ['--force-strict']);
+  const ovArgv = buildTaskArgv(override, { typeId: 'validate', date: '2026-12-09', env: 'A', options: { force: true } }).argv;
+  assert.ok(ovArgv.includes('--force-strict'));
+  assert.equal(ovArgv.includes('--force'), false, '同 id 只拼一次');
+  // 类型不存在 / 空 id：只给「不给 when 限制」的全局项
+  assert.deepEqual(optionsForType(cfg, 'nope').map((o) => o.id), ['force']);
+});
+
+test('extraOptions：date / input / text（日期 / 单行 / 多行文本）', () => {
+  const cfg = optCfg([
+    { id: 'since', label: '起始日期', type: 'date', flag: '--since' },
+    { id: 'note', label: '备注', type: 'input', flag: '--note', default: '回归' },
+    { id: 'scopes', label: '限定范围', type: 'text', flag: '--scopes', separator: '|' },
+  ]);
+  assert.equal(cfg.extraOptions[0].type, 'date');
+  assert.equal(cfg.extraOptions[1].default, '回归', 'default 作为预填值下发');
+  assert.equal(cfg.extraOptions[2].maxLength, 4000, 'text 默认长度上限更大');
+
+  // date：只接受 YYYY-MM-DD
+  assert.deepEqual(optArgvOf(cfg, { since: '2026-12-01' }), ['--since=2026-12-01']);
+  assert.deepEqual(optArgvOf(cfg, { since: '' }), [], '留空 → 不带参数');
+  assert.deepEqual(optArgvOf(cfg, { since: '2026/12/01' }), [], '格式不对 → 不带参数');
+  assert.deepEqual(optArgvOf(cfg, { since: '2026-12-01 --force' }), [], '不允许夹带别的参数');
+
+  // input：单行文本，控制字符变空格、trim
+  assert.deepEqual(optArgvOf(cfg, { note: '  月度 回归 ' }), ['--note=月度 回归']);
+  assert.deepEqual(optArgvOf(cfg, { note: '第一行\n第二行' }), ['--note=第一行 第二行'], '换行被压成空格');
+  assert.deepEqual(optArgvOf(cfg, { note: '   ' }), []);
+
+  // text：逐行去空 → 用 separator 连接
+  assert.deepEqual(optArgvOf(cfg, { scopes: 'CN\nHK\n\n  US  \n' }), ['--scopes=CN|HK|US']);
+  assert.deepEqual(optArgvOf(cfg, { scopes: '\n \n' }), [], '全是空行 → 不带参数');
+  const comma = optCfg([{ id: 's', type: 'text', flag: '--s', args: [] }]);
+  assert.deepEqual(optArgvOf(comma, { s: 'a\nb' }), ['--s=a,b'], 'separator 默认 ","');
+  // 长度上限（input 默认 200）
+  const long = optCfg([{ id: 'n', type: 'input', flag: '--n', maxLength: 5 }]);
+  assert.deepEqual(optArgvOf(long, { n: 'abcdefgh' }), ['--n=abcde']);
+});
+
+test('extraOptions：旧写法（args 就是字面量参数）仍然照旧拼', () => {
+  const cfg = optCfg([
+    { id: 'force', label: '跳过前置校验', args: ['--force'] },
+    { id: 'trace', label: '调试日志', args: ['--log-level', 'trace'] },
+  ]);
+  assert.equal(cfg.extraOptions[0].flag, '--force', 'flag 取 args[0]');
+  assert.equal(cfg.extraOptions[0].joining, '', '旧写法没有 joining → 两段式');
+  assert.deepEqual(cfg.extraOptions[0].args, [], '剩下的才是附加参数');
+  // 旧写法也支持直接传 id 数组（老前端 / 老测试）
+  assert.deepEqual(optArgvOf(cfg, ['force', 'trace']), ['--force', '--log-level', 'trace']);
+  // 新写法传对象，结果一致
+  assert.deepEqual(optArgvOf(cfg, { force: true, trace: true }), ['--force', '--log-level', 'trace']);
+});
+
+test('sanitizeTaskConfig：额外参数的类型配置要下发到浏览器', () => {
+  const pub = sanitizeTaskConfig(optCfg([
+    { id: 'l', label: '限定平台', type: 'list', flag: '--platforms', args: ['A', 'B'], separator: '|' },
+    { id: 'f', label: '忽略清单', type: 'file', flag: '--ignore-file', pathStyle: 'linux', pathMode: 'absolute' },
+  ]));
+  assert.deepEqual(pub.extraOptions[0], {
+    id: 'l', label: '限定平台', type: 'list', flag: '--platforms', joining: '=',
+    args: [], values: [{ value: 'A', label: 'A' }, { value: 'B', label: 'B' }],
+    separator: '|', pathStyle: 'win', pathMode: 'relative',
+    default: '', maxLength: 200, placeholder: '',
+    when: [],
+  });
+  assert.equal(pub.extraOptions[1].type, 'file');
+  assert.equal(pub.extraOptions[1].pathStyle, 'linux');
+  assert.equal(pub.extraOptions[1].pathMode, 'absolute');
 });
 
 /* ---------------- 执行器 ---------------- */
@@ -212,4 +556,196 @@ test('TaskRunner：输出超过上限时截断并留提示，但仍把进程跑�
   assert.equal(task.truncated, true);
   assert.ok(task.output.length < 1000, '实际保留量应接近上限');
   assert.match(task.output, /输出超过/);
+});
+
+/* ---------------- 命令别名（alias）+ 启动脚本（script / launcher） ---------------- */
+
+function cfgWith(cliPatch, typePatch) {
+  const raw = {
+    cli: Object.assign({ command: ['node', 'cli.mjs'] }, cliPatch || {}),
+    taskTypes: [
+      { id: 'download', label: '下载报告', subcommand: ['download'], steps: ['type', 'date', 'env'] },
+      Object.assign(
+        { id: 'validate', label: '新的验证', subcommand: ['validate'], steps: ['type', 'date', 'env', 'projects', 'meta'] },
+        typePatch || {},
+      ),
+    ],
+    steps: RAW.steps,
+    extraOptions: [],
+    limits: { maxOutputBytes: 4096 },
+  };
+  return normalizeTaskConfig(raw);
+}
+
+test('alias：合法名保留、非法名丢弃并留 note；未配置时展示串与执行串一致', () => {
+  const ok = cfgWith({ alias: ' run-report ' });
+  assert.equal(ok.cli.alias, 'run-report');
+  assert.equal(sanitizeTaskConfig(ok).alias, 'run-report', '别名可以下发给浏览器（只是展示名）');
+
+  ['a b', '1abc', '../x', 'run report', 'a.b'].forEach((bad) => {
+    const c = cfgWith({ alias: bad });
+    assert.equal(c.cli.alias, '', '非法别名应被丢弃：' + bad);
+    assert.match(c.cli.notes.join('|'), /alias 不合法/, '应留下配置提醒');
+  });
+
+  const plan = buildTaskArgv(cfgWith({}), SEL);
+  assert.deepEqual(plan.displayArgv, plan.argv, '没配别名时两个数组必须一致（行为不变）');
+  assert.equal(plan.alias, '');
+  assert.equal(plan.launcher, '');
+});
+
+test('alias：展示串以别名开头，执行 argv 仍是真实命令', () => {
+  const cfg = cfgWith({ alias: 'run-report' });
+  const plan = buildTaskArgv(cfg, SEL);
+  assert.deepEqual(plan.argv.slice(0, 2), ['node', 'cli.mjs'], '执行仍是 command');
+  assert.equal(plan.displayArgv[0], 'run-report');
+  assert.deepEqual(plan.displayArgv.slice(1), plan.argv.slice(2), '别名只替换命令前缀，子命令与参数不变');
+  assert.match(quoteArgv(plan.displayArgv), /^run-report validate --date=2026-12-09/);
+  assert.equal(quoteArgv(plan.displayArgv).indexOf('cli.mjs'), -1, '展示串不出现真实命令');
+});
+
+test('launcherKindFor：扩展名 → 启动器；无扩展名时 Windows 优先同名 .bat', () => {
+  assert.equal(launcherKindFor('a/b/run.sh'), 'bash');
+  assert.equal(launcherKindFor('run.bash'), 'bash');
+  assert.equal(launcherKindFor('run.ps1'), 'powershell');
+  assert.equal(launcherKindFor('run.bat'), 'cmd');
+  assert.equal(launcherKindFor('run.cmd'), 'cmd');
+  assert.equal(launcherKindFor('run.exe'), 'direct');
+  assert.equal(launcherKindFor('gradlew', { platform: 'linux' }), 'bash');
+  assert.equal(launcherKindFor('gradlew', { platform: 'win32', exists: () => false }), 'bash', '没有 .bat 时按 sh 脚本处理');
+  assert.equal(launcherKindFor('gradlew', { platform: 'win32', exists: (p) => p === 'gradlew.bat' }), 'cmd');
+  assert.equal(launcherKindFor('run.txt', { launcher: 'bash' }), 'bash', '显式 launcher 优先');
+  assert.equal(launcherKindFor('run.bat', { launcher: 'nope' }), 'cmd', '非法 launcher 回落到按扩展名推断');
+});
+
+test('script/.sh：argv = [bash, script, ...tail]，展示串仍是别名 + 子命令 + 参数', () => {
+  const cfg = cfgWith({ alias: 'run-report', script: 'tools/run-report.sh' });
+  const plan = buildTaskArgv(cfg, SEL);
+  assert.equal(plan.launcher, 'bash');
+  assert.deepEqual(plan.argv.slice(0, 2), ['bash', 'tools/run-report.sh']);
+  assert.deepEqual(plan.argv.slice(2), ['validate', '--date=2026-12-09', '--env=B', '--projects=P-1,P-2', '--task-name=回归', '--tags=a,b']);
+  assert.equal(plan.verbatim, false);
+  assert.match(quoteArgv(plan.displayArgv), /^run-report validate/);
+
+  // bashPath 可指定 bash 绝对路径（服务器 PATH 里没有 bash 时）
+  const withBash = cfgWith({ script: 'x.sh', bashPath: 'E:/tools/PortableGit/bin/bash.exe', alias: 'vr' });
+  assert.equal(buildTaskArgv(withBash, SEL).argv[0], 'E:/tools/PortableGit/bin/bash.exe');
+});
+
+test('script/.bat：cmd /d /s /c + 整条命令行自己加引号 + verbatim', () => {
+  const cfg = cfgWith({ script: 'C:/Program Files/tool/run report.bat' });
+  const plan = buildTaskArgv(cfg, { typeId: 'download', date: '2026-12-09', env: 'A' });
+  assert.equal(plan.launcher, 'cmd');
+  assert.equal(plan.verbatim, true, 'cmd 必须原样传命令行（否则带空格的路径会被拆开）');
+  assert.equal(plan.argv[1], '/d');
+  assert.equal(plan.argv[2], '/s');
+  assert.equal(plan.argv[3], '/c');
+  const line = plan.argv[4];
+  assert.equal(line.charAt(0), '"');
+  assert.equal(line.charAt(line.length - 1), '"');
+  assert.match(line, /"C:\/Program Files\/tool\/run report\.bat" "download" "--date=2026-12-09" "--env=A"/);
+  assert.equal(plan.argv.length, 5, 'cmd 模式只能有一个命令行参数');
+  // 内部双引号要按 cmd 规则双写
+  const quoted = buildTaskArgv(cfgWith({ script: 'a"b.bat' }), { typeId: 'download', date: '2026-12-09', env: 'A' });
+  assert.match(quoted.argv[4], /"a""b\.bat"/);
+});
+
+test('script/.ps1：-Command 前奏固定，参数走环境变量 JSON（不动引号、顺带切 UTF-8）', () => {
+  const cfg = cfgWith({ script: 'tools/run.ps1' });
+  const plan = buildTaskArgv(cfg, SEL);
+  assert.equal(plan.launcher, 'powershell');
+  assert.deepEqual(plan.argv.slice(0, 6), ['powershell', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command']);
+  assert.match(plan.argv[6], /OutputEncoding=\[Text\.Encoding\]::UTF8/, 'PS 5.1 默认 gb2312，必须切 UTF-8');
+  assert.match(plan.argv[6], /RV_TASK_SCRIPT/);
+  assert.equal(plan.extraEnv.RV_TASK_SCRIPT, 'tools/run.ps1');
+  assert.deepEqual(JSON.parse(plan.extraEnv.RV_TASK_ARGS).slice(0, 2), ['validate', '--date=2026-12-09'], '参数不进命令行（避免 PS 重新解析）');
+  assert.equal(plan.argv.join(' ').indexOf('P-1,P-2'), -1, '用户输入不出现在命令行里');
+});
+
+test('启动脚本优先于 command，并留下配置提醒', () => {
+  const cfg = cfgWith({ script: 'x.sh' });
+  assert.match(cfg.cli.notes.join('|'), /以 script 为准/);
+  assert.equal(buildTaskArgv(cfg, SEL).argv[0], 'bash');
+});
+
+test('任务类型级 cli 覆盖：只补显式字段', () => {
+  const cfg = normalizeTaskConfig({
+    cli: { command: ['node', 'cli.mjs'], alias: 'global', script: 'a.sh' },
+    taskTypes: [
+      { id: 'download', label: '下载', subcommand: ['download'], steps: ['type', 'date', 'env'], cli: { alias: 'dl', launcher: 'direct' } },
+      { id: 'validate', label: '新的验证', subcommand: ['validate'], steps: ['type', 'date', 'env', 'projects'] },
+    ],
+    steps: RAW.steps,
+  });
+  const plan = buildTaskArgv(cfg, { typeId: 'download', date: '2026-12-09', env: 'A' });
+  assert.equal(plan.alias, 'dl', '类型级别名覆盖全局');
+  assert.equal(plan.launcher, 'direct', '类型级 launcher 覆盖全局');
+  assert.equal(plan.argv[0], 'a.sh', 'script 仍继承全局');
+  assert.equal(buildTaskArgv(cfg, SEL).alias, 'global', '其他类型不受影响');
+});
+
+test('resolveExecutable：绝对路径不存在返回空，存在返回原路径', () => {
+  const dir = tempRoot();
+  try {
+    const f = path.join(dir, 'x.txt');
+    fs.writeFileSync(f, '1');
+    assert.equal(resolveExecutable(f), f);
+    assert.equal(resolveExecutable(path.join(dir, 'nope.exe')), '');
+    assert.equal(resolveExecutable(''), '');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('TaskRunner：脚本不存在 / 启动器不可用 → 可读错误（带 code，不等到 spawn）', () => {
+  const dir = tempRoot();
+  try {
+    const cfg = normalizeTaskConfig({
+      cli: { script: 'missing.sh', alias: 'vr' },
+      taskTypes: RAW.taskTypes,
+      steps: RAW.steps,
+    });
+    const runner = new TaskRunner(cfg, { tasksRoot: path.join(dir, 'tasks'), writeFile: false });
+    assert.throws(() => runner.start(SEL), (e) => e.code === 'script_not_found');
+    assert.equal(runner.currentTask, null, '预检失败不应留下 running 状态的任务');
+
+    // 启动器不存在：bash 指到一个不存在的绝对路径
+    const s = path.join(dir, 'run.sh');
+    fs.writeFileSync(s, 'echo hi\n');
+    const cfg2 = normalizeTaskConfig({
+      cli: { script: s, bashPath: path.join(dir, 'no-bash.exe') },
+      taskTypes: RAW.taskTypes,
+      steps: RAW.steps,
+    });
+    const runner2 = new TaskRunner(cfg2, { tasksRoot: path.join(dir, 'tasks2'), writeFile: false });
+    assert.throws(() => runner2.start(SEL), (e) => e.code === 'launcher_unavailable');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('TaskRunner：启动脚本真的被执行（display 用别名、退出码与输出都正确）', async () => {
+  const isWin = process.platform === 'win32';
+  if (!isWin && !resolveExecutable('bash')) return; // 无 bash 的环境跳过
+  const dir = tempRoot();
+  try {
+    // 脚本路径故意带空格：验证 cmd / bash 两条启动链都能正确传路径
+    const scriptFile = path.join(dir, isWin ? 'run report.bat' : 'run report.sh');
+    fs.writeFileSync(scriptFile, isWin
+      ? '@echo off\r\necho SCRIPT-OK [%~1]\r\nexit /b 7\r\n'
+      : '#!/usr/bin/env bash\necho "SCRIPT-OK [$1]"\nexit 7\n');
+    const cfg = normalizeTaskConfig({
+      cli: { script: scriptFile, alias: 'vr' },
+      taskTypes: [{ id: 'download', label: '下载', subcommand: ['download'], steps: ['type', 'date', 'env'] }],
+      steps: RAW.steps,
+    });
+    const runner = new TaskRunner(cfg, { tasksRoot: path.join(dir, 'tasks'), writeFile: false });
+    const task = runner.start({ typeId: 'download', date: '2026-12-09', env: 'A' });
+    assert.match(task.display, /^vr download --date=2026-12-09 --env=A$/, 'display 以别名开头');
+    const ev = await waitExit(runner, task.id);
+    assert.equal(ev.code, 7, '脚本退出码透传');
+    assert.match(task.output, /SCRIPT-OK/, '脚本真的被跑起来且输出被采集');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

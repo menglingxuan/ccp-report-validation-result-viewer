@@ -874,14 +874,23 @@ function handleExportPost(req, res) {
 function taskSelectionFrom(data) {
   const d = data && typeof data === 'object' ? data : {};
   const meta = d.meta && typeof d.meta === 'object' ? d.meta : {};
+  const reached = Number(d.reached);
   return {
     typeId: d.typeId,
     date: d.date,
     env: d.env,
     projects: Array.isArray(d.projects) ? d.projects.join(',') : d.projects,
-    options: Array.isArray(d.options) ? d.options : [],
+    // 验证项目的选项卡（命中额外选项卡就用它的参数名）与「选择文件」单独绑定的路径
+    projectsFlag: typeof d.projectsFlag === 'string' ? d.projectsFlag : '',
+    projectsFile: typeof d.projectsFile === 'string' ? d.projectsFile : '',
+    // 额外参数的取值：对象（id → true / 值数组 / 路径）或旧的 id 数组都原样透传，
+    // 具体怎么拼由 task-runner 按 task-config.json 里每项的 type 决定。
+    options: Array.isArray(d.options) || (d.options && typeof d.options === 'object') ? d.options : {},
     meta: { name: meta.name, desc: meta.desc, tags: meta.tags },
     acknowledged: d.acknowledged === true,
+    // 向导「最大已到达步序」：只给预览用（没走到的步骤不拼进预览命令）；
+    // 执行时忽略它（严格校验不会因为前端少报而放松）。缺失 = 视为都已走到。
+    reached: Number.isFinite(reached) ? Math.max(0, Math.trunc(reached)) : undefined,
   };
 }
 
@@ -921,10 +930,15 @@ function handleTaskPost(req, res, isRun) {
       }
       let complete = true;
       try { buildTaskArgv(TASK_CFG, sel); } catch (e) { complete = false; }
+      // 还没走到的步骤不在预览里 —— 命令仍是「待补全」状态（否则第 2 步会显示成“完整命令”，
+      // 下载报告就是典型：环境有默认值，严格校验直接通过）。
+      if (plan.problems.length) complete = false;
       json(res, 200, {
         ok: true,
         argv: plan.argv,
-        display: quoteArgv(plan.argv),
+        // 展示串：配了 cli.alias 时以别名开头（执行仍用上面的 argv）
+        display: quoteArgv(plan.displayArgv),
+        alias: plan.alias || '',
         complete: complete,
         problems: plan.problems,
         projectCount: plan.projectCount,
@@ -953,7 +967,7 @@ function handleTaskPost(req, res, isRun) {
       return;
     }
     console.log('[report-viewer] 验证任务已启动：' + task.id + ' → ' + task.display);
-    json(res, 200, { ok: true, id: task.id, display: task.display, argv: task.argv, warnings: plan.warnings });
+    json(res, 200, { ok: true, id: task.id, display: task.display, argv: task.argv, alias: plan.alias || '', warnings: plan.warnings });
   });
 }
 

@@ -13,11 +13,14 @@ import java.util.List;
  * 参数名约定**：
  *
  * <pre>
- *   java DemoTaskCli.java &lt;子命令&gt; [--date YYYY-MM-DD] [--env A|B|C] [--projects a,b,c]
+ *   java DemoTaskCli.java &lt;子命令&gt; [--date YYYY-MM-DD] [--env A|B|C] [--projects a,b,c] [--subprojects a,b] [--projects-file path] [--platforms a,b] [--ignore-file path]
  *                           [--task-name "..." --task-desc "..." --tags x,y]
  *                           [--force] [--no-cache] [--log-level X] [--keep-reports]
  *                           [--simulate-fail] [--exit-code N]
  * </pre>
+ *
+ * 参数两种写法都认：`--date 2026-12-10`（两步）与 `--date=2026-12-10`（一步）——
+ * 向导默认用后者（`task-config.json` 的 `steps.*.joining` 默认 `"="`）。
  *
  * 接真实 CLI（例如 `java -jar validation-cli.jar`）时把 `cli.command` 改掉即可，本文件可以删。
  *
@@ -63,18 +66,32 @@ public final class DemoTaskCli {
             }
         }
         out.println(BLUE + "验证项目" + R + ": " + (ids.isEmpty() ? "(无)" : String.join(", ", ids)));
-        if (argv.contains("--task-name")) out.println(BLUE + "任务名称" + R + ": " + val(argv, "--task-name", ""));
-        if (argv.contains("--tags")) out.println(BLUE + "任务标签" + R + ": " + val(argv, "--tags", ""));
+        String subs = val(argv, "--subprojects", "");
+        if (subs != null && !subs.isEmpty()) out.println(BLUE + "子项目" + R + "  : " + subs);
+        String projFile = val(argv, "--projects-file", "");
+        if (projFile != null && !projFile.isEmpty()) out.println(BLUE + "项目文件" + R + ": " + projFile);
+        if (has(argv, "--task-name")) out.println(BLUE + "任务名称" + R + ": " + val(argv, "--task-name", ""));
+        if (has(argv, "--tags")) out.println(BLUE + "任务标签" + R + ": " + val(argv, "--tags", ""));
 
         List<String> extra = new ArrayList<>();
-        for (String f : new String[] { "--force", "--no-cache", "--keep-reports" }) {
-            if (argv.contains(f)) extra.add(f);
+        for (String f : new String[] { "--force", "--no-cache", "--keep-reports", "--strict" }) {
+            if (has(argv, f)) extra.add(f);
         }
-        if (argv.contains("--log-level")) extra.add("--log-level " + val(argv, "--log-level", ""));
+        if (has(argv, "--log-level")) extra.add("--log-level " + val(argv, "--log-level", ""));
+        String platforms = val(argv, "--platforms", "");
+        if (platforms != null && !platforms.isEmpty()) extra.add("--platforms " + platforms);
+        String ignoreFile = val(argv, "--ignore-file", "");
+        if (ignoreFile != null && !ignoreFile.isEmpty()) extra.add("--ignore-file " + ignoreFile);
+        String since = val(argv, "--since", "");
+        if (since != null && !since.isEmpty()) extra.add("--since " + since);
+        String note = val(argv, "--note", "");
+        if (note != null && !note.isEmpty()) extra.add("--note " + note);
+        String scopes = val(argv, "--scopes", "");
+        if (scopes != null && !scopes.isEmpty()) extra.add("--scopes " + scopes);
         out.println(BLUE + "附加参数" + R + ": " + (extra.isEmpty() ? "(无)" : String.join(", ", extra)));
         out.println();
 
-        if (argv.contains("--simulate-fail")) {
+        if (has(argv, "--simulate-fail")) {
             err.println(RED + "ERROR" + R + " 模拟失败：报表文件缺失（demo --simulate-fail）");
             Thread.sleep(120);
             System.exit(intVal(argv, "--exit-code", 1));
@@ -104,10 +121,22 @@ public final class DemoTaskCli {
         System.exit(intVal(argv, "--exit-code", 0));
     }
 
-    /** 取 `--flag value` 的值（缺省返回 dflt）。 */
+    /** 取 `--flag value` 或 `--flag=value` 的值（缺省返回 dflt）。 */
     private static String val(List<String> argv, String flag, String dflt) {
-        int i = argv.indexOf(flag);
-        return i != -1 && i + 1 < argv.size() ? argv.get(i + 1) : dflt;
+        for (int i = 0; i < argv.size(); i += 1) {
+            String a = argv.get(i);
+            if (a.equals(flag)) return i + 1 < argv.size() ? argv.get(i + 1) : dflt;
+            if (a.startsWith(flag + "=")) return a.substring(flag.length() + 1);
+        }
+        return dflt;
+    }
+
+    /** 该 flag 是否出现（`--flag` 与 `--flag=value` 都算）。 */
+    private static boolean has(List<String> argv, String flag) {
+        for (String a : argv) {
+            if (a.equals(flag) || a.startsWith(flag + "=")) return true;
+        }
+        return false;
     }
 
     private static int intVal(List<String> argv, String flag, int dflt) {

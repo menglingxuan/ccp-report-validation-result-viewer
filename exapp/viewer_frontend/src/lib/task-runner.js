@@ -16,6 +16,14 @@ import crypto from 'node:crypto';
 export const TASK_STEPS = ['type', 'date', 'env', 'projects', 'options', 'meta', 'warnings'];
 // 任何任务类型都至少有的三步（任务类型 / 日期 / 环境）
 export const BASE_TASK_STEPS = ['type', 'date', 'env'];
+// 启动脚本的启动器（auto = 按脚本扩展名推断）
+export const TASK_LAUNCHERS = ['auto', 'bash', 'cmd', 'powershell', 'direct'];
+// 额外参数的类型：
+//   bool 勾选即加参数 / list 候选值多选 / file 路径参数
+//   date 日期（YYYY-MM-DD）/ input 单行文本 / text 多行文本（逐行去空、按 separator 连接）
+export const TASK_OPTION_TYPES = ['bool', 'list', 'file', 'date', 'input', 'text'];
+// 别名：只允许字母开头的字母/数字/下划线/连字符，避免与路径、真实可执行文件混淆
+const ALIAS_RE = /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/;
 
 const MAX_KEEP_TASKS = 20;
 
@@ -27,6 +35,103 @@ function posInt(v, dflt) {
   return Number.isFinite(n) && n > 0 ? Math.floor(n) : dflt;
 }
 
+// 任务类型级的 cli 覆盖：只收显式给出的字段（其余继承全局 cli）
+function cliOverrideOf(raw) {
+  const r = obj(raw);
+  const out = {};
+  if (typeof r.alias === 'string' && ALIAS_RE.test(r.alias.trim())) out.alias = r.alias.trim();
+  if (typeof r.script === 'string' && r.script.trim()) out.script = r.script.trim();
+  if (typeof r.command === 'string' && r.command.trim()) out.command = [r.command.trim()];
+  else if (Array.isArray(r.command) && r.command.length) out.command = r.command.map(String).filter(Boolean);
+  if (typeof r.cwd === 'string') out.cwd = r.cwd.trim();
+  if (typeof r.launcher === 'string' && TASK_LAUNCHERS.indexOf(r.launcher.trim().toLowerCase()) !== -1) {
+    out.launcher = r.launcher.trim().toLowerCase();
+  }
+  if (typeof r.bashPath === 'string' && r.bashPath.trim()) out.bashPath = r.bashPath.trim();
+  return out;
+}
+
+// 参数的「拼接符」：插在 flag 与取值之间的分隔符（默认 "=" → `--date=2026-12-09`）。
+// 显式写成空串（或纯空白）表示经典的「两个参数」写法（`--date 2026-12-09`）；非法值退回默认。
+const JOINING_DEFAULT = '=';
+const JOINING_MAX = 8;
+function joinOf(raw) {
+  const r = obj(raw);
+  if (!Object.prototype.hasOwnProperty.call(r, 'joining')) return JOINING_DEFAULT;
+  if (typeof r.joining !== 'string') return JOINING_DEFAULT;
+  // 控制字符会把参数拆坏，直接剔除；限制长度避免拼出莫名其妙的长参数
+  const j = r.joining.replace(/[\u0000-\u001f\u007f]/g, '').slice(0, JOINING_MAX);
+  return /^\s*$/.test(j) ? '' : j;
+}
+
+/** 额外参数的候选值归一：字符串或 { value|id, label } 都认，空值丢掉、保持原顺序。 */
+function optionValuesOf(rawArgs) {
+  return arr(rawArgs).map(function (v) {
+    if (typeof v === 'string') return { value: v.trim(), label: v.trim() };
+    const o = obj(v);
+    const value = str(o.value).trim() || str(o.id).trim();
+    return { value: value, label: str(o.label).trim() || value };
+  }).filter(function (v) { return !!v.value; });
+}
+
+/**
+ * 额外参数列表归一（全局 `extraOptions` 与 `taskTypes[].extraOptions` 共用一套规则）：
+ *   - `flag` 必填（空 = 这项拼不出参数，直接丢掉）；
+ *   - 旧写法（只在 `args` 里写字面量）→ flag = args[0]，剩下的当附加参数，`joining` 为空；
+ *   - `when`（默认空 = 所有类型）：只对全局项有意义，用来把某一项圈给特定任务类型。
+ * @param {*} raw 配置里的数组
+ * @param {string} idPrefix 缺 id 时的前缀（全局 opt / 类型级用类型 id）
+ */
+function normalizeOptionList(raw, idPrefix) {
+  return arr(raw).map(function (o, i) {
+    const x = obj(o);
+    const id = str(x.id).trim() || ((idPrefix || 'opt') + (i + 1));
+    const rawArgs = arr(x.args);
+    const legacy = !str(x.flag).trim() && rawArgs.length > 0;
+    const flag = str(x.flag).trim() || (legacy ? String(rawArgs[0]).trim() : '');
+    const typeRaw = str(x.type, 'bool').trim().toLowerCase();
+    const type = TASK_OPTION_TYPES.indexOf(typeRaw) !== -1 ? typeRaw : 'bool';
+    const hasJoining = Object.prototype.hasOwnProperty.call(x, 'joining');
+    return {
+      id: id,
+      label: str(x.label).trim() || id,
+      type: type,
+      flag: flag,
+      joining: legacy && !hasJoining ? '' : joinOf(x),
+      // bool：跟 flag 后头的字面量（第一个按 joining 拼上，其余原样追加）；list/file 不用它
+      args: type === 'list' ? [] : rawArgs.slice(legacy ? 1 : 0).map(String),
+      // list：候选值（字符串或 { value, label }）
+      values: type === 'list' ? optionValuesOf(rawArgs) : [],
+      separator: str(x.separator, ',').trim() || ',',
+      pathStyle: str(x.pathStyle, 'win').trim().toLowerCase() === 'linux' ? 'linux' : 'win',
+      pathMode: str(x.pathMode, 'relative').trim().toLowerCase() === 'absolute' ? 'absolute' : 'relative',
+      // date / input / text：预填值、长度上限、占位文案（都是字面量）
+      default: str(x.default).trim(),
+      maxLength: posInt(x.maxLength, type === 'text' ? 4000 : 200),
+      placeholder: str(x.placeholder).trim(),
+      // 只对特定任务类型生效（空 = 全部）；类型自带的项不用它
+      when: arr(x.when).map(String),
+    };
+  }).filter(function (o) { return !!o.flag; });
+}
+
+/**
+ * 某个任务类型实际可用的额外参数 = 全局里 when 命中它的 + 类型自带的。
+ * 同 id 时**类型自带的胜出**（方便某类命令覆盖全局那项）。顺序：全局在前、类型专属在后。
+ */
+export function optionsForType(cfg, typeId) {
+  const c = cfg || normalizeTaskConfig({});
+  const id = String(typeId == null ? '' : typeId).trim();
+  const type = arr(c.taskTypes).find(function (t) { return t.id === id; });
+  const own = arr(type && type.extraOptions);
+  const ownIds = own.map(function (o) { return o.id; });
+  const shared = arr(c.extraOptions).filter(function (o) {
+    if (o.when.length && o.when.indexOf(id) === -1) return false;
+    return ownIds.indexOf(o.id) === -1;
+  });
+  return shared.concat(own);
+}
+
 /** 配置规范化：永远返回一个可直接使用的对象，坏输入只会退化成默认值。 */
 export function normalizeTaskConfig(raw) {
   const r = obj(raw);
@@ -34,13 +139,25 @@ export function normalizeTaskConfig(raw) {
   // command 支持 ["node","x.mjs"] 与 "node" 两种写法；空数组 = 未配置
   const command = arr(cliRaw.command).map(String).filter(Boolean);
   const single = str(cliRaw.command).trim();
+  const aliasRaw = str(cliRaw.alias).trim();
+  const launcherRaw = str(cliRaw.launcher).trim().toLowerCase();
   const cli = {
     command: command.length ? command : (single ? [single] : []),
+    // 展示用的命令名（UI 预览 / 日志 / 任务列表以它开头）；不参与执行
+    alias: ALIAS_RE.test(aliasRaw) ? aliasRaw : '',
+    // 启动脚本：自己决定 jar / classpath / JVM 参数；与 command 二选一（同时配置时以 script 为准）
+    script: str(cliRaw.script).trim(),
+    launcher: TASK_LAUNCHERS.indexOf(launcherRaw) !== -1 ? launcherRaw : 'auto',
+    bashPath: str(cliRaw.bashPath).trim(),
     cwd: str(cliRaw.cwd).trim(),
     shell: cliRaw.shell === true,
     timeoutMs: posInt(cliRaw.timeoutMs, 0),
     env: Object.assign({}, obj(cliRaw.env)),
+    notes: [],
   };
+  // 配置层提醒（不影响执行，只给启动日志 / 诊断用）
+  if (aliasRaw && !cli.alias) cli.notes.push('alias 不合法，已忽略：' + aliasRaw + '（只允许字母开头的字母/数字/_/-）');
+  if (cli.script && cli.command.length) cli.notes.push('script 与 command 同时配置：执行以 script 为准');
 
   const types = arr(r.taskTypes)
     .map(function (t, i) {
@@ -60,9 +177,16 @@ export function normalizeTaskConfig(raw) {
       return {
         id: id,
         label: str(o.label).trim() || id,
+        // 第一步卡片的一句话说明 / 推荐角标（都只影响展示）
+        desc: str(o.desc).trim(),
+        recommended: o.recommended === true,
         subcommand: arr(o.subcommand).map(String).filter(Boolean),
         steps: steps.length ? steps : BASE_TASK_STEPS,
         warnings: ownWarnings,
+        // 类型专属的额外参数：只在这个类型的「额外参数」步骤里出现
+        extraOptions: normalizeOptionList(o.extraOptions, id),
+        // 任务类型级覆盖（只补显式给出的字段，其余继承全局 cli）
+        cli: cliOverrideOf(o.cli),
       };
     })
     .filter(function (t) { return !!t.id; });
@@ -72,13 +196,29 @@ export function normalizeTaskConfig(raw) {
   const envRaw = obj(stepsRaw.env);
   const projRaw = obj(stepsRaw.projects);
   const metaRaw = obj(stepsRaw.meta);
+  // 验证项目的默认参数名（同时也是第一个选项卡的参数名）
+  const projFlag = str(projRaw.flag, '--projects').trim() || '--projects';
+  // 额外选项卡：每项一处参数名（flag + 选项卡标题 label + 说明 desc）；与默认参数名重复的丢掉
+  const projSubs = [];
+  arr(projRaw.subprojects).forEach(function (o) {
+    const x = obj(o);
+    const flag = str(x.flag).trim();
+    if (!flag || flag === projFlag) return;
+    if (projSubs.some(function (s) { return s.flag === flag; })) return;
+    projSubs.push({ flag: flag, label: str(x.label).trim() || flag, desc: str(x.desc).trim() });
+  });
+  const projFileRaw = obj(projRaw.file);
   const steps = {
     date: {
       flag: str(dateRaw.flag, '--date').trim() || '--date',
+      joining: joinOf(dateRaw),
       defaultOffsetDays: Number.isFinite(Number(dateRaw.defaultOffsetDays)) ? Math.trunc(Number(dateRaw.defaultOffsetDays)) : -1,
     },
     env: {
       flag: str(envRaw.flag, '--env').trim() || '--env',
+      joining: joinOf(envRaw),
+      // 必填（默认 true）：没选合法环境就不下去 / 不能执行；显式 false 时允许留空，命令里干脆不带这个参数
+      required: envRaw.required !== false,
       default: str(envRaw.default).trim(),
       values: arr(envRaw.values).map(function (v) {
         if (typeof v === 'string') return { id: v, label: v, desc: '' };
@@ -87,23 +227,32 @@ export function normalizeTaskConfig(raw) {
       }).filter(function (v) { return !!v.id; }),
     },
     projects: {
-      flag: str(projRaw.flag, '--projects').trim() || '--projects',
+      flag: projFlag,
+      joining: joinOf(projRaw),
       separator: str(projRaw.separator, ',').trim() || ',',
       required: projRaw.required !== false,
       maxItems: posInt(projRaw.maxItems, 2000),
+      // 默认选项卡的标题（留空则由前端用步骤名兜底）
+      label: str(projRaw.label).trim(),
+      // 额外选项卡：UI 上以「多行文本框所属选项卡」展示，切到哪个就用哪个的参数名
+      subprojects: projSubs,
+      // 选中的文件单独绑定一个参数（空 flag = 不单独传路径，只把内容读进文本框）
+      file: {
+        flag: str(projFileRaw.flag).trim(),
+        // 分隔符风格：win → `a\b`，linux → `a/b`
+        pathStyle: str(projFileRaw.pathStyle, 'win').trim().toLowerCase() === 'linux' ? 'linux' : 'win',
+        // 相对（相对 cli.cwd）/ 绝对
+        pathMode: str(projFileRaw.pathMode, 'relative').trim().toLowerCase() === 'absolute' ? 'absolute' : 'relative',
+      },
     },
     meta: {
-      name: { flag: str(obj(metaRaw.name).flag, '--task-name').trim() || '--task-name', maxLength: posInt(obj(metaRaw.name).maxLength, 120) },
-      desc: { flag: str(obj(metaRaw.desc).flag, '--task-desc').trim() || '--task-desc', maxLength: posInt(obj(metaRaw.desc).maxLength, 4000) },
-      tags: { flag: str(obj(metaRaw.tags).flag, '--tags').trim() || '--tags', maxLength: posInt(obj(metaRaw.tags).maxLength, 200), separator: str(obj(metaRaw.tags).separator, ',').trim() || ',' },
+      name: { flag: str(obj(metaRaw.name).flag, '--task-name').trim() || '--task-name', joining: joinOf(metaRaw.name), maxLength: posInt(obj(metaRaw.name).maxLength, 120) },
+      desc: { flag: str(obj(metaRaw.desc).flag, '--task-desc').trim() || '--task-desc', joining: joinOf(metaRaw.desc), maxLength: posInt(obj(metaRaw.desc).maxLength, 4000) },
+      tags: { flag: str(obj(metaRaw.tags).flag, '--tags').trim() || '--tags', joining: joinOf(metaRaw.tags), maxLength: posInt(obj(metaRaw.tags).maxLength, 200), separator: str(obj(metaRaw.tags).separator, ',').trim() || ',' },
     },
   };
 
-  const extraOptions = arr(r.extraOptions).map(function (o, i) {
-    const x = obj(o);
-    const id = str(x.id).trim() || ('opt' + (i + 1));
-    return { id: id, label: str(x.label).trim() || id, args: arr(x.args).map(String) };
-  }).filter(function (o) { return o.args.length > 0; });
+  const extraOptions = normalizeOptionList(r.extraOptions, 'opt');
 
   const warnings = arr(r.warnings).map(function (w, i) {
     const x = obj(w);
@@ -130,26 +279,58 @@ export function normalizeTaskConfig(raw) {
   };
 }
 
+/** 下发给浏览器的额外参数视图（不含任何服务器侧信息）。 */
+function sanitizeOptionList(list) {
+  return arr(list).map(function (o) {
+    return {
+      id: o.id, label: o.label, type: o.type, flag: o.flag, joining: o.joining,
+      args: o.args.slice(),
+      values: o.values.map(function (v) { return { value: v.value, label: v.label }; }),
+      separator: o.separator, pathStyle: o.pathStyle, pathMode: o.pathMode,
+      default: o.default, maxLength: o.maxLength, placeholder: o.placeholder,
+      when: o.when.slice(),
+    };
+  });
+}
+
 /** 下发给浏览器的视图：不含命令行本身（避免把服务器路径 / 环境变量暴露给客户端）。 */
 export function sanitizeTaskConfig(cfg) {
   const c = cfg || normalizeTaskConfig({});
   return {
     enabled: c.enabled === true,
-    configured: arr(c.cli.command).length > 0,
+    configured: arr(c.cli.command).length > 0 || !!c.cli.script,
+    // 展示用别名（前端可做徽标）；script / launcher / cwd 属服务器细节，不下发
+    alias: c.cli.alias || '',
     taskTypes: c.taskTypes.map(function (t) {
-      return { id: t.id, label: t.label, steps: t.steps.slice(), subcommand: t.subcommand.slice(), warnings: t.warnings.map(function (w) { return { id: w.id, level: w.level, text: w.text }; }) };
+      return {
+        id: t.id, label: t.label, steps: t.steps.slice(), subcommand: t.subcommand.slice(),
+        desc: t.desc || '', recommended: t.recommended === true,
+        warnings: t.warnings.map(function (w) { return { id: w.id, level: w.level, text: w.text }; }),
+        // 类型专属的额外参数（前端自己与全局项合并，与 warnings 同一种用法）
+        extraOptions: sanitizeOptionList(t.extraOptions),
+      };
     }),
     steps: {
-      date: { flag: c.steps.date.flag, defaultOffsetDays: c.steps.date.defaultOffsetDays },
-      env: { flag: c.steps.env.flag, default: c.steps.env.default, values: c.steps.env.values.map(function (v) { return { id: v.id, label: v.label, desc: v.desc || '' }; }) },
-      projects: { flag: c.steps.projects.flag, required: c.steps.projects.required, maxItems: c.steps.projects.maxItems },
+      date: { flag: c.steps.date.flag, joining: c.steps.date.joining, defaultOffsetDays: c.steps.date.defaultOffsetDays },
+      env: { flag: c.steps.env.flag, joining: c.steps.env.joining, required: c.steps.env.required, default: c.steps.env.default, values: c.steps.env.values.map(function (v) { return { id: v.id, label: v.label, desc: v.desc || '' }; }) },
+      projects: {
+        flag: c.steps.projects.flag,
+        joining: c.steps.projects.joining,
+        required: c.steps.projects.required,
+        maxItems: c.steps.projects.maxItems,
+        // 选项卡：label + 各自的参数名（前端只用来画 UI，参数名仍由服务端按配置拼）
+        label: c.steps.projects.label,
+        subprojects: c.steps.projects.subprojects.map(function (x) { return { flag: x.flag, label: x.label, desc: x.desc }; }),
+        // 选中文件单独绑定的参数（flag 为空 = 不单独传路径）
+        file: { flag: c.steps.projects.file.flag, pathStyle: c.steps.projects.file.pathStyle, pathMode: c.steps.projects.file.pathMode },
+      },
       meta: {
-        name: { flag: c.steps.meta.name.flag, maxLength: c.steps.meta.name.maxLength },
-        desc: { flag: c.steps.meta.desc.flag, maxLength: c.steps.meta.desc.maxLength },
-        tags: { flag: c.steps.meta.tags.flag, maxLength: c.steps.meta.tags.maxLength },
+        name: { flag: c.steps.meta.name.flag, joining: c.steps.meta.name.joining, maxLength: c.steps.meta.name.maxLength },
+        desc: { flag: c.steps.meta.desc.flag, joining: c.steps.meta.desc.joining, maxLength: c.steps.meta.desc.maxLength },
+        tags: { flag: c.steps.meta.tags.flag, joining: c.steps.meta.tags.joining, maxLength: c.steps.meta.tags.maxLength },
       },
     },
-    extraOptions: c.extraOptions.map(function (o) { return { id: o.id, label: o.label, args: o.args.slice() }; }),
+    extraOptions: sanitizeOptionList(c.extraOptions),
     warnings: c.warnings.map(function (w) { return { id: w.id, level: w.level, text: w.text, when: w.when.slice() }; }),
     limits: { maxOutputBytes: c.limits.maxOutputBytes, allowConcurrent: c.limits.allowConcurrent },
   };
@@ -178,10 +359,118 @@ export function isValidProjectId(id) {
   return /^[A-Za-z0-9._:/-]{1,120}$/.test(String(id));
 }
 
+/**
+ * 把 `flag` 与取值按配置的 joining 拼进 argv：
+ *   joining = "="（默认）→ 单个参数 `--date=2026-12-09`
+ *   joining = ""        → 两个参数 `--date` `2026-12-09`（经典写法）
+ *   joining = ":"       → 单个参数 `--date:2026-12-09`（按项目自己的 CLI 约定）
+ * 取值一律作为**独立的一项**或**参数值的尾部**，不做字符串拼接，因此不会引入额外空格 / 引号问题。
+ */
+function pushFlag(tail, flag, value, joining) {
+  const v = String(value);
+  const j = joining == null ? JOINING_DEFAULT : String(joining);
+  if (j === '') { tail.push(flag, v); return; }
+  tail.push(flag + j + v);
+}
+
+/**
+ * 文件参数里的路径整理（纯函数，好单测）：
+ *   - `pathMode: 'absolute'` → 以基准目录（`cli.cwd`，缺省为进程 cwd）解析成绝对路径；
+ *   - `pathMode: 'relative'` → 已相对的原样保留；给了绝对路径则先对基准目录取相对；
+ *   - `pathStyle: 'win'` → 分隔符换 `\`；`'linux'` → 分隔符换 `/`。
+ * 控制字符先剔除，长度封顶 500（防止拿超长串拼参数）。
+ */
+export function formatTaskPath(value, file, opts) {
+  const o = opts || {};
+  const raw = String(value == null ? '' : value).replace(/[\u0000-\u001f\u007f]+/g, '').trim().slice(0, 500);
+  if (!raw) return '';
+  const style = (file && file.pathStyle) === 'linux' ? 'linux' : 'win';
+  const mode = (file && file.pathMode) === 'absolute' ? 'absolute' : 'relative';
+  const base = path.resolve(o.baseDir || process.cwd());
+  const isAbs = path.isAbsolute(raw) || /^[a-zA-Z]:[\\/]/.test(raw);
+  let out = raw;
+  if (mode === 'absolute') out = isAbs ? path.normalize(raw) : path.resolve(base, raw);
+  else if (isAbs) out = path.relative(base, raw) || '.';
+  return style === 'linux' ? out.replace(/\\/g, '/') : out.replace(/\//g, '\\');
+}
+
 function fail(code, message) {
   const e = new Error(message);
   e.code = code;
   return e;
+}
+
+/** 单行文本取值：控制字符改空格、trim（input 类型用）。 */
+function optionLine(value) {
+  return String(value == null ? '' : value).replace(/[\u0000-\u001f\u007f]+/g, ' ').trim();
+}
+
+/** 多行文本取值：按行拆分、逐行去空（text 类型用）。 */
+function optionLines(value) {
+  return String(value == null ? '' : value).replace(/\r\n?/g, '\n').split('\n')
+    .map(optionLine).filter(Boolean);
+}
+
+/** 额外参数的「勾选情况」归一：对象（id → 值）或旧的 id 数组（true）都转成对象。 */
+function optionMapOf(raw) {
+  if (Array.isArray(raw)) {
+    const out = {};
+    raw.forEach(function (id) { out[String(id)] = true; });
+    return out;
+  }
+  const o = obj(raw);
+  const out = {};
+  Object.keys(o).forEach(function (k) { out[k] = o[k]; });
+  return out;
+}
+
+/**
+ * 把一个已勾选的额外参数拼进 argv（按 type 分流）：
+ *   bool  → `--force`；带 args 时第一个值按 joining 拼上，其余原样追加（`--log-level trace`）
+ *   list  → 候选值中的选中项用 separator 连接（`--platforms=OTC,HKTR`）；没选就不带
+ *   file  → 路径按 pathStyle / pathMode 整理后作为取值（`--ignore-file=data\ids.txt`）
+ *   date  → 只收 YYYY-MM-DD（非法值不带参数）
+ *   input → 单行文本：控制字符改空格、trim、截到 maxLength
+ *   text  → 多行文本：逐行去空后用 separator 连接（`--scopes=a,b`）
+ */
+function pushOptionArgv(tail, o, value, cli) {
+  if (!o || !o.flag) return;
+  if (o.type === 'list') {
+    const known = o.values.map(function (v) { return v.value; });
+    const picked = arr(value).map(String).filter(function (v) { return known.indexOf(v) !== -1; });
+    if (!picked.length) return;
+    pushFlag(tail, o.flag, picked.join(o.separator), o.joining);
+    return;
+  }
+  if (o.type === 'file') {
+    const raw = str(value).trim();
+    if (!raw) return;
+    const formatted = formatTaskPath(raw, { pathStyle: o.pathStyle, pathMode: o.pathMode }, { baseDir: cli && cli.cwd });
+    if (formatted) pushFlag(tail, o.flag, formatted, o.joining);
+    return;
+  }
+  if (o.type === 'date') {
+    const v = str(value).trim();
+    // 只接受 YYYY-MM-DD：别的写法一律当作没填（不把脏值拼进命令行）
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return;
+    pushFlag(tail, o.flag, v, o.joining);
+    return;
+  }
+  if (o.type === 'input') {
+    const v = optionLine(value).slice(0, o.maxLength);
+    if (v) pushFlag(tail, o.flag, v, o.joining);
+    return;
+  }
+  if (o.type === 'text') {
+    const joined = optionLines(value).join(o.separator).slice(0, o.maxLength);
+    if (joined) pushFlag(tail, o.flag, joined, o.joining);
+    return;
+  }
+  // bool：勾选即加参数
+  if (!value) return;
+  if (!o.args.length) { tail.push(o.flag); return; }
+  pushFlag(tail, o.flag, o.args[0], o.joining);
+  tail.push.apply(tail, o.args.slice(1));
 }
 
 // 单行文本（任务名 / 描述 / 标签）：去掉控制字符，保留可见内容
@@ -191,12 +480,131 @@ function cleanLine(value, maxLength, label) {
   if (s.length > maxLength) throw fail('too_long', label + ' 超过 ' + maxLength + ' 个字符');
   return s;
 }
+/* ---------- 启动脚本（script）与启动器（launcher） ---------- */
+
+/**
+ * 按名字在 PATH 里找可执行文件（Windows 会补 PATHEXT 后缀）。
+ * 返回绝对路径，找不到返回 ''。用于「启动前预检」，避免等到 spawn 才报 ENOENT。
+ */
+export function resolveExecutable(name, env) {
+  const p = String(name || '').trim();
+  if (!p) return '';
+  const isPath = p.indexOf('/') !== -1 || p.indexOf('\\') !== -1 || /^[a-zA-Z]:/.test(p);
+  if (isPath) {
+    try { return fs.existsSync(p) ? p : ''; } catch (e) { return ''; }
+  }
+  const e = env || process.env;
+  const dirs = String(e.PATH || e.Path || '').split(path.delimiter).filter(Boolean);
+  const exts = process.platform === 'win32'
+    ? String(e.PATHEXT || '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean)
+    : [''];
+  for (let i = 0; i < dirs.length; i++) {
+    for (let k = 0; k < exts.length; k++) {
+      const cand = path.join(dirs[i], p + exts[k]);
+      try {
+        if (fs.existsSync(cand) && fs.statSync(cand).isFile()) return cand;
+      } catch (err) { /* 忽略无权限的目录 */ }
+    }
+  }
+  return '';
+}
+
+/**
+ * 启动器类型：显式配置优先，否则按脚本扩展名推断。
+ *   .sh/.bash → bash；.ps1 → powershell；.bat/.cmd → cmd；无扩展名 → Windows 下优先同名 .bat，否则 bash；其余 → direct。
+ */
+export function launcherKindFor(script, opts) {
+  const o = opts || {};
+  const platform = o.platform || process.platform;
+  const want = String(o.launcher || 'auto').toLowerCase();
+  if (want !== 'auto' && TASK_LAUNCHERS.indexOf(want) !== -1) return want;
+  const s = String(script || '');
+  const ext = path.extname(s).toLowerCase();
+  if (ext === '.sh' || ext === '.bash') return 'bash';
+  if (ext === '.ps1') return 'powershell';
+  if (ext === '.bat' || ext === '.cmd') return 'cmd';
+  if (!ext) {
+    if (platform === 'win32') {
+      const exists = o.exists || function (p) { try { return fs.existsSync(p); } catch (e) { return false; } };
+      if (exists(s + '.bat')) return 'cmd';
+    }
+    return 'bash';
+  }
+  return 'direct';
+}
+
+// cmd 风格加引号：内部 " 变成 ""，空串写成 ""
+function cmdQuote(s) {
+  return '"' + String(s).replace(/"/g, '""') + '"';
+}
+
+/**
+ * 把「启动脚本 + 运行参数」变成真正要 spawn 的 argv。
+ *
+ * 关键点：**不做字符串拼接** —— 只有 cmd 必须把参数放进一条命令行里（/s /c 的语义要求），
+ * 其余启动器（bash / powershell / direct）都是「启动器 + 脚本 + 参数」逐项传递。
+ * - bash：`bash <script> <args...>`（实测带空格参数、退出码都能正确传递）
+ * - powershell：`powershell -File <script> <args...>`，参数走 $env:RV_TASK_ARGS（JSON）+ `@args` 展开，
+ *   顺便把控制台输出编码切成 UTF-8（PS 5.1 默认 gb2312，否则中文日志乱码）
+ * - cmd：`cmd /d /s /c ""<script>" "<arg>" ..."` + windowsVerbatimArguments（否则路径/参数带空格会被拆开）
+ * - direct：`<script> <args...>`（脚本本身就是可执行文件）
+ *
+ * @returns {{kind:string, argv:string[], verbatim:boolean, env?:object}}
+ */
+export function buildLauncher(script, args, opts) {
+  const o = opts || {};
+  const platform = o.platform || process.platform;
+  const cli = o.cli || {};
+  const scriptPath = String(script || '');
+  const kind = launcherKindFor(scriptPath, { platform: platform, launcher: cli.launcher, exists: o.exists });
+  const tail = arr(args).map(String);
+  if (kind === 'cmd') {
+    const comspec = o.comspec || process.env.ComSpec || 'cmd.exe';
+    const line = '"' + [cmdQuote(scriptPath)].concat(tail.map(cmdQuote)).join(' ') + '"';
+    return { kind: 'cmd', argv: [comspec, '/d', '/s', '/c', line], verbatim: true };
+  }
+  if (kind === 'powershell') {
+    const ps = o.powershell || 'powershell';
+    // 脚本路径与参数走环境变量（JSON），-Command 里只有固定文本，不会有引号/注入问题
+    const prelude = '[Console]::OutputEncoding=[Text.Encoding]::UTF8; '
+      + '$ErrorActionPreference="Continue"; '
+      + '& $env:RV_TASK_SCRIPT @(ConvertFrom-Json -InputObject $env:RV_TASK_ARGS)';
+    return {
+      kind: 'powershell',
+      argv: [ps, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', prelude],
+      verbatim: false,
+      env: { RV_TASK_SCRIPT: scriptPath, RV_TASK_ARGS: JSON.stringify(tail) },
+    };
+  }
+  if (kind === 'direct') {
+    return { kind: 'direct', argv: [scriptPath].concat(tail), verbatim: false };
+  }
+  return { kind: 'bash', argv: [cli.bashPath || o.bash || 'bash', scriptPath].concat(tail), verbatim: false };
+}
+
+// 启动器对应的可执行文件（用于预检）
+function launcherExecutable(kind, cli, opts) {
+  const o = opts || {};
+  if (kind === 'bash') return cli.bashPath || o.bash || 'bash';
+  if (kind === 'cmd') return o.comspec || process.env.ComSpec || 'cmd.exe';
+  if (kind === 'powershell') return o.powershell || 'powershell';
+  return '';
+}
+
 /**
  * 把向导里的选择拼成完整命令行。
+ *
+ * 返回两个数组：
+ *   - `argv`：**执行用**（可能是 `[bash, script, ...]` / `[cmd, /d, /s, /c, "..."]` / `[java, -jar, ...]`）
+ *   - `displayArgv`：**展示用**（配了 alias 时以别名开头，如 `run-report validate --date ...`）
+ * 未配 alias / script 时两者相同，行为与旧版完全一致。
+ *
  * @param {object} cfg normalizeTaskConfig() 的结果
- * @param {object} sel { typeId, date, env, projects(string|string[]), options(string[]), meta{name,desc,tags} }
+ * @param {object} sel { typeId, date, env, projects(string|string[]), projectsFlag, projectsFile, options(object|string[]), meta{name,desc,tags}, reached? }
  * @param {object} [opts] { partial:true } —— 预览用：缺什么就跳过什么，不报错（前端常驻显示命令预览）
- * @returns {{argv:string[], cwd:string, type:object, warnings:Array, problems:string[]}}
+ *   partial 时还会读 `sel.reached`（前端「最大已到达步序」）：还没走到的步骤不拼进预览，
+ *   否则第 2 步就会带出 `--env=A`（既然没选，就不该出现在命令里）。真正执行（非 partial）忽略它。
+ * @returns {{argv:string[], displayArgv:string[], alias:string, script:string, launcher:string, verbatim:boolean, cwd:string, type:object, warnings:Array, problems:string[]}}
  */
 export function buildTaskArgv(cfg, sel, opts) {
   const c = cfg || normalizeTaskConfig({});
@@ -204,38 +612,62 @@ export function buildTaskArgv(cfg, sel, opts) {
   const partial = !!(opts && opts.partial);
   const problems = [];
   if (!c.enabled) throw fail('disabled', '验证任务功能未启用');
-  if (!c.cli.command.length) throw fail('not_configured', '未配置 CLI 命令（task-config.json → cli.command）');
+  // 执行前缀：启动脚本优先，其次 cli.command（同时配置时以 script 为准）
+  const globalCli = Object.assign({}, c.cli);
+  if (!globalCli.script && !globalCli.command.length) {
+    throw fail('not_configured', '未配置 CLI 命令（task-config.json → cli.command 或 cli.script）');
+  }
 
   const typeId = str(s.typeId).trim();
   const type = c.taskTypes.find(function (t) { return t.id === typeId; });
   if (!type) throw fail('type', '未知的任务类型：' + (typeId || '(空)'));
 
-  const argv = c.cli.command.concat(type.subcommand);
+  // 任务类型级覆盖
+  const cli = Object.assign({}, globalCli, type.cli || {});
+  const alias = cli.alias || '';
+  // tail = 子命令 + 各步骤参数（与执行前缀无关，两种输出共用）
+  const tail = type.subcommand.slice();
 
   // 项目 id 先归一，后面 required / maxItems 都基于它判断
   const projInput = Array.isArray(s.projects) ? s.projects.join(',') : str(s.projects);
   const parsed = parseProjectIds(projInput);
   const ids = parsed.ids;
 
-  type.steps.forEach(function (step) {
+  // 「已经走到第几步」：预览时没走到的步骤一律不拼（并从后面的步骤退回时也不丢，
+  // 因为前端传的是**最大**已到达步序）；非 partial（真正执行）恒等于最后一步。
+  const lastIdx = type.steps.length - 1;
+  const reachedRaw = Number(s.reached);
+  const reached = partial && Number.isFinite(reachedRaw)
+    ? Math.max(0, Math.min(lastIdx, Math.trunc(reachedRaw)))
+    : lastIdx;
+
+  type.steps.forEach(function (step, i) {
     if (step === 'type' || step === 'options' || step === 'warnings') return;
+    // 还没走到的步骤：预览里先不出现（当作待补全，但它不算错误）
+    if (i > reached) { problems.push(step); return; }
     if (step === 'date') {
       const date = str(s.date).trim();
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
         if (partial) { problems.push('date'); return; }
         throw fail('date', '请选择报告日期（YYYY-MM-DD）');
       }
-      argv.push(c.steps.date.flag, date);
+      pushFlag(tail, c.steps.date.flag, date, c.steps.date.joining);
       return;
     }
     if (step === 'env') {
       const env = str(s.env).trim() || c.steps.env.default;
       const known = c.steps.env.values.map(function (v) { return v.id; });
-      if (!env || known.indexOf(env) === -1) {
+      if (!env) {
+        // 未选择：必填时算「没填完」，非必填时干脆不带这个参数
+        if (c.steps.env.required === false) return;
         if (partial) { problems.push('env'); return; }
         throw fail('env', '请选择环境（' + (known.join(' / ') || '未配置') + '）');
       }
-      argv.push(c.steps.env.flag, env);
+      if (known.indexOf(env) === -1) {
+        if (partial) { problems.push('env'); return; }
+        throw fail('env', '请选择环境（' + (known.join(' / ') || '未配置') + '）');
+      }
+      pushFlag(tail, c.steps.env.flag, env, c.steps.env.joining);
       return;
     }
     if (step === 'projects') {
@@ -252,34 +684,63 @@ export function buildTaskArgv(cfg, sel, opts) {
         if (partial) { problems.push('projects'); return; }
         throw fail('projects', '存在非法项目 id：' + bad.slice(0, 3).join(', '));
       }
-      if (ids.length) argv.push(c.steps.projects.flag, ids.join(c.steps.projects.separator));
+      // 选项卡：命中额外选项卡就用它的参数名，否则用父项 flag（默认值）
+      const wantFlag = str(s.projectsFlag).trim();
+      const tab = c.steps.projects.subprojects.find(function (x) { return x.flag === wantFlag; });
+      if (ids.length) pushFlag(tail, tab ? tab.flag : c.steps.projects.flag, ids.join(c.steps.projects.separator), c.steps.projects.joining);
+      // 选中的文件：单独绑定的参数（没配 file.flag 就只把内容读进文本框，不影响命令行）
+      const fileCfg = c.steps.projects.file;
+      const fileRaw = str(s.projectsFile).trim();
+      if (fileCfg.flag && fileRaw) {
+        const formatted = formatTaskPath(fileRaw, fileCfg, { baseDir: cli.cwd || (opts && opts.cwd) });
+        if (formatted) pushFlag(tail, fileCfg.flag, formatted, c.steps.projects.joining);
+      }
       return;
     }
     if (step === 'meta') {
       const name = cleanLine(obj(s.meta).name, c.steps.meta.name.maxLength, '任务名称');
       const desc = cleanLine(obj(s.meta).desc, c.steps.meta.desc.maxLength, '任务描述');
       const tagsRaw = cleanLine(obj(s.meta).tags, c.steps.meta.tags.maxLength, '任务标签');
-      if (name) argv.push(c.steps.meta.name.flag, name);
-      if (desc) argv.push(c.steps.meta.desc.flag, desc);
+      if (name) pushFlag(tail, c.steps.meta.name.flag, name, c.steps.meta.name.joining);
+      if (desc) pushFlag(tail, c.steps.meta.desc.flag, desc, c.steps.meta.desc.joining);
       if (tagsRaw) {
         const tags = tagsRaw.split(/[\s,;，；]+/).filter(Boolean).join(c.steps.meta.tags.separator);
-        if (tags) argv.push(c.steps.meta.tags.flag, tags);
+        if (tags) pushFlag(tail, c.steps.meta.tags.flag, tags, c.steps.meta.tags.joining);
       }
     }
   });
 
-  // 额外参数：只在任务类型真的包含「额外参数」这一步时追加（如下载报告只有 3 步，不带这些）；
-  // 追加顺序按配置里的顺序，勾选顺序不影响命令行。
-  const picked = arr(s.options).map(String);
-  if (type.steps.indexOf('options') !== -1) {
-    c.extraOptions.forEach(function (o) {
-      if (picked.indexOf(o.id) !== -1) argv.push.apply(argv, o.args);
+  // 额外参数：只在任务类型真的包含「额外参数」这一步、且已经走到它时追加
+  // （如下载报告只有 3 步，不带这些）；追加顺序按配置里的顺序，勾选顺序不影响命令行。
+  // 每一项的取值：bool → true；list → 选中的候选值数组；file → 路径字符串。
+  // （旧写法直接传 id 数组也认，统一当成 bool = true）
+  const picked = optionMapOf(s.options);
+  const optIdx = type.steps.indexOf('options');
+  if (optIdx !== -1 && optIdx <= reached) {
+    optionsForType(c, type.id).forEach(function (o) {
+      if (!Object.prototype.hasOwnProperty.call(picked, o.id)) return;
+      pushOptionArgv(tail, o, picked[o.id], cli);
     });
   }
 
+  // 执行 argv：脚本模式把启动器当前缀（cmd 会把参数包进一条命令行，见 buildLauncher）
+  const launch = cli.script
+    ? buildLauncher(cli.script, tail, { cli: cli, platform: opts && opts.platform })
+    : null;
+  const argv = launch ? launch.argv : cli.command.concat(tail);
+  // 展示 argv：配了别名就以 <alias> 开头（子命令与参数不变），否则与执行 argv 相同
+  const displayArgv = alias ? [alias].concat(tail) : argv;
+
   return {
     argv: argv,
-    cwd: c.cli.cwd,
+    displayArgv: displayArgv,
+    alias: alias,
+    // 启动脚本信息（预检 / 诊断用；不下发给浏览器）
+    script: cli.script,
+    launcher: launch ? launch.kind : '',
+    verbatim: !!(launch && launch.verbatim),
+    extraEnv: (launch && launch.env) || null,
+    cwd: cli.cwd,
     type: type,
     warnings: c.warnings.filter(function (w) { return !w.when.length || w.when.indexOf(type.id) !== -1; })
       .concat(type.warnings || []),
@@ -347,13 +808,33 @@ export class TaskRunner {
       throw fail('busy', '已有任务正在执行');
     }
     const plan = buildTaskArgv(this.cfg, sel);
+    // 启动前预检：脚本存在 / 启动器可用 —— 给出可读错误，而不是等到 spawn 报 ENOENT
+    const baseDir = plan.cwd ? path.resolve(plan.cwd) : process.cwd();
+    let scriptAbs = '';
+    if (plan.script) {
+      scriptAbs = path.isAbsolute(plan.script) ? plan.script : path.resolve(baseDir, plan.script);
+      if (!fs.existsSync(scriptAbs)) {
+        throw fail('script_not_found', '启动脚本不存在：' + scriptAbs);
+      }
+    }
+    if (plan.launcher && plan.launcher !== 'direct') {
+      const exe = launcherExecutable(plan.launcher, {
+        bashPath: this.cfg.cli.bashPath,
+        launcher: plan.launcher,
+      }, this.launcherEnv || {});
+      if (!resolveExecutable(exe, this.launcherEnv || process.env)) {
+        throw fail('launcher_unavailable',
+          '找不到启动器 ' + exe + '（脚本 ' + plan.script + ' 需要它；可在 cli.bashPath 或 PATH 里指定）');
+      }
+    }
     const id = taskId(this.now());
     const dir = path.join(this.tasksRoot, id);
     const task = {
       id: id,
       typeId: plan.type.id,
       argv: plan.argv,
-      display: quoteArgv(plan.argv),
+      // 展示用：配了 alias 时以 <alias> 开头（日志 / 列表 / 预览一致）
+      display: quoteArgv(plan.displayArgv),
       cwd: plan.cwd,
       projectCount: plan.projectCount,
       warnings: plan.warnings,
@@ -383,15 +864,20 @@ export class TaskRunner {
       } catch (e) { task.stream = null; }
     }
 
+    // 脚本模式：没配 cwd 时默认在脚本所在目录执行（与“双击脚本”一致，脚本里的相对路径才可用）
+    const spawnCwd = plan.cwd ? path.resolve(plan.cwd)
+      : (scriptAbs ? path.dirname(scriptAbs) : undefined);
     const spawnOpts = {
-      cwd: plan.cwd || undefined,
-      env: Object.assign({}, process.env, this.cfg.cli.env, {
+      cwd: spawnCwd,
+      env: Object.assign({}, process.env, this.cfg.cli.env, plan.extraEnv || {}, {
         // 强制彩色：绝大多数 CLI（含 Java / Node / Python）都认这三个变量之一
         FORCE_COLOR: '1',
         CLICOLOR_FORCE: '1',
         TERM: process.env.TERM && process.env.TERM !== 'dumb' ? process.env.TERM : 'xterm-256color',
       }),
       shell: this.cfg.cli.shell === true,
+      // cmd 启动器需要原样传命令行（自己已经按 cmd 规则加好引号）
+      windowsVerbatimArguments: plan.verbatim === true,
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
     };

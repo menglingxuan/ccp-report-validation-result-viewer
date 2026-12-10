@@ -54,6 +54,8 @@
 .tw-nav:disabled { opacity: .3; cursor: not-allowed; }
 .tw-nav-prev { left: 14px; }
 .tw-nav-next { right: 14px; }
+/* hidden 属性要能真的盖掉上面的 display:flex（否则第一步的「‹」会一直露出） */
+.tw-nav[hidden] { display: none; }
 .tw-nav-next.is-run { background: var(--accent); border-color: var(--accent); color: #fff; font-size: 17px; }
 /* 执行视图是两栏结果页，不再有「上一页/下一页」 */
 .tw-drawer.is-term .tw-nav, .tw-drawer.is-term .tw-dots { display: none; }
@@ -75,6 +77,11 @@
   flex: none; font-family: inherit; font-size: 10.5px; letter-spacing: .4px;
   color: #93a4bd; text-transform: uppercase;
 }
+/* 左侧提示符：与终端里的「>_」一致，比文字标签更像一条命令 */
+.tw-prevbar-prompt {
+  flex: none; font-family: var(--mono); font-size: 13px; font-weight: 700;
+  color: #60a5fa; letter-spacing: -.5px;
+}
 .tw-previewbar code {
   flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   color: #e2e8f0;
@@ -89,16 +96,22 @@
   flex: none; background: rgba(255, 255, 255, .08); border-color: rgba(255, 255, 255, .18); color: #cbd5e1;
 }
 .tw-previewbar .tw-mini:hover { background: rgba(255, 255, 255, .18); color: #fff; }
+.tw-previewbar .tw-copyico { margin-right: 5px; font-size: 12px; opacity: .85; }
 
 /* 结果视图：左侧信息栏 + 可拖动分隔条 + 终端卡片 */
 .tw-run { flex: 1; min-height: 0; display: flex; background: var(--surface-2); }
 
-/* 左栏：白底信息卡（状态在顶、参数用定义表、命令折叠、操作吸底） */
+/* 左栏：白底信息卡（顶栏 + 可滚内容 + 吸底操作） */
 .tw-run-side {
   flex: none; width: var(--tw-side-w, 300px);
-  padding: 16px 14px 14px; overflow: auto;
+  padding: 16px 14px 14px; overflow: hidden;
   background: var(--card); border-right: 1px solid var(--border);
-  display: flex; flex-direction: column; gap: 18px;
+  display: flex; flex-direction: column; gap: 12px;
+}
+/* 内容区自己滚：内容多时不会把操作按钮顶出视线，内容少时中部不会留一条空洞 */
+.tw-side-body {
+  flex: 1 1 auto; min-height: 0; overflow: auto;
+  display: flex; flex-direction: column; gap: 15px;
 }
 .tw-side-top { display: flex; flex-direction: column; gap: 9px; }
 .tw-side-idrow { display: flex; align-items: center; gap: 6px; }
@@ -133,13 +146,38 @@
   background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px;
   white-space: pre-wrap; word-break: break-all;
 }
-.tw-side-acts { margin-top: auto; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+/* 侧栏底部操作：固定在最下方（内容区自己滚，不再用吸底留白） */
+.tw-side-acts { flex: none; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+/* 执行结果摘要：三行紧凑信息（内容比终端矮时把侧栏填满，不留下中间空洞） */
+.tw-sum { display: flex; flex-direction: column; gap: 7px; }
+.tw-sum-line {
+  font-size: 12.5px; line-height: 1.5; color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
 .tw-side-btn {
   height: 30px; padding: 0 8px; border-radius: 8px; white-space: nowrap;
   border: 1px solid var(--border); background: var(--surface); color: var(--text);
   font: inherit; font-size: 12px; cursor: pointer;
 }
 .tw-side-btn:hover { background: var(--hover); border-color: var(--accent); }
+/* 【再执行一次】的专属色：强调色渐变填充（与本向导的主操作同一套语义） */
+.tw-side-btn.is-primary {
+  border-color: transparent; color: #fff; font-weight: 700;
+  background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 45%, #8b5cf6));
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--accent) 26%, transparent);
+}
+.tw-side-btn.is-primary:hover { filter: brightness(1.06); color: #fff; border-color: transparent; }
+/* 【新报告验证】的色：同一强调色的浅色填充 —— 与【再执行一次】的实心渐变形成主 / 次两级 */
+.tw-side-btn.is-accent {
+  color: var(--accent); font-weight: 700;
+  background: var(--accent-bg);
+  border-color: color-mix(in srgb, var(--accent) 38%, var(--border));
+}
+.tw-side-btn.is-accent:hover {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+  border-color: var(--accent);
+}
 .tw-split { flex: none; width: 6px; cursor: col-resize; background: var(--border); opacity: .6; }
 .tw-split:hover { background: var(--accent); opacity: 1; }
 
@@ -163,14 +201,19 @@
   flex: none;
   font-size: 19px; font-weight: 700; letter-spacing: .2px; color: var(--text);
 }
-.tw-sub {
-  flex: 1; min-width: 0; font-size: 13.5px; color: var(--muted);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+/* 顶栏右侧的类型胶囊（选了路线、离开第一步后才出现） */
+.tw-typebadge {
+  flex: none; padding: 3px 12px; border-radius: 999px;
+  font-size: 12.5px; font-weight: 600; letter-spacing: .2px; color: #fff;
+  background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 45%, #8b5cf6));
 }
+.tw-typebadge[hidden] { display: none; }
 .tw-close {
   flex: none; border: none; background: none; color: var(--muted);
   font-size: 19px; line-height: 1; cursor: pointer;
   width: 32px; height: 32px; border-radius: 8px;
+  /* 全窗唯一的关闭入口，统一钉在右上角（标题 / 类型胶囊永远靠左） */
+  margin-left: auto;
 }
 .tw-close:hover { color: var(--text); background: var(--hover); }
 .tw-backdrop[data-task-busy="1"] .tw-close { opacity: .3; cursor: default; background: none; color: var(--muted); }
@@ -181,9 +224,14 @@
   flex: 1; min-height: 0; overflow: auto; padding: 18px 56px 6px;
   display: flex; flex-direction: column; align-items: center;
 }
-.tw-body.is-term { padding: 0; display: flex; flex-direction: column; overflow: hidden; align-items: stretch; }
-/* 选择页：两侧多留一些，给浮动的左右翻页箭头让出位置（否则箭头会压在说明文字上） */
-.tw-body.is-pick { padding: 12px 92px 10px; align-items: stretch; }
+/* 结果视图铺满整块舞台：
+   .tw-body 的居中 / 路径版式会给子元素加内边距 + align-items:center，
+   这里连同它们的组合选择器一起压掉，避免「终端区被缩成一条、两侧大片空白」。 */
+.tw-body.is-term,
+.tw-body.is-term.is-center,
+.tw-body.is-term.is-paths {
+  padding: 0; display: flex; flex-direction: column; overflow: hidden; align-items: stretch;
+}
 
 /* 一页：标题 + 一句话说明 + 内容；进入时按方向淡入横移（PPT 翻页感） */
 .tw-slide {
@@ -210,32 +258,15 @@
   .tw-slide[data-anim="next"], .tw-slide[data-anim="prev"] { animation: none; }
 }
 
-/* 页面大标题：这一屏只讲一件事 */
-.tw-headline {
-  position: relative; z-index: 1;
-  margin: 0 0 8px;
-  font-size: 28px; line-height: 1.2; font-weight: 700; letter-spacing: -.4px;
-}
-.tw-lead { position: relative; z-index: 1; margin: 0 0 28px; font-size: 13.5px; line-height: 1.65; color: var(--muted); }
-
-/* 旧的分节小标题保留给页面内的次级分组（不再与大标题重复） */
-.tw-section-title {
-  display: flex; align-items: center; gap: 8px;
-  font-size: 13px; font-weight: 700; margin: 0 0 12px;
-}
-.tw-section-title::before {
-  content: ''; width: 3px; height: 13px; border-radius: 2px; background: var(--accent);
-}
-.tw-hint { margin-top: 8px; font-size: 11.5px; line-height: 1.5; color: var(--muted); }
 .tw-empty {
   padding: 18px; text-align: center; color: var(--muted); font-size: 12.5px;
   border: 1px dashed var(--border); border-radius: 10px; background: var(--surface-2);
 }
 
 
-/* ② 日期 / ③ 环境 / ⑥ 任务信息：label 与控件同一行，省掉一行空白 */
-.tw-field { display: grid; grid-template-columns: 92px minmax(0, 1fr); align-items: center; gap: 12px; margin-bottom: 10px; }
-.tw-label { font-size: 12.5px; color: var(--muted); text-align: right; }
+/* ⑥ 任务信息：小标签在上、控件在下（与日期页的日期框同一套堆叠结构） */
+.tw-field { display: flex; flex-direction: column; align-items: stretch; gap: 6px; }
+.tw-label { font-size: 12px; line-height: 1.5; color: var(--muted); }
 .tw-label code, .tw-opt-args {
   font-family: var(--mono); font-size: 10.5px;
   background: var(--surface-2); border: 1px solid var(--border);
@@ -256,67 +287,63 @@
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
 }
 
-/* ---------- 「选一个」类步骤：左说明 + 右大卡片（参考设计稿的分栏卡片风） ---------- */
-/* 内容撑满整页高度：卡片跟着拉高，“下半屏空白”自然消失 */
-.tw-slide.is-pick { max-width: 1000px; flex: 1; display: flex; margin: 0 auto; width: 100%; }
-/* 选择页内容铺满整行，页码水印会压在卡片上 —— 这些页不画水印 */
-.tw-slide.is-pick::after { display: none; }
-.tw-pick {
-  flex: 1; display: flex; align-items: stretch; gap: 30px;
-  /* 卡片区高度：尽量占满，但按列数封顶（再高就变细长条），多余空间上下均分 */
-  height: min(340px, 100%); max-height: 340px; margin: auto 0;
+/* ---------- 「一张大卡片」版式基座（第 2 步起所有步骤共用） ---------- */
+/* 卡片：白底 + 大圆角 + 极轻投影，宽度定档居中；各步骤把内容放进去即可 */
+.tw-card {
+  flex: none; width: min(700px, 100%);
+  display: flex; flex-direction: column; gap: 16px;
+  padding: 24px 30px 22px;
+  border: 1px solid var(--border); border-radius: 22px;
+  background: var(--card);
+  box-shadow: 0 16px 40px rgba(15, 23, 42, .07), 0 1px 2px rgba(15, 23, 42, .04);
 }
-/* 两张大卡片时可以更高，比例更方（≈ 0.85 的卡片宽高比） */
-.tw-pick.is-2 { height: min(400px, 100%); max-height: 400px; }
-/* 左侧：图标 + 标题 + 一句话说明；右侧用一条细线与选项区分开 */
-.tw-pick-side {
-  flex: none; width: 224px;
-  display: flex; flex-direction: column; justify-content: center; align-items: flex-start;
-  padding-right: 30px; border-right: 1px solid var(--border);
-}
-.tw-pick-art {
-  width: 66px; height: 66px; border-radius: 20px; margin-bottom: 18px;
-  display: inline-flex; align-items: center; justify-content: center;
-  color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
-  border: 1px solid color-mix(in srgb, var(--accent) 18%, var(--border));
-}
-.tw-pick-art svg { width: 34px; height: 34px; display: block; }
-.tw-pick-title { margin: 0 0 8px; font-size: 24px; font-weight: 700; letter-spacing: -.3px; color: var(--text); }
-.tw-pick-desc { margin: 0; font-size: 13px; line-height: 1.7; color: var(--muted); }
-.tw-pick-body { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; }
+/* 输入区 / 清单类步骤给宽一点，避免长 id 与命令行参数被挤成两行 */
+.tw-card-wide { width: min(780px, 100%); }
+/* 卡片内的「主体数字 + 说明」：与日期页的大号日期同一种「一个主事实」的版式 */
+.tw-hero { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.tw-hero .tw-bigvalue { margin: 0; }
+/* 卡片底部的一行操作（选择文件 + 文件名） */
+.tw-cardrow { display: flex; align-items: center; gap: 12px; }
 
-/* 选项卡：圆形字符 + 标题 + 说明，右上角对勾；选中 = 强调色描边 + 淡底 */
-.tw-choices {
-  flex: 1; min-height: 0;
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 16px;
+/* ---------- ③ 环境：一排可选卡（与「验证路径」同一套卡片语言） ---------- */
+.tw-cardgrid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 250px));
+  gap: 22px; justify-content: center; width: 100%;
 }
 .tw-choice {
-  position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center;
-  gap: 16px; padding: 28px 18px;
-  border: 1px solid var(--border); border-radius: 18px; background: var(--card);
-  font: inherit; color: var(--text); text-align: center; cursor: pointer;
-  transition: border-color .14s ease, background .14s ease, transform .14s ease, box-shadow .14s ease;
+  position: relative; display: flex; flex-direction: column; align-items: flex-start;
+  gap: 2px; padding: 22px 24px 18px; min-height: 184px;
+  border: 1px solid var(--border); border-radius: 20px; background: var(--card);
+  font: inherit; color: var(--text); text-align: left; cursor: pointer;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, .04);
+  transition: transform .16s ease, border-color .16s ease, box-shadow .16s ease, background .16s ease;
 }
 .tw-choice:hover {
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
-  transform: translateY(-2px); box-shadow: 0 10px 22px rgba(15, 23, 42, .08);
+  transform: translateY(-3px);
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  box-shadow: 0 14px 30px color-mix(in srgb, var(--accent) 14%, transparent);
 }
 .tw-choice.on {
   border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 7%, var(--card));
-  box-shadow: inset 0 0 0 1px var(--accent), 0 10px 24px color-mix(in srgb, var(--accent) 14%, transparent);
+  background: color-mix(in srgb, var(--accent) 6%, var(--card));
+  box-shadow: inset 0 0 0 1px var(--accent), 0 16px 34px color-mix(in srgb, var(--accent) 16%, transparent);
 }
+.tw-choice:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+/* 圆形字标：环境 id（A / B / C），选中后实心填充 */
 .tw-choice-ico {
-  width: 88px; height: 88px; border-radius: 50%;
+  width: 62px; height: 62px; border-radius: 50%; flex: none;
   display: inline-flex; align-items: center; justify-content: center;
-  font-size: 34px; font-weight: 800; color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+  margin-bottom: 14px;
+  font-size: 26px; font-weight: 800;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 11%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--surface));
   transition: background .14s ease, color .14s ease;
 }
-.tw-choice.on .tw-choice-ico { background: var(--accent); color: #fff; }
-.tw-choice-name { font-size: 21px; font-weight: 700; letter-spacing: -.3px; }
-.tw-choice-sub { font-size: 13.5px; color: var(--muted); }
+.tw-choice.on .tw-choice-ico { background: var(--accent); color: #fff; border-color: transparent; }
+.tw-choice-name { font-size: 24px; font-weight: 800; letter-spacing: -.3px; line-height: 1.25; }
+.tw-choice-sub { margin-top: 6px; font-size: 13px; line-height: 1.6; color: var(--muted); }
+/* 右上角对勾（与推荐角标同一套小胶囊位置） */
 .tw-choice-check {
   position: absolute; top: 14px; right: 14px; width: 26px; height: 26px; border-radius: 50%;
   display: none; align-items: center; justify-content: center;
@@ -324,87 +351,305 @@
 }
 .tw-choice.on .tw-choice-check { display: inline-flex; }
 
-/* 日期步骤：大字日期 + 快选 + 原生日期框，收在一张卡片里（同样撑满高度、内容居中） */
-.tw-datecard {
-  flex: 1; min-height: 0;
-  display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 18px;
-  padding: 26px 32px; border: 1px solid var(--border); border-radius: 18px;
-  background: var(--card); box-shadow: 0 1px 2px rgba(15, 23, 42, .04);
+/* ---------- ① 验证路径：居中大标题 + 两张大卡片（背景两条虚线汇到底部） ---------- */
+.tw-body.is-paths { padding: 10px 32px 4px; align-items: center; }
+.tw-slide.is-paths { max-width: 980px; flex: 1; display: flex; width: 100%; margin: 0 auto; }
+.tw-slide.is-paths::after { display: none; }
+.tw-paths {
+  flex: 1; min-height: 0; width: 100%;
+  position: relative; display: flex; flex-direction: column;
+  align-items: center; justify-content: safe center; gap: 4px;
 }
-.tw-datecard .tw-bigvalue { margin: 0; }
-.tw-datecard .tw-quick { margin: 0; }
-
-/* ② 日期：把选中的日期作为一个大数字摆出来，下面给「昨天/今天/前天」快选 */
-.tw-bigvalue {
-  font-family: var(--mono); font-size: 54px; font-weight: 700;
-  letter-spacing: -2px; line-height: 1.05; margin: 0 0 18px;
+.tw-paths-head { position: relative; z-index: 2; text-align: center; margin-bottom: 16px; }
+.tw-paths-title {
+  margin: 0 0 10px; font-size: 34px; line-height: 1.15; font-weight: 800; letter-spacing: -.8px;
   color: var(--text);
 }
-.tw-quick { display: flex; gap: 10px; margin-bottom: 24px; }
-.tw-chipbtn {
-  height: 38px; padding: 0 20px; border-radius: 999px;
-  border: 1px solid var(--border); background: var(--card); color: var(--text);
-  font: inherit; font-size: 13.5px; cursor: pointer;
+.tw-paths-lead { margin: 0; font-size: 14px; line-height: 1.6; color: var(--muted); }
+/* 装饰：两张卡片下方各一条淡色虚线，向中间汇聚（纯装饰，不参与点击） */
+.tw-paths-art {
+  position: absolute; left: 50%; bottom: 30px; transform: translateX(-50%);
+  width: min(820px, 100%); height: 56%;
+  pointer-events: none; user-select: none; z-index: 0; opacity: .75;
 }
-.tw-chipbtn:hover { background: var(--hover); }
-.tw-chipbtn.on { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
-.tw-field-narrow { grid-template-columns: 92px 260px; }
+.tw-paths-art path { fill: none; stroke-width: 1.6; stroke-dasharray: 6 10; }
+.tw-paths-art .is-a { stroke: color-mix(in srgb, var(--tw-path-tone-a) 45%, transparent); }
+.tw-paths-art .is-b { stroke: color-mix(in srgb, var(--tw-path-tone-b) 45%, transparent); }
+.tw-paths {
+  /* 两条路线的强调色：第一条跟随主题强调色，第二条（推荐）往紫色偏一点 */
+  --tw-path-tone-a: var(--accent);
+  --tw-path-tone-b: color-mix(in srgb, var(--accent) 42%, #8b5cf6);
+}
+.tw-paths-grid {
+  position: relative; z-index: 1;
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 300px));
+  gap: 26px; justify-content: center; width: 100%;
+}
+/* 卡片：图标 → 名称 → 一句话 → 量级胶囊；选中 = 强调色描边 + 轻投影 */
+.tw-path {
+  --tw-path-tone: var(--tw-path-tone-a);
+  position: relative; display: flex; flex-direction: column; align-items: flex-start;
+  gap: 2px; padding: 22px 24px 18px;
+  min-height: 210px;
+  border: 1px solid var(--border); border-radius: 20px;
+  background: var(--card); color: var(--text); font: inherit; text-align: left; cursor: pointer;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, .04);
+  transition: transform .16s ease, border-color .16s ease, box-shadow .16s ease, background .16s ease;
+}
+.tw-path.is-rec { --tw-path-tone: var(--tw-path-tone-b); }
+/* 推荐卡片：略带底色 + 明显一点儿的描边，与普通卡片一眼区分（但不抢掉选中态） */
+.tw-path.is-rec:not(.on) {
+  border-color: color-mix(in srgb, var(--tw-path-tone) 42%, var(--border));
+  background: color-mix(in srgb, var(--tw-path-tone) 4%, var(--card));
+  box-shadow: 0 10px 26px color-mix(in srgb, var(--tw-path-tone) 10%, transparent);
+}
+.tw-path:hover {
+  transform: translateY(-3px);
+  border-color: color-mix(in srgb, var(--tw-path-tone) 55%, var(--border));
+  box-shadow: 0 14px 30px color-mix(in srgb, var(--tw-path-tone) 14%, transparent);
+}
+.tw-path.on {
+  border-color: var(--tw-path-tone);
+  background: color-mix(in srgb, var(--tw-path-tone) 6%, var(--card));
+  box-shadow: inset 0 0 0 1px var(--tw-path-tone), 0 16px 34px color-mix(in srgb, var(--tw-path-tone) 16%, transparent);
+}
+.tw-path:focus-visible { outline: 2px solid var(--tw-path-tone); outline-offset: 3px; }
+.tw-path-ico {
+  width: 62px; height: 62px; border-radius: 50%; flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  margin-bottom: 14px;
+  color: var(--tw-path-tone);
+  background: color-mix(in srgb, var(--tw-path-tone) 11%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--tw-path-tone) 26%, var(--surface));
+}
+.tw-path-ico svg { width: 26px; height: 26px; display: block; }
+.tw-path.on .tw-path-ico { background: var(--tw-path-tone); color: #fff; border-color: transparent; }
+.tw-path-name { font-size: 25px; font-weight: 800; letter-spacing: -.4px; line-height: 1.25; }
+.tw-path-desc { margin-top: 6px; font-size: 13px; line-height: 1.6; color: var(--muted); min-height: 21px; }
+.tw-path-pill {
+  margin-top: auto;
+  display: inline-flex; align-items: center; gap: 7px;
+  padding: 5px 12px 5px 11px; border-radius: 999px;
+  font-size: 12.5px; font-weight: 600; color: var(--tw-path-tone);
+  background: color-mix(in srgb, var(--tw-path-tone) 9%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--tw-path-tone) 22%, var(--border));
+  font-variant-numeric: tabular-nums;
+}
+.tw-path-pill i { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+/* 推荐角标：卡片右上角的小胶囊（星标 + 文案） */
+.tw-path-ribbon {
+  position: absolute; top: 14px; right: 14px;
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 4px 11px; border-radius: 999px;
+  font-size: 11.5px; font-weight: 700; letter-spacing: .2px;
+  color: var(--tw-path-tone);
+  background: color-mix(in srgb, var(--tw-path-tone) 12%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--tw-path-tone) 26%, var(--surface));
+}
+.tw-paths-hint {
+  position: relative; z-index: 2;
+  margin: 14px 0 0; font-size: 12.5px; line-height: 1.6; color: var(--muted); text-align: center;
+}
+@media (max-width: 720px) {
+  .tw-paths-title { font-size: 27px; }
+  .tw-paths-art { display: none; }
+  .tw-paths-grid { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .tw-path { min-height: 0; }
+}
 
-/* ④ 项目 id：输入区是重点，让它吃满剩余高度 */
-.tw-row { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+/* ---------- ② 日期：居中标题 + 一张大卡片（大号日期 / 快选胶囊 / 带日历图标的日期框） ---------- */
+.tw-body.is-center { padding: 12px 32px 6px; align-items: center; }
+.tw-slide.is-center { max-width: 900px; flex: 1; display: flex; width: 100%; margin: 0 auto; }
+.tw-slide.is-center::after { display: none; }
+.tw-center {
+  flex: 1; min-height: 0; width: 100%;
+  display: flex; flex-direction: column; align-items: center;
+  /* safe center：内容比舞台高时退回从顶部开始（否则居中会让顶部被裁掉、且无法滚叏） */
+  justify-content: safe center;
+}
+.tw-center-title {
+  margin: 0 0 10px; font-size: 34px; line-height: 1.15; font-weight: 800; letter-spacing: -.8px;
+  color: var(--text); text-align: center;
+}
+.tw-center-lead { margin: 0 0 22px; font-size: 14px; line-height: 1.6; color: var(--muted); text-align: center; }
+
+/* ② 日期：卡片比通用卡片窄一点（内容只有一个日期），内部元素水平居中 */
+.tw-datecard { width: min(640px, 100%); align-items: center; gap: 18px; }
+.tw-datecard .tw-bigvalue { margin: 0; }
+.tw-datecard .tw-quick { margin: 0; width: 100%; }
+
+/* 大号日期：整张卡片的视觉主体 */
+.tw-bigvalue {
+  font-family: var(--mono); font-size: 50px; font-weight: 700;
+  letter-spacing: -.5px; line-height: 1.1; margin: 0 0 18px;
+  color: var(--text); text-align: center; width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+/* 快选：三颗等宽胶囊，选中项用强调色渐变填充（与「验证路径」的推荐卡同一套配色思路） */
+.tw-quick { display: flex; gap: 12px; margin-bottom: 24px; }
+.tw-chipbtn {
+  flex: 1 1 0; min-width: 0; height: 42px; padding: 0 16px; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--card); color: var(--text);
+  font: inherit; font-size: 14px; cursor: pointer;
+  transition: background .14s ease, border-color .14s ease, color .14s ease, box-shadow .14s ease;
+}
+.tw-chipbtn:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); background: var(--hover); }
+.tw-chipbtn.on {
+  background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 45%, #8b5cf6));
+  border-color: transparent; color: #fff; font-weight: 700;
+  box-shadow: 0 8px 20px color-mix(in srgb, var(--accent) 28%, transparent);
+}
+/* 日期框：上方小标签 + 下方取值，右侧一枚日历按钮（点它打开原生选择器） */
+.tw-datefield {
+  width: 100%; display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
+  align-items: center; column-gap: 10px;
+  padding: 10px 12px 10px 16px;
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--border));
+  border-radius: 14px; background: var(--card);
+}
+.tw-datefield-k {
+  grid-column: 1; grid-row: 1;
+  font-size: 12px; line-height: 1.5; color: var(--muted);
+}
+.tw-datefield-in {
+  grid-column: 1; grid-row: 2;
+  width: 100%; border: none; background: none; padding: 0;
+  font: inherit; font-size: 17px; font-weight: 600; color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.tw-datefield-in:focus { outline: none; }
+/* 原生日历按钮交给外观更统一的这枚图标；原生控件本身隐藏 */
+.tw-datefield-in::-webkit-calendar-picker-indicator { opacity: 0; width: 0; margin: 0; }
+.tw-datefield-ico {
+  grid-column: 2; grid-row: 1 / span 2;
+  width: 38px; height: 38px; border: none; border-radius: 10px;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: none; color: var(--accent); cursor: pointer;
+}
+.tw-datefield-ico svg { width: 24px; height: 24px; display: block; }
+.tw-datefield-ico:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+
+/* ④ 验证项目：选项卡 + 文件名 + 计数说明（大号数字在 .tw-hero 里） */
 .tw-spacer { flex: 1; }
-.tw-file { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 34%; }
-.tw-count { font-size: 12px; color: var(--text); font-weight: 700; }
-.tw-dup { margin-left: 6px; font-weight: 500; color: var(--warn); }
+.tw-file { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 55%; }
+.tw-count { font-size: 12.5px; color: var(--muted); }
+.tw-dup { margin-left: 6px; font-weight: 600; color: var(--warn); }
+.tw-textarea.big { flex: 1; min-height: 104px; }
 
-/* ⑤ 额外参数：紧凑行，选中时整行上色 */
-.tw-opts { display: flex; flex-direction: column; gap: 6px; }
+/* 选项卡：切到哪个，命令行就用哪个参数名（选中态整块上色 + 下沿一条强调线） */
+.tw-tabs {
+  display: flex; flex-wrap: wrap; gap: 6px;
+  border-bottom: 1px solid var(--border); padding-bottom: 0;
+}
+.tw-tab {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 1px;
+  padding: 7px 14px 9px; margin-bottom: -1px;
+  border: 1px solid transparent; border-bottom: 2px solid transparent;
+  border-radius: 10px 10px 0 0;
+  background: none; font: inherit; color: var(--muted); cursor: pointer;
+  transition: background .14s ease, color .14s ease, border-color .14s ease;
+}
+.tw-tab:hover { background: var(--hover); color: var(--text); }
+.tw-tab.on {
+  color: var(--text); background: color-mix(in srgb, var(--accent) 10%, transparent);
+  border-color: var(--border); border-bottom-color: var(--accent);
+}
+.tw-tab-flag { font-family: var(--mono); font-size: 10.5px; opacity: .75; }
+.tw-tab-label { font-size: 13px; font-weight: 600; }
+/* 选项卡说明：一句话讲清这个选项卡的参数含义 */
+.tw-tabdesc { margin-top: -8px; font-size: 12px; color: var(--muted); }
+/* 「选择文件」单独绑定的路径框（与输入框同一套观感，等宽字体） */
+.tw-filepath { flex: 1; min-width: 0; height: 34px; padding: 7px 11px; resize: none; }
+
+/* ⑤ 额外参数：一张卡内的复选行清单（行间细线分隔，选中行上色，选中后按 type 展开子面板） */
+.tw-opts { display: flex; flex-direction: column; }
+/* 一项 = 一行复选 +（可能有的）子面板，细线画在整项上，子面板才不会被切开 */
+.tw-optwrap { border-bottom: 1px solid var(--border); }
+.tw-optwrap:last-child { border-bottom: none; }
 .tw-opt {
   display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center; gap: 10px;
-  min-height: 38px; padding: 0 12px;
-  border: 1px solid var(--border); border-radius: 8px; background: var(--card); cursor: pointer;
+  align-items: center; gap: 12px;
+  min-height: 46px; padding: 0 2px;
+  cursor: pointer;
 }
-.tw-opt:hover { background: var(--hover); }
-.tw-opt:has(input:checked) { border-color: color-mix(in srgb, var(--accent) 50%, var(--border)); background: var(--accent-bg); }
-.tw-opt input { margin: 0; }
-.tw-opt-label { font-size: 13px; }
+.tw-opt:hover .tw-opt-label { color: var(--accent); }
+.tw-opt input { margin: 0; width: 16px; height: 16px; accent-color: var(--accent); }
+.tw-opt-label { font-size: 13.5px; transition: color .14s ease; }
+.tw-opt:has(input:checked) .tw-opt-label { font-weight: 600; color: var(--accent); }
 .tw-opt-args { white-space: nowrap; }
+/* 展开的子面板：缩进对齐到文字列（list = 候选值胶囊，file = 按钮 + 路径框） */
+.tw-subpanel { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 2px 12px 30px; }
+.tw-subhint { flex: 1 1 100%; font-size: 12px; color: var(--muted); }
+.tw-subopts { display: flex; flex-wrap: wrap; gap: 8px; }
+.tw-subopt {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 5px 10px; border: 1px solid var(--border); border-radius: 999px;
+  font-size: 12.5px; color: var(--muted); cursor: pointer;
+  transition: border-color .14s ease, background .14s ease, color .14s ease;
+}
+.tw-subopt:hover { background: var(--hover); }
+.tw-subopt.on {
+  border-color: var(--accent); color: var(--text); font-weight: 600;
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.tw-subopt input { margin: 0; width: 14px; height: 14px; accent-color: var(--accent); }
+.tw-subpanel.tw-filepick { flex-wrap: nowrap; align-items: center; gap: 12px; }
+/* date / input / text：子面板里就一个控件，占满一行（日期框固定宽度） */
+.tw-field100 { flex: 1 1 100%; min-width: 0; }
+.tw-fielddate { flex: 0 0 190px; width: 190px; }
 
-/* ⑦ 提醒 + 命令预览 */
-.tw-warns { list-style: none; margin: 0 0 10px; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+/* ⑦ 执行前提醒：提醒行 + 底部确认行 */
+.tw-warns { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .tw-warn {
   display: flex; gap: 10px; align-items: flex-start;
-  padding: 9px 12px; border-radius: 8px; font-size: 12.5px;
+  padding: 10px 12px; border-radius: 10px; font-size: 12.5px; line-height: 1.6;
   border: 1px solid var(--border); background: var(--surface-2);
 }
 .tw-warn.is-warn { border-color: color-mix(in srgb, var(--warn) 45%, var(--border)); background: var(--warn-bg); color: var(--warn); }
 .tw-warn.is-info { border-color: color-mix(in srgb, var(--accent) 32%, var(--border)); background: var(--accent-bg); color: var(--accent); }
+/* 图标：实心圆 + 白字（底色跟随该行的语义色，逐行指定 —— currentColor 在这里会取到文字色） */
 .tw-warn-ico {
-  flex: none; width: 16px; height: 16px; border-radius: 50%;
+  flex: none; width: 18px; height: 18px; border-radius: 50%;
   display: inline-flex; align-items: center; justify-content: center;
-  font-size: 10px; font-weight: 800; color: #fff; background: currentColor;
+  font-size: 11px; font-weight: 800; color: #fff;
 }
+.tw-warn.is-warn .tw-warn-ico { background: var(--warn); }
+.tw-warn.is-info .tw-warn-ico { background: var(--accent); }
 .tw-warn-text { flex: 1; }
-.tw-ack { display: flex; align-items: center; gap: 8px; font-size: 12.5px; margin: 0 0 14px; cursor: pointer; }
+.tw-ack {
+  display: flex; align-items: center; gap: 9px;
+  margin-top: 2px; padding: 11px 14px;
+  font-size: 13px; font-weight: 600; cursor: pointer;
+  border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2);
+  transition: border-color .14s ease, background .14s ease, color .14s ease;
+}
+.tw-ack input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+.tw-ack:has(input:checked) {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: var(--accent-bg); color: var(--accent);
+}
 
 /* 命令预览的旧内联样式已废（改为底部常驻预览条） */
 
 /* 底部：左圆点导航（PPT 页码感）、中间错误、右侧大号主按钮 */
 .tw-foot {
   flex: none;
-  display: flex; align-items: center; gap: 16px;
+  display: flex; flex-direction: column; align-items: center; gap: 8px;
   padding: 10px 56px 16px;
   background: transparent;
 }
-.tw-dots { display: flex; align-items: center; gap: 7px; flex: none; }
-.tw-chips { display: flex; align-items: center; gap: 6px; flex: 0 1 auto; overflow: hidden; }
-.tw-chip {
-  font-size: 11.5px; color: var(--muted);
-  background: var(--surface-2); border: 1px solid var(--border);
-  border-radius: 6px; padding: 2px 8px; white-space: nowrap;
-  max-width: 180px; overflow: hidden; text-overflow: ellipsis;
+/* 结果视图的操作全在左栏：底栏收起（hidden 要能盖掉上面的 display:flex） */
+.tw-foot[hidden] { display: none; }
+/* 三栏：左侧错误提示 / 中间圆点 / 右侧操作（末页的执行按钮） */
+.tw-footmain {
+  width: 100%; display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center; gap: 16px;
 }
+.tw-dots { display: flex; align-items: center; gap: 7px; flex: none; justify-self: center; }
+.tw-foothint { margin: 0; font-size: 12.5px; line-height: 1.6; color: var(--muted); text-align: center; }
 .tw-dotnav {
   width: 7px; height: 7px; padding: 0; border-radius: 999px;
   border: none; background: var(--bar-bg); cursor: default;
@@ -412,9 +657,8 @@
 }
 .tw-dotnav.done { background: color-mix(in srgb, var(--accent) 45%, var(--bar-bg)); cursor: pointer; }
 .tw-dotnav.on { width: 22px; background: var(--accent); }
-.tw-err { flex: 1; min-width: 0; font-size: 12px; color: var(--fail); }
-.tw-actions { display: flex; align-items: center; gap: 10px; margin-left: auto; flex: none; }
-.tw-actions-end { justify-content: flex-end; }
+.tw-err { justify-self: start; min-width: 0; font-size: 12px; color: var(--fail); }
+.tw-actions { display: flex; align-items: center; gap: 10px; justify-self: end; flex: none; }
 .tw-btn {
   height: 38px; padding: 0 20px; border-radius: 9px;
   border: 1px solid var(--border); background: var(--card); color: var(--text);
@@ -557,13 +801,12 @@
 .tw-term-foot .tw-mini:hover { background: rgba(255, 255, 255, .2); }
 .tw-warnish { color: var(--warn); }
 
-/* 窄屏：内容区缩小两侧留白，标题字号降一档 */
+/* 窄屏：内容区缩小两侧留白，标题字号降一档，卡片内边距收一档 */
 @media (max-width: 760px) {
   .tw-body { padding: 22px 20px 8px; }
   .tw-foot { padding: 12px 20px 14px; }
-  .tw-headline { font-size: 21px; }
-  .tw-lead { margin-bottom: 18px; }
-  .tw-field { grid-template-columns: 1fr; gap: 4px; }
-  .tw-label { text-align: left; }
-  .tw-sub { display: none; }
+  .tw-center-title { font-size: 25px; }
+  .tw-card { padding: 18px 18px 16px; }
+  .tw-cardgrid { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .tw-choice { min-height: 0; }
 }
