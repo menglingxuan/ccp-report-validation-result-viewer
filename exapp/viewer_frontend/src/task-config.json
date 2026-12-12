@@ -48,6 +48,7 @@
       "label": "i18n:taskCfgTypeValidate",
       "desc": "i18n:taskCfgTypeValidateDesc",
       "recommended": true,
+      "rescanAfterRun": true,
       "subcommand": [
         "validate"
       ],

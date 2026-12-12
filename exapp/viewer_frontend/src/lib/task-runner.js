@@ -194,6 +194,9 @@ export function normalizeTaskConfig(raw) {
         // 第一步卡片的一句话说明 / 推荐角标（都只影响展示）
         desc: str(o.desc).trim(),
         recommended: o.recommended === true,
+        // 跑完之后值不值得提示「重新扫描批次」：验证类任务会写回/更新数据，默认打开；
+        // 纯下载/归档类一般不需要，配置里就不写（默认 false）
+        rescanAfterRun: o.rescanAfterRun === true,
         subcommand: arr(o.subcommand).map(String).filter(Boolean),
         steps: steps.length ? steps : BASE_TASK_STEPS,
         warnings: ownWarnings,
@@ -320,6 +323,8 @@ export function sanitizeTaskConfig(cfg) {
       return {
         id: t.id, label: t.label, steps: t.steps.slice(), subcommand: t.subcommand.slice(),
         desc: t.desc || '', recommended: t.recommended === true,
+        // 跑完是否给「重新扫描批次」（纯展示开关，不下发任何服务器细节）
+        rescanAfterRun: t.rescanAfterRun === true,
         warnings: t.warnings.map(function (w) { return { id: w.id, level: w.level, text: w.text }; }),
         // 类型专属的额外参数（前端自己与全局项合并，与 warnings 同一种用法）
         extraOptions: sanitizeOptionList(t.extraOptions),

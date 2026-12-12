@@ -75,6 +75,22 @@ test('sanitizeTaskConfig：不下发 cli（命令 / 工作目录 / 环境变量�
   assert.equal(sanitizeTaskConfig(normalizeTaskConfig({})).configured, false);
 });
 
+test('taskTypes[].rescanAfterRun：只认 === true，并下发给浏览器（结果页据此给「重新扫描批次」）', () => {
+  const cfg = normalizeTaskConfig({
+    cli: { command: ['node', 'cli.mjs'] },
+    taskTypes: [
+      { id: 'validate', steps: ['type', 'date'], rescanAfterRun: true },
+      { id: 'download', steps: ['type', 'date'], rescanAfterRun: 'yes' },
+      { id: 'archive', steps: ['type'] },
+    ],
+  });
+  assert.equal(cfg.taskTypes[0].rescanAfterRun, true, '显式 true 保留');
+  assert.equal(cfg.taskTypes[1].rescanAfterRun, false, '非布尔 true（字符串）不算');
+  assert.equal(cfg.taskTypes[2].rescanAfterRun, false, '不写 = false');
+  const pub = sanitizeTaskConfig(cfg);
+  assert.deepEqual(pub.taskTypes.map((t) => t.rescanAfterRun), [true, false, false], '要下发到浏览器侧');
+});
+
 test('parseProjectIds：换行 / 逗号 / 分号 / 空白分隔，去重且保序', () => {
   assert.deepEqual(parseProjectIds('A\nB\r\nC').ids, ['A', 'B', 'C']);
   assert.deepEqual(parseProjectIds('A, B,C;D，E；F').ids, ['A', 'B', 'C', 'D', 'E', 'F']);

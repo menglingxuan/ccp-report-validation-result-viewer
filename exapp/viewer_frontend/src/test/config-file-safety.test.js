@@ -92,9 +92,9 @@ test('server.js：启动时读一次并缓存下发配置，失败回退服务�
   assert.match(SERVER, /import \{[^}]*\breadConfigJson\b[^}]*\} from '\.\/lib\/config\.js';/,
     '引入容错读取函数');
   assert.match(SERVER, /const PUBLIC_CONFIG = \(function \(\) \{[\s\S]{0,400}readConfigJson\(ACTIVE_CONFIG_FILE\);/, '启动时读一次并缓存');
-  assert.match(SERVER, /console\.error\('\[report-viewer\] 配置文件读取失败，\/config\.json 将下发服务端当前生效配置：'/,
-    '读取失败有明确告警');
-  assert.match(SERVER, /if \(CFG\.configFileError\) \{[\s\S]{0,200}console\.error\('\[report-viewer\] 配置文件解析失败，服务端已回退默认值：'/,
+  assert.match(SERVER, /console\.error\('\[report-viewer\] Failed to read config file; \/config\.json will serve the effective server config: '/,
+    '读取失败有明确告警（服务端终端一律英文）');
+  assert.match(SERVER, /if \(CFG\.configFileError\) \{[\s\S]{0,200}console\.error\('\[report-viewer\] Failed to parse config file, server fell back to defaults: '/,
     '启动时就解析失败给出告警');
 
   // /config.json 里不得再出现「二次读文件 + 静默 {}」的老写法

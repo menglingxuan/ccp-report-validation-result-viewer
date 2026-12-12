@@ -99,14 +99,14 @@ export async function scan(opts) {
     try {
       return new RegExp(s, 'i');
     } catch (e) {
-      console.warn('忽略无效正则：' + s);
+      console.warn('[scanner] Ignoring invalid --ignore regex: ' + s);
       return null;
     }
   }).filter(Boolean);
   const envFilter = opts.env || null;
 
   if (!fs.existsSync(basedir)) {
-    return { ok: false, error: 'basedir 不存在：' + basedir, count: 0, batches: [], skipped: 0, out };
+    return { ok: false, error: 'basedir not found: ' + basedir, count: 0, batches: [], skipped: 0, out };
   }
 
   const relToIndex = function (abs) { return toWeb(path.relative(path.dirname(out), abs)); };
@@ -221,7 +221,7 @@ export async function scan(opts) {
 
     if (validationErrors) {
       entry.validationErrors = validationErrors;
-      console.warn('[scanner] 批次数据校验失败：' + batchId + '（' + path.basename(dir) + '）');
+      console.warn('[scanner] Batch data validation failed: ' + batchId + ' (' + path.basename(dir) + ')');
       validationErrors.forEach(function (e) { console.warn('   - ' + e); });
     }
 
@@ -269,10 +269,10 @@ export async function main() {
 
   const result = await scan(opts);
   if (!result.ok) {
-    console.error(result.error);
+    console.error('Scan failed: ' + result.error);
     process.exit(1);
   }
-  console.log('OK: 扫描 ' + (result.dirCount || 0) + ' 个目录（跳过 ' + result.skipped + '），发现 ' + result.count + ' 个批次 -> ' + result.out);
+  console.log('OK: scanned ' + (result.dirCount || 0) + ' dirs (skipped ' + result.skipped + '), found ' + result.count + ' batches -> ' + result.out);
   result.batches.forEach(function (b) {
     console.log(' - ' + b.batchId + ' | ' + b.executedAt + ' | v' + b.formatVersion + ' | env=' + (b.reportEnv || '-') + ' | ' + b.dataUrl);
   });

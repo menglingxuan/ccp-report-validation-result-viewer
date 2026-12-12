@@ -41,7 +41,7 @@ English **New Validation**；HTML 里的英文只是 JS 未执行前的兜底。
 | 组成 | 文件 | 说明 |
 |------|------|------|
 | 配置 | `task-config.json` | 开发 / 测试共用（CLI 命令、步骤↔参数绑定、候选参数、提醒） |
-| 配置（prod） | `task-config-prod.json` | **仅 prod 生效**：显式指定 > `task-config-<profile>.json` > `task-config-<runType>.json` > `task-config.json` |
+| 配置（prod） | `task-config-prod.json` | prod 专属：显式指定（`--task-config=名字`）> `task-config-<profile>.json` > `task-config-<runType>.json` > `task-config.json` |
 | 文案 | `public/task-i18n.json` | 向导 / 顶栏入口 / 配置文字字段的多语言文案（三语齐平） |
 | 服务端 | `lib/task-runner.js` | 配置规范化、项目 id 解析、命令行拼接、子进程执行 |
 | 接口 | `server.js` → `/api/task/*` | 配置 / 预览 / 执行 / SSE 流 / 取消 / 下载输出 |
@@ -51,23 +51,36 @@ English **New Validation**；HTML 里的英文只是 JS 未执行前的兜底。
 | 演示 CLI | `tools/DemoTaskCli.java` | 默认（`java tools/DemoTaskCli.java …`，JDK 11+ 单文件直接跑）；接真实 CLI 后可可删 |
 | 演示 CLI（备选） | `tools/demo-task-cli.mjs` | 不想装 JDK 时用：把 `cli.command` 改成 `["node","tools/demo-task-cli.mjs"]` |
 
-### 配置文件怎么选（dev / test / prod）
+### 配置文件怎么选（dev / test / prod / 自定义）
+
+```bash
+# ① 显式指定：值像路径就用路径，否则当“配置名” → task-config-<名字>.json
+node server.js --task-config=uat            # → task-config-uat.json（名字随意，不限于 prod）
+node server.js --task-config task-config-uat.json   # → 同名文件（也支持空格写法）
+node server.js --task-config=config/task-x.json     # → 直接当路径
+REPORT_VIEWER_TASK_CONFIG=uat node server.js        # 环境变量同样支持“名字”写法
+```
 
 ```
---task-config <path>        ┐
-REPORT_VIEWER_TASK_CONFIG   ┘ 显式指定，直接用
-        ↓ 否则
-task-config-<profile>.json     profile = REPORT_VIEWER_CONFIG（如 prod）
+--task-config=(名字|路径) / REPORT_VIEWER_TASK_CONFIG   ← 显式指定，最高优先级
+        ↓ 没指定
+task-config-<config>.json     <config> 取自**当前生效的配置文件**：
+                              config-uat.json → task-config-uat.json
         ↓ 不存在
 task-config-<runType>.json     runType 来自当前生效的 config-*.json
         ↓ 不存在
-task-config.json               非 prod 环境共享这一份
+task-config.json               没有同名配置时共用的默认
 ```
 
+- **不用显式指定也能自动配对**：用 `--config=uat`（或 `REPORT_VIEWER_CONFIG=uat`）拉起服务时，
+  `config-uat.json` 会自动对应 `task-config-uat.json`；没有这个文件才回退 `task-config.json`；
 - 启动日志会打一行 `[report-viewer] Task config: <实际使用的文件>`，排查时先看它；
-- 所以 `REPORT_VIEWER_CONFIG=prod`（或 `config-prod.json` 里 `runType: "prod"`）走
-  `task-config-prod.json`，dev / test 没有各自的专属文件时自动回落到 `task-config.json`；
-- prod 文件里请放**真实 CLI**（示例写的是 `java -jar lib/validation-cli.jar`），
+- **显式指定（`--task-config=xxx` / `REPORT_VIEWER_TASK_CONFIG`）但文件不存在或内容坏掉**：
+  打印错误（含解析出的文件路径）并**阻止启动**（退出码 1）——指定了配置却静默跑成另一份最容易误判；
+- **未显式指定、默认 `task-config.json` 也不存在**：告警 + 「向导禁用」，服务其余功能照常启动
+  （批次浏览 / 导出 / 健康总览都不受影响）；
+- 任意环境都能有自己的配置：放一份 `task-config-<名字>.json`（配同名的 `config-<名字>.json` 或直接用
+  `--task-config=<名字>`），prod 文件里请放**真实 CLI**（示例写的是 `java -jar lib/validation-cli.jar`），
   dev 的演示命令不要带上去。
 
 ### 配置文件与多语言（`task-i18n.json`）
@@ -197,7 +210,8 @@ task-config.json               非 prod 环境共享这一份
 
 ### 验证项目的选项卡（`steps.projects.subprojects`）
 
-输入框上方的选项卡就是「同一个多行文本框 + 换一个参数名」：
+输入框上方的选项卡就是「同一个多行文本框 + 换一个参数名」。选项卡只显示 `label`（参数名只写进 `data-tw-projtab` / 悬停提示，界面上不出现），
+样式是**贴在输入框上边框上的页签**（选中的那个与输入框连通，没有整条下划线）。
 
 ```jsonc
 "projects": {
@@ -214,8 +228,8 @@ task-config.json               非 prod 环境共享这一份
 |---|---|
 | `label` | 第一个选项卡（父项 `flag`）的标题；只有一项时不画切换条 |
 | `subprojects[].flag` | 切到这个选项卡时用的参数名；与父项同名、重复、为空的项会被丢掉 |
-| `subprojects[].label` | 选项卡标题，留空 = 直接用 `flag` |
-| `subprojects[].desc` | 选项卡说明：显示在输入框下方（同时作为 `title` 悬停提示） |
+| `subprojects[].label` | 选项卡标题（界面上显示的就是它），留空 = 直接用 `flag` |
+| `subprojects[].desc` | 选项卡的悬停提示（`title`），不再占界面版面 |
 
 - **只发送当前选项卡的 id**，参数名跟着选项卡变（`--projects=P-1,P-2` ⇄ `--subprojects=P-1,P-2`），不会两个参数一起带；
 - 每个选项卡的输入内容各自保存，来回切不会串；`required` / `maxItems` / 校验规则对当前选项卡生效；
@@ -325,6 +339,7 @@ run-report validate … --force --log-level trace --platforms=OTC,HKTR --ignore-
 | `desc` | 卡片标题下方的一句话（如「走捷径，直接获取报告文件」）；留空则不显示该行 |
 | `recommended` | `true` 的卡片右上角带「★ 推荐路线」角标并换一套强调色；**未配置时按步数最多的一条兜底**，只有一条类型时不显示角标 |
 | `steps` 长度 | 卡片底部胶囊：`≤ 4` 步显示「轻量 · N 步」，否则「完整 · N 步」 |
+| `rescanAfterRun` | `true` 时该类任务跑完，结果页终端底栏给一颗【重新扫描批次】（默认 false；**验证类默认打开**，纯下载 / 归档类不写） |
 
 三个文案（标题 / 说明 / 提示语）走 i18n：`taskPathTitle` / `taskPathLead` / `taskPathHint`（都在 `task-i18n.json`）；
 卡片的 label / desc 与提醒文本一样，可以写字面量，也可以写 `i18n:<key>`。
@@ -398,10 +413,27 @@ jar 名字、`-classpath`、JVM 参数、日志开关这类东西交给**启动�
   两者都是可读错误，不会等到子进程报 ENOENT；bash 路径可用 `cli.bashPath` 指定；
 - `.cmd/.bat` **不要**开场 `shell: true`：那条路会拼字符串（`&` / 空格会拆参数），也是 Node 的已弃用用法。
 
+### `.sh` 脚本里别用 alias
+
+`.sh` 是按 `bash <script> <args...>` 启动的（**非交互、非 login**），bash 在这种模式下不展开 alias，脚本里 `alias x=...` 再调 `x` 会报 `x: command not found`；
+解法：用函数代替 alias，或在定义前加 `shopt -s expand_aliases`（定义须在使用它的那行之前）。
+
 ### 配置文件位置
 
-优先级：`--task-config <file>` > 环境变量 `REPORT_VIEWER_TASK_CONFIG` > `src/task-config.json`。
-文件不存在/解析失败时模块自动禁用，并在服务端日志里留一条告警（不影响查看器其它功能）。
+```text
+--task-config=(名字|路径) / REPORT_VIEWER_TASK_CONFIG   ← 显式指定（缺失即报错、阻止启动）
+        ↓ 未指定
+task-config-<config>.json     与当前生效的 config-<config>.json 同名配对
+        ↓ 不存在
+task-config-<runType>.json    runType 取自当前生效的配置
+        ↓ 不存在
+src/task-config.json          共用默认
+```
+
+- 显式指定但文件不存在 / 解析失败 → 打印错误（含解析出的路径）并**退出码 1，不启动**；
+- 未显式指定且一路都找不到 → 告警 + 「向导禁用」，服务其余功能照常启动（不影响查看器其它功能）。
+
+完整示例与取舍见上文「配置文件怎么选（dev / test / prod / 自定义）」。
 
 ## 接口
 
@@ -431,7 +463,9 @@ jar 名字、`-classpath`、JVM 参数、日志开关这类东西交给**启动�
   执行结束后 ✕ 恢复可用，底部只留【再执行一次】（不再提供第二个「关闭」按钮）；
 - 输出超过 `limits.maxOutputBytes` 会被截断并提示（浏览器侧另有 40 万字符的 DOM 上限）；
 - 日志落盘：`<数据根>/tasks/<taskId>/output.log`（原始 ANSI 文本）与 `summary.json`；
-- 结束后可用【刷新数据】重新扫描批次索引（下载报告场景常用）。
+- 结束时若该任务类型配了 `rescanAfterRun: true`（默认只有「新的验证」打开），终端底栏多一颗
+  【重新扫描批次】——它走的是 `/scan` 全量扫描后重读索引（会重写 `batches-index.json`），
+  不是“只刷新页面”；没配这个字段的类型不显示，避免验证一次就白扫一遍盘。
 - **CRLF**：Windows CLI 默认输出的 `\r\n` 按换行处理，只有裸 `\r` 才是「行内覆盖」——
   否则 java / cmd 工具的输出会被整行清空（`public/ansi.js` 有回归测试）。
 
@@ -439,10 +473,28 @@ jar 名字、`-classpath`、JVM 参数、日志开关这类东西交给**启动�
 
 - 一页一件事：标题 + 一句话说明 + 一张卡片（可选卡 / 大号数字 + 输入区 / 复选行 / 字段 / 提醒）；
 - 翻页用画布左右两侧的圆形箭头或键盘 `←` `→` `PageUp` `PageDown`，末页右箭头变成 `▶`（执行）；
+- **执行只有两个入口**：末页的 `▶` 导航键，或直接按 `Enter`（只在末页、校验通过且预览已就绪时生效；
+  多行文本框里 `Enter` 仍是换行，焦点在按钮上时交给原生点击）。底栏不再放重复的「执行」按钮；
+- **一步就能定下来的页选完自动前进**：第一步的「验证路径」卡片、第二步的「日期」、第三步的「环境」，点中即滑到下一页
+  （当帧就切，不留等待）。日期页三种方式都算：点「昨天 / 今天 / 前天」、日历里选一个、输入一个完整日期后按 `↲` 或失焦；
+  逐字键入不触发（`31` 打到第一个 `3` 时值 `…-03` 也是合法日期，会误跳）；清空 / 填一半则留在本页并提示；
+- 翻页过渡：新页横向滑入 + 页内元素错峰上浮，旧页克隆成残影原地淡出（交叉溶解，不再闪白）；
+  系统开了「减少动态效果」时全部关掉；
 - 步骤进度只保留底部圆点（可点击直达已解锁步骤），顶部不再重复进度条；
+- **多条目自适应**（配置里条目变多时不用改样式）：
+  - 任务类型 > 3 条：路径页切「紧凑版式」——4 列小卡（`minmax(186px, 232px)`）、小图标、
+    去掉只对两条路线成立的虚线装饰，副标题换成「每条路线的参数和步骤各不相同」；
+  - 环境 > 4 个：环境卡改成定宽换行网格（`flex: 0 1 176px`，最后一行也居中），小圆标 + 小字号，
+    8 个环境正好 4×2 一屏放完；
+  - 再多就纵向滚动（`.tw-body` 自己滚，滚动条位置永久预留，翻页不会左右跳）；
 - 关窗只认右上角的 ✕（点遮罩 / `ESC` 都不关，执行中也一样）；
 - **从第 2 步起底部常驻命令预览条**，改日期 / 环境 / 项目 / 附加参数都会即时刷新；参数不齐时显示
   「待补全」标签并列出缺失项（预览走 `/api/task/preview` 的 `partial` 模式，不报错）。
+  命令条本身单行省略，鼠标悬停的 `title` 是「将执行的命令：<完整命令>」；
+  配色全部由主题变量推导：浅色主题是一层很淡的强调色浅底（脚注卡），深色主题是比画布暗一级的
+  `--surface-2`（凹陷的代码条，和输入框同层），不再写死深色 —— 暖色 / 森林 / 海洋等主题下也协调。
+  结果页的终端面板同理：浅色主题用「主题墨色 + 一点强调色」压出深底（不描外框，靠明暗差立住），
+  深色主题用 `--surface-2` 做微凹陷 + `--border` 描边（保持深底以保证 ANSI 亮色可读，色相跟随主题）。
   - 预览**只拼「已经走到过」的步骤**：第 2 步（日期）不会出现 `--env`，即使环境有默认值；
     从后面的步骤退回前面时仍保留（前端传的是「最大已到达步序」，只增不减），
     没走到的步骤也算「待补全」；

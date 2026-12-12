@@ -21,6 +21,52 @@ export function resolveConfigFile() {
   return CONFIG_FILE;
 }
 
+/**
+ * 从当前生效的配置文件反推 profile 名：`config-uat.json` → `uat`，`config.json` → ''（无 profile）。
+ * 用它来找「同名的 task 配置」（`config-uat.json` ↔ `task-config-uat.json`）。
+ */
+export function profileOfConfigFile(file) {
+  const base = path.basename(String(file || ''));
+  const m = /^config-(.+)\.json$/i.exec(base);
+  return m ? m[1].trim().toLowerCase() : '';
+}
+
+/**
+ * 解析验证任务的配置文件（task-config*.json）。优先级从高到低：
+ *   ① `explicit`（启动参数 `--task-config=xxx` 或环境变量 `REPORT_VIEWER_TASK_CONFIG`）：
+ *        - 值像**路径**（含 `/` `\` 或以 `.json` 结尾）→ 直接用它；
+ *        - 否则当**配置名** → `task-config-<名字>.json`（`--task-config=prod`、`=uat` 都行）；
+ *        显式指定但文件不存在时**不做回退**（照这个路径返回，交给加载器提示并禁用向导），
+ *        避免以为切到了 uat 却在跑 dev 的演示命令。
+ *   ② `task-config-<profile>.json`：profile 默认取**当前生效的 config-<名字>.json**
+ *      （`config-uat.json` → `task-config-uat.json`），也可由调用方直接传入；
+ *   ③ `task-config-<runType>.json`（runType 来自当前生效的 `config-*.json`）
+ *   ④ `task-config.json`（dev / test 等没有同名 task 配置时共用的默认）
+ *
+ * @param {{srcRoot?:string, explicit?:string, profile?:string, runType?:string, exists?:Function}} opts
+ *   `exists` 可注入（单测用），默认走 fs.existsSync。
+ */
+export function resolveTaskConfigFile(opts) {
+  const o = opts || {};
+  const root = o.srcRoot || SRC_ROOT;
+  const exists = o.exists || function (p) { try { return fs.existsSync(p); } catch (e) { return false; } };
+  const explicit = String(o.explicit == null ? '' : o.explicit).trim();
+  if (explicit) {
+    if (/[\\/]/.test(explicit) || /\.json$/i.test(explicit)) return path.resolve(root, explicit);
+    return path.join(root, 'task-config-' + explicit + '.json');
+  }
+  const profile = String(o.profile || '').trim().toLowerCase();
+  const runType = String(o.runType || '').trim().toLowerCase();
+  const names = [];
+  if (profile) names.push('task-config-' + profile + '.json');
+  if (runType && runType !== profile) names.push('task-config-' + runType + '.json');
+  for (let i = 0; i < names.length; i += 1) {
+    const candidate = path.join(root, names[i]);
+    if (exists(candidate)) return candidate;
+  }
+  return path.join(root, 'task-config.json');
+}
+
 const DEFAULTS = {
   server: { host: '127.0.0.1', port: 8123, webRoot: 'public' },
   // 可加载的 API（数据契约）版本白名单：配置项优先，缺省值见 public/core.js。

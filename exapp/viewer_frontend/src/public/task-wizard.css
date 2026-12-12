@@ -8,6 +8,35 @@
   background: color-mix(in srgb, var(--modal-backdrop, rgba(15, 23, 42, .45)) 100%, transparent);
   display: flex; align-items: center; justify-content: center;
   padding: 3vh 3vw;
+  /* 「终端面板」色板：从主题推导，而不是写死海军蓝。
+     浅色主题：用 --text（深墨）+ 一点强调色 → 暖褐 / 墨绿 / 深蓝，靠"深底"立住，
+              所以不描外框（描浅灰会把深卡切得很生硬），内部分隔线用一层极淡的白。
+     终端里的 ANSI 是亮色系，底必须偏深，这里只换色相不改明度。 */
+  --tw-term-bg: color-mix(in srgb, var(--text) 88%, var(--accent));
+  --tw-term-head: color-mix(in srgb, var(--text) 74%, var(--accent));
+  --tw-term-edge: transparent;
+  --tw-term-rule: rgba(255, 255, 255, .13);
+  --tw-term-shadow: color-mix(in srgb, var(--text) 42%, transparent);
+  /* 命令预览条：浅色主题用一点点强调色的浅灰，看起来像卡片里的一行脚注 */
+  --tw-code-bg: color-mix(in srgb, var(--accent) 5%, var(--surface-2));
+}
+/* 深色主题本身就是深底，再从 --text（浅）推导会变亮，而且压到近黑会像在面板上挖了个洞：
+   改用主题自己的内嵌底色（--surface-2）只比面板暗一点点，边框沿用 --border，不额外提亮。 */
+body.theme-dark .tw-backdrop,
+body.theme-midnight .tw-backdrop,
+body.theme-graphite .tw-backdrop,
+body.theme-violet .tw-backdrop,
+body.theme-sunset .tw-backdrop,
+body.theme-neon .tw-backdrop,
+body.theme-aurora .tw-backdrop {
+  --tw-term-bg: color-mix(in srgb, var(--surface-2) 86%, #000);
+  --tw-term-head: color-mix(in srgb, var(--surface-2) 72%, var(--surface));
+  --tw-term-edge: var(--border);
+  --tw-term-rule: var(--border);
+  --tw-term-shadow: color-mix(in srgb, #000 55%, transparent);
+  /* 深色主题下画布本身已经是 --surface，命令条再取 --surface 就会和背景同色；
+     改用更暗一级的 --surface-2，读作「凹陷在画布里的代码条」，和输入框是同一层 */
+  --tw-code-bg: var(--surface-2);
 }
 
 /* 「幻灯���」画布：一块浮在遮罩上的 16:9 卡片，四周留白由画布尺寸决定 */
@@ -60,7 +89,9 @@
 /* 执行视图是两栏结果页，不再有「上一页/下一页」 */
 .tw-drawer.is-term .tw-nav, .tw-drawer.is-term .tw-dots { display: none; }
 
-/* 常驻命令预览条（第 2 步起一直在，跟随选择刷新） */
+/* 常驻命令预览条（第 2 步起一直在，跟随选择刷新）
+ * 配色全部走主题变量：它不是「终端」，而是向导里的一个脚注卡片，
+ * 写死深海军蓝在暖色 / 森林 / 海洋等主题下会显得格格不入。 */
 .tw-previewbar {
   flex: none;
   display: flex; align-items: center; gap: 10px;
@@ -68,34 +99,36 @@
   width: calc(100% - 112px); max-width: 860px;
   margin: 0 auto 4px;
   padding: 8px 12px;
-  background: #0f172a; border: 1px solid #1e293b; border-radius: 10px;
-  font-family: var(--mono); font-size: 12px; color: #cbd5e1;
-  min-height: 38px;
+  background: var(--tw-code-bg);
+  border: 1px solid var(--border); border-radius: 10px;
+  font-family: var(--mono); font-size: 12px; color: var(--muted);
+  /* 固定高度：预览从「加载中」变成「命令 + 复制按钮」时高度不能变，
+     否则舞台会跟着缩 6px，正文上下跳一下。 */
+  height: 44px; min-height: 44px;
 }
 .tw-previewbar[hidden] { display: none; }
 .tw-prevbar-k {
   flex: none; font-family: inherit; font-size: 10.5px; letter-spacing: .4px;
-  color: #93a4bd; text-transform: uppercase;
+  color: var(--muted); text-transform: uppercase;
 }
 /* 左侧提示符：与终端里的「>_」一致，比文字标签更像一条命令 */
 .tw-prevbar-prompt {
   flex: none; font-family: var(--mono); font-size: 13px; font-weight: 700;
-  color: #60a5fa; letter-spacing: -.5px;
+  color: var(--accent); letter-spacing: -.5px;
 }
 .tw-previewbar code {
   flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  color: #e2e8f0;
+  color: var(--text);
 }
-.tw-prevbar-dim { color: #94a3b8; font-style: italic; }
-.tw-prevbar-err { flex: 1; color: #fca5a5; }
+.tw-prevbar-dim { color: var(--muted); font-style: italic; }
+.tw-prevbar-err { flex: 1; color: var(--fail); }
 .tw-prevbar-tag {
   flex: none; font-size: 10.5px; padding: 1px 7px; border-radius: 999px;
-  background: rgba(245, 158, 11, .18); color: #fbbf24; border: 1px solid rgba(245, 158, 11, .35);
+  background: var(--warn-bg); color: var(--warn);
+  border: 1px solid color-mix(in srgb, var(--warn) 32%, var(--border));
 }
-.tw-previewbar .tw-mini {
-  flex: none; background: rgba(255, 255, 255, .08); border-color: rgba(255, 255, 255, .18); color: #cbd5e1;
-}
-.tw-previewbar .tw-mini:hover { background: rgba(255, 255, 255, .18); color: #fff; }
+/* 复制按钮直接用通用 .tw-mini（白底描边已选不到，这里是浅底卡片，不需要反白） */
+.tw-previewbar .tw-mini { flex: none; }
 .tw-previewbar .tw-copyico { margin-right: 5px; font-size: 12px; opacity: .85; }
 
 /* 结果视图：左侧信息栏 + 可拖动分隔条 + 终端卡片 */
@@ -186,8 +219,8 @@
 .tw-term-card {
   flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column;
   border-radius: 12px; overflow: hidden;
-  background: #0b1220; border: 1px solid #1e293b;
-  box-shadow: 0 8px 24px rgba(15, 23, 42, .16);
+  background: var(--tw-term-bg); border: 1px solid var(--tw-term-edge);
+  box-shadow: 0 8px 24px var(--tw-term-shadow);
 }
 
 /* 顶栏：只留品牌 + 当前类型 + 关闭（步骤进度由底部圆点承担，不再重复） */
@@ -221,8 +254,17 @@
 /* 舞台：中间是「当前一页」，左右留出大片留白（页与页之间横向滑动切换） */
 .tw-stage { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; overflow: hidden; }
 .tw-body {
-  flex: 1; min-height: 0; overflow: auto; padding: 18px 56px 6px;
+  flex: 1; min-height: 0;
+  /* 只纵向滚：翻页时整页会横向位移 26px，右移（前进）会撑出横向滚动条，
+     滚动条一出现就把内容顶掉十几像素 —— 那就是「前进时抖一下、后退不抖」的根因。 */
+  overflow-x: hidden; overflow-y: auto;
+  /* 垂直滚动条的位置**永久预留**：有的页高有的页矮，滚动条忽隐忽现会让宽度变 10px，
+     居中的内容就左右跳一下。 */
+  scrollbar-gutter: stable;
+  padding: 18px 56px 6px;
   display: flex; flex-direction: column; align-items: center;
+  /* 定位上下文：翻页时旧页的残影（.is-ghost）要绝对定位回到它原来的位置 */
+  position: relative;
 }
 /* 结果视图铺满整块舞台：
    .tw-body 的居中 / 路径版式会给子元素加内边距 + align-items:center，
@@ -250,12 +292,44 @@
   color: color-mix(in srgb, var(--accent) 7%, transparent);
   pointer-events: none; user-select: none;
 }
-.tw-slide[data-anim="next"] { animation: tw-page-next .22s cubic-bezier(.22, .61, .36, 1); }
-.tw-slide[data-anim="prev"] { animation: tw-page-prev .22s cubic-bezier(.22, .61, .36, 1); }
-@keyframes tw-page-next { from { opacity: 0; transform: translateX(34px); } to { opacity: 1; transform: none; } }
-@keyframes tw-page-prev { from { opacity: 0; transform: translateX(-34px); } to { opacity: 1; transform: none; } }
+/* 翻页：新页从侧面滑入 + 淡入，页内元素再错峰上浮一点（"一层层落定"而不是"啪"一下换掉）
+ * 时长 .34s、缓出曲线（前半程就把大部分位移走完，末段慢慢收），比原来的 .22s 硬切入更顺。
+ * opacity 在半程就到 1：避免父级与子级同时淡入、叠成一次发虚的"白闪"。 */
+.tw-slide[data-anim="next"] { animation: tw-page-next .34s cubic-bezier(.16, .84, .28, 1); }
+.tw-slide[data-anim="prev"] { animation: tw-page-prev .34s cubic-bezier(.16, .84, .28, 1); }
+@keyframes tw-page-next { from { opacity: 0; transform: translateX(26px); } 55% { opacity: 1; } to { opacity: 1; transform: none; } }
+@keyframes tw-page-prev { from { opacity: 0; transform: translateX(-26px); } 55% { opacity: 1; } to { opacity: 1; transform: none; } }
+
+/* 页内错峰：大标题 → 说明 → 卡片，依次上浮 8px，间隔 40ms */
+.tw-slide[data-anim="next"] > .tw-center > *, .tw-slide[data-anim="prev"] > .tw-center > *,
+.tw-slide[data-anim="next"] > .tw-paths > *, .tw-slide[data-anim="prev"] > .tw-paths > * {
+  animation: tw-page-rise .38s cubic-bezier(.16, .84, .28, 1) both;
+}
+.tw-slide[data-anim="next"] > .tw-center > :nth-child(2), .tw-slide[data-anim="prev"] > .tw-center > :nth-child(2) { animation-delay: .04s; }
+.tw-slide[data-anim="next"] > .tw-center > :nth-child(n + 3), .tw-slide[data-anim="prev"] > .tw-center > :nth-child(n + 3) { animation-delay: .08s; }
+.tw-slide[data-anim="next"] > .tw-paths > :nth-child(2), .tw-slide[data-anim="prev"] > .tw-paths > :nth-child(2) { animation-delay: .04s; }
+.tw-slide[data-anim="next"] > .tw-paths > :nth-child(n + 3), .tw-slide[data-anim="prev"] > .tw-paths > :nth-child(n + 3) { animation-delay: .08s; }
+@keyframes tw-page-rise { from { opacity: 0; transform: translateY(9px); } to { opacity: 1; transform: none; } }
+
+/* 旧页残影（render() 里克隆出来的那一份）：钉在原位反向淡出，与上面新页的滑入交叉 ——
+ * 效果：翻页是「淡化交接」，不再先闪一下空白再出现新页。 */
+.tw-body .tw-slide.is-ghost {
+  position: absolute; margin: 0; z-index: 0;
+  pointer-events: none; user-select: none;
+  /* 残影不动内容、不参与布局计算，动画期间不触发重排 */
+  contain: layout paint;
+}
+.tw-body .tw-slide.is-ghost > .tw-center > *,
+.tw-body .tw-slide.is-ghost > .tw-paths > * { animation: none; }
+.tw-body .tw-slide.is-ghost[data-ghost="next"] { animation: tw-ghost-next .19s cubic-bezier(0, 0, .58, 1) forwards; }
+.tw-body .tw-slide.is-ghost[data-ghost="prev"] { animation: tw-ghost-prev .19s cubic-bezier(0, 0, .58, 1) forwards; }
+@keyframes tw-ghost-next { to { opacity: 0; transform: translateX(-44px) scale(.99); } }
+@keyframes tw-ghost-prev { to { opacity: 0; transform: translateX(44px) scale(.99); } }
+
 @media (prefers-reduced-motion: reduce) {
   .tw-slide[data-anim="next"], .tw-slide[data-anim="prev"] { animation: none; }
+  .tw-slide[data-anim] > .tw-center > *, .tw-slide[data-anim] > .tw-paths > * { animation: none; }
+  .tw-body .tw-slide.is-ghost { animation: none; display: none; }
 }
 
 .tw-empty {
@@ -274,12 +348,12 @@
 }
 .tw-input {
   width: 100%; height: 34px; padding: 0 10px; font: inherit; font-size: 13px;
-  color: var(--text); background: var(--card);
+  color: var(--text); background: var(--surface-2);
   border: 1px solid var(--border); border-radius: 8px;
 }
 .tw-textarea {
   width: 100%; padding: 9px 11px; font-family: var(--mono); font-size: 12.5px; line-height: 1.6;
-  color: var(--text); background: var(--card);
+  color: var(--text); background: var(--surface-2);
   border: 1px solid var(--border); border-radius: 8px; resize: vertical;
 }
 .tw-input:focus, .tw-textarea:focus {
@@ -291,6 +365,7 @@
 /* 卡片：白底 + 大圆角 + 极轻投影，宽度定档居中；各步骤把内容放进去即可 */
 .tw-card {
   flex: none; width: min(700px, 100%);
+  position: relative;   /* 计数徽标（.tw-hero）要挂到卡片右上角 */
   display: flex; flex-direction: column; gap: 16px;
   padding: 24px 30px 22px;
   border: 1px solid var(--border); border-radius: 22px;
@@ -302,6 +377,28 @@
 /* 卡片内的「主体数字 + 说明」：与日期页的大号日期同一种「一个主事实」的版式 */
 .tw-hero { display: flex; flex-direction: column; align-items: center; gap: 2px; }
 .tw-hero .tw-bigvalue { margin: 0; }
+/* 验证项目的计数徽标：卡片右上角，与选项卡行**同一水平线**（数字贴右，说明在左）。 */
+.tw-card-wide > .tw-hero {
+  flex-direction: row; align-items: center; justify-content: flex-end; gap: 10px;
+}
+/* 有选项卡行时把卡片切成两列：选项卡占左上、徽标占右上，两者在同一行里垂直居中（不写死行高）。
+   选项卡数量极少，右侧那一列不会被挤到。行间距归零：页签要无缝隙地贴在输入框上边框。 */
+.tw-card-wide:has(> .tw-tabs) {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
+  row-gap: 0; column-gap: 16px;
+}
+.tw-card-wide:has(> .tw-tabs) > .tw-hero { grid-area: 1 / 2; }
+.tw-card-wide:has(> .tw-tabs) > .tw-tabs { grid-area: 1 / 1; }
+.tw-card-wide:has(> .tw-tabs) > :not(.tw-hero):not(.tw-tabs) { grid-column: 1 / -1; }
+/* 输入框下方的一块自己补回间距（行间距已归零） */
+.tw-card-wide:has(> .tw-tabs) > .tw-cardrow { margin-top: 16px; }
+.tw-card-wide > .tw-hero .tw-bigvalue {
+  /* .tw-bigvalue 基座是「width:100% + 居中」（日期页那种整块大数字），这里要退回按内容宽并靠右 */
+  width: auto; text-align: right;
+  font-size: 26px; line-height: 1; letter-spacing: -.5px;
+  color: color-mix(in srgb, var(--text) 72%, transparent);
+}
+.tw-card-wide > .tw-hero .tw-count { font-size: 11.5px; }
 /* 卡片底部的一行操作（选择文件 + 文件名） */
 .tw-cardrow { display: flex; align-items: center; gap: 12px; }
 
@@ -311,6 +408,22 @@
   display: flex; flex-wrap: wrap; gap: 26px;
   justify-content: center; align-items: stretch; width: 100%;
 }
+/* 环境多于 4 个：换成紧凑的小卡 + flex 换行居中（最后一行也居中，5 / 6 / 8 个都不难看），
+   避免三行大卡把舞台撑到必须滚动 */
+.tw-cardgrid.is-many {
+  gap: 12px; justify-content: center; align-items: stretch;
+}
+.tw-cardgrid.is-many .tw-choice {
+  flex: 0 1 176px; max-width: 210px; min-width: 140px;
+  min-height: 0; padding: 14px 10px 12px; border-radius: 16px;
+}
+.tw-cardgrid.is-many .tw-choice-ico {
+  width: 44px; height: 44px; margin-bottom: 10px; font-size: 19px;
+  box-shadow: 0 6px 14px rgba(91, 132, 239, .26);
+}
+.tw-cardgrid.is-many .tw-choice-name { font-size: 14px; line-height: 1.35; }
+.tw-cardgrid.is-many .tw-choice-sub { margin-top: 4px; font-size: 11.5px; line-height: 1.45; }
+.tw-cardgrid.is-many .tw-choice-check { top: 8px; right: 8px; width: 20px; height: 20px; font-size: 11px; }
 .tw-choice {
   position: relative; display: flex; flex-direction: column; align-items: center;
   gap: 0; padding: 30px 22px 26px; min-height: 236px;
@@ -463,6 +576,27 @@
   .tw-path { min-height: 0; }
 }
 
+/* 路线多于 3 条：4 列紧凑卡片，标题 / 装饰都收一级，两排卡片能装进一屏 */
+.tw-paths.is-many .tw-paths-head { margin-bottom: 8px; }
+.tw-paths.is-many .tw-paths-title { font-size: 25px; margin-bottom: 6px; }
+.tw-paths.is-many .tw-paths-lead { font-size: 13px; }
+/* 「两条虚线汇聚」只对两条路线成立，多路线时别画 */
+.tw-paths.is-many .tw-paths-art { display: none; }
+.tw-paths.is-many .tw-paths-grid {
+  grid-template-columns: repeat(auto-fit, minmax(186px, 232px));
+  gap: 14px;
+}
+.tw-paths.is-many .tw-path {
+  min-height: 0; padding: 13px 16px 12px; gap: 0; border-radius: 16px;
+}
+.tw-paths.is-many .tw-path-ico { width: 38px; height: 38px; margin-bottom: 8px; }
+.tw-paths.is-many .tw-path-ico svg { width: 20px; height: 20px; }
+.tw-paths.is-many .tw-path-name { font-size: 17px; letter-spacing: -.2px; }
+.tw-paths.is-many .tw-path-desc { margin-top: 3px; font-size: 12px; line-height: 1.45; min-height: 0; }
+.tw-paths.is-many .tw-path-pill { margin-top: 8px; padding: 3px 9px; font-size: 11.5px; }
+.tw-paths.is-many .tw-path-ribbon { top: 9px; right: 9px; padding: 2px 8px; font-size: 10.5px; }
+.tw-paths.is-many .tw-paths-hint { margin-top: 8px; font-size: 12px; }
+
 /* ---------- ② 日期：居中标题 + 一张大卡片（大号日期 / 快选胶囊 / 带日历图标的日期框） ---------- */
 .tw-body.is-center { padding: 12px 32px 6px; align-items: center; }
 .tw-slide.is-center { max-width: 900px; flex: 1; display: flex; width: 100%; margin: 0 auto; }
@@ -544,28 +678,35 @@
 .tw-dup { margin-left: 6px; font-weight: 600; color: var(--warn); }
 .tw-textarea.big { flex: 1; min-height: 104px; }
 
-/* 选项卡：切到哪个，命令行就用哪个参数名（选中态整块上色 + 下沿一条强调线） */
+/* 选项卡（页签）：只显示名称，不要整条下划线 —— 页签直接坐在输入框的上边框上 */
 .tw-tabs {
-  display: flex; flex-wrap: wrap; gap: 6px;
-  border-bottom: 1px solid var(--border); padding-bottom: 0;
+  display: flex; flex-wrap: wrap; align-items: flex-end; gap: 4px;
+  /* 压住输入框上边框 1px，选中的页签才能与输入框「连成一体」 */
+  position: relative; z-index: 1; transform: translateY(1px);
 }
 .tw-tab {
-  display: flex; flex-direction: column; align-items: flex-start; gap: 1px;
-  padding: 7px 14px 9px; margin-bottom: -1px;
-  border: 1px solid transparent; border-bottom: 2px solid transparent;
+  position: relative;
+  display: flex; align-items: center;
+  padding: 7px 16px 8px;
+  border: 1px solid transparent; border-bottom: none;
   border-radius: 10px 10px 0 0;
   background: none; font: inherit; color: var(--muted); cursor: pointer;
   transition: background .14s ease, color .14s ease, border-color .14s ease;
 }
-.tw-tab:hover { background: var(--hover); color: var(--text); }
-.tw-tab.on {
-  color: var(--text); background: color-mix(in srgb, var(--accent) 10%, transparent);
-  border-color: var(--border); border-bottom-color: var(--accent);
+/* 选中页签头顶的一道强调线：位置内缩，不会顶出圆角 */
+.tw-tab::after {
+  content: ''; position: absolute; left: 12px; right: 12px; top: 0; height: 2px;
+  border-radius: 0 0 2px 2px; background: transparent;
+  transition: background .14s ease;
 }
-.tw-tab-flag { font-family: var(--mono); font-size: 10.5px; opacity: .75; }
-.tw-tab-label { font-size: 13px; font-weight: 600; }
-/* 选项卡说明：一句话讲清这个选项卡的参数含义 */
-.tw-tabdesc { margin-top: -8px; font-size: 12px; color: var(--muted); }
+.tw-tab:hover { background: var(--hover); color: var(--text); }
+/* 选中：与卡片同底、只描左/上/右三边，底边断开（页签的通顶感） */
+.tw-tab.on {
+  color: var(--text); background: var(--card);
+  border-color: var(--border); border-bottom: none;
+}
+.tw-tab.on::after { background: var(--accent); }
+.tw-tab-label { font-size: 13px; font-weight: 600; letter-spacing: .1px; }
 /* 「选择文件」单独绑定的路径框（与输入框同一套观感，等宽字体） */
 .tw-filepath { flex: 1; min-width: 0; height: 34px; padding: 7px 11px; resize: none; }
 
@@ -663,7 +804,13 @@
 }
 .tw-dotnav.done { background: color-mix(in srgb, var(--accent) 45%, var(--bar-bg)); cursor: pointer; }
 .tw-dotnav.on { width: 22px; background: var(--accent); }
-.tw-err { justify-self: start; min-width: 0; font-size: 12px; color: var(--fail); }
+/* 页码胶囊的展开只在翻页时做（.tw-foot.is-anim）：普通重绘（勾参数 / 改日期）重放会显得很吵 */
+.tw-foot.is-anim .tw-dotnav.on { animation: tw-dot-grow .3s cubic-bezier(.16, .84, .28, 1); }
+@keyframes tw-dot-grow { from { width: 7px; } to { width: 22px; } }
+@media (prefers-reduced-motion: reduce) { .tw-foot.is-anim .tw-dotnav.on { animation: none; } }
+/* 校验提示行：始终占住一行高度 —— 否则「有提示 / 没提示」会让底栏高 11px，
+   舞台跟着变高变矮，正文就会在翻页那一刻整体上下跳一下。 */
+.tw-err { justify-self: start; min-width: 0; min-height: 18px; line-height: 1.5; font-size: 12px; color: var(--fail); }
 .tw-actions { display: flex; align-items: center; gap: 10px; justify-self: end; flex: none; }
 .tw-btn {
   height: 38px; padding: 0 20px; border-radius: 9px;
@@ -672,12 +819,6 @@
 }
 .tw-btn:hover { background: var(--hover); }
 .tw-btn:disabled { opacity: .4; cursor: not-allowed; }
-.tw-btn.primary {
-  min-width: 128px;
-  background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 700;
-  box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 32%, transparent);
-}
-.tw-btn.primary:hover:not(:disabled) { filter: brightness(.95); }
 .tw-mini {
   height: 26px; padding: 0 10px; border-radius: 6px;
   border: 1px solid var(--border); background: var(--card); color: var(--muted);
@@ -697,7 +838,9 @@
 .tw-fail-text { color: var(--muted); font-size: 13px; }
 .tw-toast {
   position: fixed; left: 50%; bottom: 42px; transform: translateX(-50%);
-  background: rgba(17, 24, 39, .92); color: #fff; font-size: 12px;
+  /* 反白提示：由主题墨色推导，深色主题下自动变成浅色胶囊 */
+  background: color-mix(in srgb, var(--text) 88%, transparent); color: var(--card);
+  font-size: 12px;
   padding: 6px 14px; border-radius: 999px; z-index: 80;
 }
 
@@ -740,15 +883,16 @@
 .tw-term-head {
   flex: none; display: flex; align-items: center; gap: 9px;
   height: 40px; padding: 0 12px;
-  background: #111c2f; border-bottom: 1px solid #1e293b;
+  background: var(--tw-term-head); border-bottom: 1px solid var(--tw-term-rule);
 }
 .tw-term-dots { display: inline-flex; gap: 5px; flex: none; }
-.tw-term-dots i { width: 8px; height: 8px; border-radius: 50%; background: #334155; }
+.tw-term-dots i { width: 8px; height: 8px; border-radius: 50%; background: var(--tw-term-rule); }
 .tw-term-dots i:nth-child(1) { background: #f87171; }
 .tw-term-dots i:nth-child(2) { background: #fbbf24; }
 .tw-term-dots i:nth-child(3) { background: #4ade80; }
 .tw-term-title {
-  font-size: 11px; letter-spacing: .5px; text-transform: uppercase; color: #8ea0bb;
+  font-size: 11px; letter-spacing: .5px; text-transform: uppercase;
+  color: rgba(255, 255, 255, .55);
 }
 .tw-term-state { font-size: 12px; font-weight: 700; }
 .tw-term-state.ok { color: #4ade80; }
@@ -791,15 +935,15 @@
 
 .tw-term-body {
   flex: 1; min-height: 0; margin: 0; overflow: auto;
-  padding: 14px 16px; background: #0b1220; color: #e5e7eb;
+  padding: 14px 16px; background: var(--tw-term-bg); color: #e5e7eb;
   font-family: var(--mono); font-size: 12.5px; line-height: 1.6;
   white-space: pre-wrap; word-break: break-word;
 }
 .tw-term-body .tw-term-cut { color: #f59e0b; }
 .tw-term-foot {
   flex: none; display: flex; align-items: center; gap: 14px;
-  padding: 8px 12px; border-top: 1px solid #1e293b;
-  font-size: 11.5px; color: #8ea0bb; background: #111c2f;
+  padding: 8px 12px; border-top: 1px solid var(--tw-term-rule);
+  font-size: 11.5px; color: rgba(255, 255, 255, .55); background: var(--tw-term-head);
 }
 .tw-term-foot .tw-mini {
   background: rgba(255, 255, 255, .08); border-color: rgba(255, 255, 255, .2); color: #e2e8f0;

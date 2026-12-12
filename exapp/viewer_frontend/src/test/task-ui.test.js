@@ -129,7 +129,7 @@ test('前端：顶栏入口按配置显隐，打开独立模块的向导', () =>
 });
 
 test('选择类步骤（环境）：与「验证路径」同一套可选卡片语言', () => {
-  assert.match(WIZARD, /class="tw-cardgrid"/, '环境选项排成居中的卡片网格');
+  assert.match(WIZARD, /class="tw-cardgrid'/, '环境选项排成居中的卡片网格');
   assert.match(WIZARD, /class="tw-choice' \+ \(on \? ' on' : ''\) \+ '"/, '选项是整块可点卡片');
   assert.match(WIZARD, /class="tw-choice-check"/, '选中卡片右上角有对勾');
   assert.match(WIZARD, /aria-pressed="' \+ \(on \? 'true' : 'false'\)/, '卡片要暴露按下状态');
@@ -158,6 +158,23 @@ test('选择类步骤（环境）：与「验证路径」同一套可选卡片�
   assert.match(WIZARD, /function envBadgeText\(label\)/, '圆标文字由 label 推导');
   assert.match(WIZARD, /class="tw-choice-ico tone-' \+ \(\(i % 3\) \+ 1\) \+ '"/, '按顺序轮换色阶');
   assert.equal(/' \+ esc\(v\.id\) \+ '<\/span>'/.test(WIZARD), false, '卡片上不渲染 id');
+
+  // 多条目自适应：类型 > 3 / 环境 > 4 时切紧凑版式，一屏能装下
+  const typeFn = WIZARD.slice(WIZARD.indexOf('function typeStepHTML()'), WIZARD.indexOf('const CALENDAR_ICON'));
+  assert.match(typeFn, /const many = list\.length > 3;/, '任务类型多于 3 个就切紧凑版式');
+  assert.match(typeFn, /<div class="tw-paths' \+ \(many \? ' is-many' : ''\) \+ '">/, '紧凑版式用 is-many 标记');
+  assert.match(typeFn, /many \? t\('taskPathLeadMany'\) : t\('taskPathLead'\)/, '多路线换成「每条路线各不相同」的副标题');
+  const envFn = WIZARD.slice(WIZARD.indexOf('function envStepHTML()'), WIZARD.indexOf('function projTabs()'));
+  assert.match(envFn, /values\.length > 4 \? ' is-many' : ''/, '环境多于 4 个就切紧凑网格');
+  // 紧凑版式的关键约束（4 列小卡 / 去掉只对两条路线成立的装饰 / 小圆标）
+  assert.match(CSS, /\.tw-paths\.is-many \.tw-paths-grid \{[\s\S]{0,140}minmax\(186px, 232px\)/, '紧凑路径网格排到 4 列');
+  assert.match(CSS, /\.tw-paths\.is-many \.tw-paths-art \{ display: none; \}/, '多路线时去掉「两条虚线汇聚」装饰');
+  assert.match(CSS, /\.tw-paths\.is-many \.tw-path \{[\s\S]{0,120}min-height: 0/, '紧凑路径卡不再撑 210px 高');
+  assert.match(CSS, /\.tw-cardgrid\.is-many \.tw-choice \{[\s\S]{0,160}flex: 0 1 176px/, '紧凑环境卡定宽换行');
+  assert.match(CSS, /\.tw-cardgrid\.is-many \.tw-choice-ico \{[\s\S]{0,90}width: 44px/, '紧凑环境卡用小圆标');
+  LANGS.forEach((lang) => {
+    assert.equal(typeof I18N[lang].taskPathLeadMany, 'string', lang + ' 缺 taskPathLeadMany');
+  });
   assert.match(WIZARD, /class="tw-choice-name">' \+ esc\(v\.label\)/, '名称来自 label');
   // 旧的分栏版式（左说明 + 右大卡片）已整体移除
   assert.equal(/tw-pick-side|tw-pick-art|tw-choices\b/.test(WIZARD), false, '向导不再用分栏版式');
@@ -203,10 +220,10 @@ test('验证项目选项卡：subprojects 决定输入框所属选项卡，切�
   assert.match(WIZARD, /const main = \{ flag: p\.flag \|\| '--projects', label: p\.label \|\| t\('taskProjectsTitle'\), desc: '' \};/, '父项 flag = 默认选项卡');
   assert.match(WIZARD, /return \[main\]\.concat\(p\.subprojects \|\| \[\]\);/, 'subprojects 追加在后面');
   assert.match(proj, /data-tw-projtab="' \+ esc\(x\.flag\) \+ '"/, '每个选项卡带自己的参数名');
-  assert.match(proj, /class="tw-tab-flag">' \+ esc\(x\.flag\)/, '选项卡上显示参数名');
+  assert.equal(/tw-tab-flag/.test(proj), false, '选项卡上不显示参数名（只在 data-tw-projtab / title 里）');
   assert.match(proj, /class="tw-tab-label">' \+ esc\(x\.label\)/, 'label 作为选项卡标题');
-  assert.match(proj, /x\.desc \? ' title="' \+ esc\(x\.desc\)/, 'desc 作为说明');
-  assert.match(proj, /class="tw-tabdesc">' \+ esc\(active\.desc\)/, '当前选项卡的说明显示在输入框下方');
+  assert.match(proj, /x\.desc \? ' title="' \+ esc\(x\.desc\)/, 'desc 只作为悬停提示');
+  assert.equal(/tw-tabdesc/.test(proj), false, '选项卡说明不再显示在输入框下方');
   assert.match(proj, /tabs\.length > 1 \?/, '只有一个选项卡时不画切换条');
   // 切选项卡：内容各存一份，不串味
   assert.match(WIZARD, /if \(btn\.hasAttribute\('data-tw-projtab'\)\) \{[\s\S]{0,260}st\.projTab = flag;[\s\S]{0,120}st\.projectsText = projText\(\);[\s\S]{0,60}render\(\);/, '切换选项卡');
@@ -225,12 +242,13 @@ test('验证项目选项卡：subprojects 决定输入框所属选项卡，切�
   assert.match(WIZARD, /st\.filePath = file\.name;/, '选文件后先把文件名填进路径框');
   // CSS
   assert.match(CSS, /\.tw-tabs \{[\s\S]{0,160}display: flex/, '选项卡一行排布');
-  assert.match(CSS, /\.tw-tab\.on \{[\s\S]{0,200}border-bottom-color: var\(--accent\)/, '选中态有强调线');
+  assert.equal(/\.tw-tabs \{[\s\S]{0,160}border-bottom/.test(CSS), false, '选项卡条不再画一整条下划线');
+  assert.match(CSS, /\.tw-tab\.on \{[\s\S]{0,200}border-bottom: none/, '选中态底边断开，页签贴住输入框上边框');
   assert.match(CSS, /\.tw-filepath \{[\s\S]{0,120}flex: 1/, '路径框与按钮同一行');
   LANGS.forEach((lang) => {
     const s = I18N[lang].taskProjectsFilePathPh;
     assert.equal(typeof s, 'string', lang + ' 缺 taskProjectsFilePathPh');
-    assert.match(s, /\{flag\}/, lang + ' 的占位符要带参数名');
+    assert.ok(s.length > 0, lang + ' 的路径框占位符不能为空');
   });
 });
 
@@ -337,18 +355,24 @@ test('命令预览：只拼「已经走到」的步骤（第 2 步不出现 --en
   assert.match(SERVER, /if \(plan\.problems\.length\) complete = false;/, '没走到的步骤也算待补全（否则下载报告第 2 步会误显示成完整命令）');
 });
 
-test('结果页操作：再执行一次 / 新报告验证 都在左栏，刷新数据只留终端底栏', () => {
+test('结果页操作：再执行一次 / 新报告验证 都在左栏，「重新扫描批次」只留终端底栏', () => {
   const side = WIZARD.slice(WIZARD.indexOf('function sideHTML()'), WIZARD.indexOf('function renderTerm()'));
   assert.match(side, /data-tw-copyterm/, '复制输出');
+  assert.match(side, /data-tw-copyterm>' \+ esc\(t\('taskCopyOutput'\)\)/, '复制输出用独立文案（命令条那颗才是「复制」）');
   assert.match(side, /data-tw-dl/, '下载输出');
   const dlAt = side.indexOf('data-tw-dl');
   const againAt = side.indexOf('data-tw-newrun');
   assert.ok(againAt > dlAt && dlAt !== -1, '【再执行一次】排在【下载输出】后面');
   assert.match(side, /class="tw-side-btn is-primary" data-tw-newrun/, '【再执行一次】有专属色');
   assert.match(side, /class="tw-side-btn is-accent" data-tw-restart/, '【新报告验证】也有自己的色（浅色强调色）');
-  // 「刷新数据」原来在左栏与终端底栏各一份，现在只留终端底栏那份
-  assert.equal(/data-tw-refresh/.test(side), false, '左栏不再重复「刷新数据」');
-  assert.match(WIZARD, /function termFootHTML\(\)[\s\S]{0,900}data-tw-refresh/, '终端底栏保留刷新数据');
+  // 「重新扫描批次」只在终端底栏（左栏不再重复），且只对 rescanAfterRun 的类型显示
+  assert.equal(/data-tw-refresh/.test(side), false, '左栏不再重复「重新扫描批次」');
+  assert.match(WIZARD, /function wantsRefresh\(\) \{[\s\S]{0,200}ty\.rescanAfterRun === true/, '按钮由 taskTypes[].rescanAfterRun 控制');
+  assert.match(WIZARD, /function termFootHTML\(\)[\s\S]{0,900}wantsRefresh\(\) \? '<button type="button" class="tw-mini" data-tw-refresh>/, '终端底栏按类型给「重新扫描批次」');
+  // 默认配置：验证类打开、下载类不打开（下载只是拿文件，不会产生新批次目录）
+  const byId = (id) => TASK_CFG.taskTypes.find((x) => x.id === id) || {};
+  assert.equal(byId('validate').rescanAfterRun, true, '验证类默认打开');
+  assert.equal(byId('download').rescanAfterRun, undefined, '下载类不写这个字段');
   // 底部动作区在结果视图里收起（按钮全在左栏）
   assert.match(WIZARD, /footEl\.innerHTML = '';\s*\n\s*footEl\.hidden = true;/, '结果视图隐藏底部动作区');
   assert.match(CSS, /\.tw-foot\[hidden\] \{ display: none; \}/, 'hidden 要能盖掉 .tw-foot 的 display:flex');
@@ -382,9 +406,9 @@ test('关窗：只认右上角的 ✕（点遮罩 / ESC / 底部按钮都不关�
 
 test('第一步「验证路径」：居中大标题 + 两张大卡片（图标 / 名称 / 说明 / 量级胶囊 / 推荐角标）', () => {
   assert.match(WIZARD, /function typeStepHTML\(\)/, '第一步有专属渲染函数');
-  assert.match(WIZARD, /class="tw-paths"/, '整页容器');
+  assert.match(WIZARD, /class="tw-paths'/, '整页容器');
   assert.match(WIZARD, /class="tw-paths-title">' \+ esc\(t\('taskPathTitle'\)\)/, '居中大标题走 i18n');
-  assert.match(WIZARD, /class="tw-paths-lead">' \+ esc\(t\('taskPathLead'\)\)/, '标题下方一句话说明');
+  assert.match(WIZARD, /class="tw-paths-lead">' \+ esc\(many \? t\('taskPathLeadMany'\) : t\('taskPathLead'\)\)/, '标题下方一句话说明（路线多于两条时换文案）');
   assert.match(WIZARD, /class="tw-paths-art"[\s\S]{0,160}class="is-a"[\s\S]{0,120}class="is-b"/, '背景两条装饰虚线（左右各一条）');
   assert.match(WIZARD, /class="tw-path' \+ \(on \? ' on' : ''\) \+ \(rec \? ' is-rec' : ''\)/, '卡片：选中态 + 推荐态');
   assert.match(WIZARD, /data-tw-type="' \+ esc\(ty\.id\)/, '卡片仍带 data-tw-type（点击接线不变）');
@@ -430,8 +454,9 @@ test('向导外壳：顶栏只留标题 + 关闭，第一步不提供导航键�
   assert.match(WIZARD, /navPrevEl\.hidden = st\.step === 0 \|\| st\.busy;/, '第一步隐藏「‹」');
   assert.match(WIZARD, /navNextEl\.hidden = st\.step === 0;/, '第一步隐藏「›」（必须点卡片才能前进）');
   assert.match(CSS, /\.tw-nav\[hidden\] \{ display: none; \}/, 'hidden 要真的盖掉 .tw-nav 的 display:flex');
-  // 渲染完就同步箭头状态（第一步没有预览请求，不在这里同步会停留在上一页的状态）
-  assert.match(WIZARD, /footEl\.innerHTML = footHTML\(\);[\s\S]{0,260}syncFoot\(\);[\s\S]{0,80}requestPreview\(\);/, 'render() 末尾要调用 syncFoot()');
+  // 渲染完就同步箭头状态（第一步没有预览请求，不在这里同步会停留在上一页的状态），
+  // 预览用 0 延迟立刻拉：翻页/点选不该再等 200ms 的防抖窗口
+  assert.match(WIZARD, /footEl\.innerHTML = footHTML\(\);[\s\S]{0,260}syncFoot\(\);[\s\S]{0,80}requestPreview\(0\);/, 'render() 末尾要调用 syncFoot() 并立刻拉预览');
   // 未选路线时 validateStep('type') 不通过（前进按钮因此不可用），选中卡片直接进下一步
   assert.match(WIZARD, /if \(id === 'type'\) \{\s*if \(!st\.typeId\) return \{ ok: false, msg: '' \};/, '未选路线 → 校验不通过');
   assert.match(WIZARD, /if \(btn\.hasAttribute\('data-tw-type'\)\) \{[\s\S]{0,420}st\.step = 1;/, '选中卡片直接进入下一步');
@@ -451,6 +476,11 @@ test('第二步「日期」：居中标题 + 大卡片（大号日期 / 快选�
   assert.match(html, /class="tw-datefield-in" id="twDate"/, '取值仍是原生 date 输入（保留 id 供事件绑定）');
   assert.match(html, /class="tw-datefield-ico" data-tw-datepick/, '右侧日历按钮');
   assert.match(WIZARD, /if \(btn\.hasAttribute\('data-tw-datepick'\)\) \{[\s\S]{0,220}showPicker/, '点日历按钮打开原生选择器（不支持则聚焦）');
+  // 日期步也是「选完就前进」：快捷按钮 / 日历选择 / 输入完成（↲ 或失焦）三种都算
+  assert.match(WIZARD, /function advanceFromDate\(\)/, '日期确定后自动滑到下一步');
+  assert.match(WIZARD, /st\.date = shiftYmd\(btn\.getAttribute\('data-tw-quickdate'\)\);[\s\S]{0,160}advanceFromDate\(\)/, '点「昨天 / 今天 / 前天」即前进');
+  assert.match(WIZARD, /if \(el\.id === 'twDate'\) \{[\s\S]{0,200}advanceFromDate\(\)/, '选择 / 输入日期（change）后前进');
+  assert.match(WIZARD, /if \(!validateStep\('date'\)\.ok\) return false;/, '日期不合法（如清空）时留在本页');
   // 版式：日期步走居中版式（不再用左说明 + 右卡片）
   assert.match(WIZARD, /const inner = paths \? typeStepHTML\(\) : centerSlideHTML\(id, stepBodyHTML\(\)\);/, '除第一步外都走居中卡片版式');
   assert.match(WIZARD, /class="tw-center-title">' \+ esc\(meta\.title\)/, '居中大标题');
@@ -516,7 +546,10 @@ test('向导：七步齐全、锁定整窗、终端走 SSE + ANSI 流式渲染',
   assert.match(CSS, /\.tw-nav \{[\s\S]{0,220}border-radius: 50%/, '箭头是圆形浮层');
   assert.match(WIZARD, /function renderPreviewBar\(\)/, '从第 2 步起常驻命令预览');
   assert.match(WIZARD, /if \(!st\.typeId \|\| stepId\(\) === 'type'\)/, '第 1 步不显示预览');
-  assert.match(CSS, /\.tw-previewbar \{[\s\S]{0,420}background: #0f172a/, '预览条是深色代码条');
+  assert.match(CSS, /\.tw-previewbar \{[\s\S]{0,420}background: var\(--tw-code-bg\)/, '预览条底色走主题派生变量（不写死深海军蓝）');
+  assert.match(CSS, /--tw-code-bg: color-mix\(in srgb, var\(--accent\) 5%, var\(--surface-2\)\)/, '浅色主题：一层很淡的强调色浅底');
+  assert.match(CSS, /body\.theme-dark \.tw-backdrop[\s\S]{0,900}--tw-code-bg: var\(--surface-2\)/, '深色主题：命令条用更暗一级的 --surface-2（凹陷代码条，与输入框同层）');
+  assert.equal(/#0f172a|#0b1220|#111c2f/.test(CSS), false, '向导样式里不应再有写死的深蓝底色（全部走主题变量）');
   // 结果视图：两栏 + 分隔条 + 80vw 封顶
   assert.match(CSS, /\.tw-drawer\.is-term \{[\s\S]{0,200}width: min\(80vw, calc\(var\(--tw-side-w, 300px\) \+ var\(--tw-term-w, 760px\)\)\)/, '窗口宽度 = 侧栏 + 终端列，并封顶 80vw');
   assert.match(WIZARD, /st\.termW = Math\.max\(TERM_MIN, Math\.min\(max, Math\.round\(splitBase \+ \(ev\.clientX - splitFrom\)\)\)\)/, '拖动分隔条改的是终端列宽');
@@ -536,13 +569,12 @@ test('向导：七步齐全、锁定整窗、终端走 SSE + ANSI 流式渲染',
   // 终端视图不能带着向导的页面类（.tw-body.is-center 会把两栏居中缩窄）
   assert.match(WIZARD, /bodyEl\.classList\.remove\('is-paths', 'is-center'\);/, '进入终端视图前清掉向导版式类');
   assert.match(CSS, /\.tw-kv-row \{[\s\S]{0,200}border-bottom: 1px solid var\(--border\)/, '参数行之间有细线分隔');
-  assert.match(CSS, /\.tw-term-card \{[\s\S]{0,200}border-radius: 12px/, '终端卡片圆角');
-  assert.match(CSS, /\.tw-run-main \{ flex: 1; min-width: 0; display: flex; padding: 14px; \}/, '终端卡片四周留白');
-  assert.match(CSS, /\.tw-term-head \{[\s\S]{0,160}background: #111c2f/, '终端顶栏是深色（与输出区同一张卡）');
+  assert.match(CSS, /\.tw-term-card \{[\s\S]{0,200}border-radius: 12px/, '终端卡片圆角');  assert.match(CSS, /\.tw-run-main \{ flex: 1; min-width: 0; display: flex; padding: 14px; \}/, '终端卡片四周留白');
+  assert.match(CSS, /\.tw-term-head \{[\s\S]{0,160}background: var\(--tw-term-head\)/, '终端顶栏用主题推导色板（与输出区同一张卡）');
   assert.match(CSS, /\.tw-slide\[data-anim="next"\] \{ animation: tw-page-next/, '前进时横向切入');
   assert.match(CSS, /\.tw-slide\[data-anim="prev"\] \{ animation: tw-page-prev/, '后退时反向切入');
   assert.match(CSS, /\.tw-drawer\.is-term \{[\s\S]{0,160}height: 100%/, '执行时画布放大给终端');
-  assert.match(CSS, /\.tw-term-body \{[\s\S]{0,200}background: #0b1220/, '终端底色');
+  assert.match(CSS, /\.tw-term-body \{[\s\S]{0,200}background: var\(--tw-term-bg\)/, '终端底色来自主题色板');
   // 大标题 + 一句话说明：一屏只讲一件事
   assert.match(CSS, /\.tw-center-title \{[\s\S]{0,160}font-size: 34px/, '页面大标题');
   assert.match(WIZARD, /class="tw-center-title"/, '渲染时要输出大标题');

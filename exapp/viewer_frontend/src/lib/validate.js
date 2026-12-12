@@ -25,7 +25,7 @@ export function configCompatibleApiVersions() {
       if (raw.charCodeAt(0) === 0xFEFF) raw = raw.slice(1);   // 容忍 UTF-8 BOM
       const cfg = JSON.parse(raw) || {};
       if (cfg.compatibleApiVersions !== undefined && !Array.isArray(cfg.compatibleApiVersions)) {
-        console.warn('[validate] config.compatibleApiVersions 应为整数数组，已回退默认值');
+        console.warn('[validate] config.compatibleApiVersions should be an array of integers; falling back to defaults');
       } else {
         CONFIG_VERSIONS = normalizeCompatibleApiVersions(cfg.compatibleApiVersions);
       }

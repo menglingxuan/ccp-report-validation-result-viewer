@@ -189,7 +189,7 @@ function sheetXml(rows) {
  */
 export function xlsxBuffer(sheets) {
   const list = (sheets || []).filter(function (s) { return s && Array.isArray(s.rows); });
-  if (!list.length) throw new Error('xlsx: 至少需要一个 sheet');
+  if (!list.length) throw new Error('xlsx: at least one sheet is required');
   const used = new Set();
   const named = list.map(function (s) { return { name: sheetName(s.name, used), rows: s.rows }; });
   const files = [];

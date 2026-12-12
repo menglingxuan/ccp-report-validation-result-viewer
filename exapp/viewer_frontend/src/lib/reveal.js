@@ -110,7 +110,7 @@ export async function openInFileManager(dir, opts) {
       lastErr = e;
     }
   }
-  throw lastErr || new Error('没有可用的文件管理器');
+  throw lastErr || new Error('no file manager available');
 }
 
 // 启动一个 detached 子进程，触发 `spawn` 即 resolve，`error` 时 reject。

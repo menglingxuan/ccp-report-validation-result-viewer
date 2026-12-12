@@ -33,7 +33,7 @@ import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { loadConfig, resolveConfigFile, readConfigJson, SRC_ROOT } from './lib/config.js';
+import { loadConfig, resolveConfigFile, readConfigJson, SRC_ROOT, resolveTaskConfigFile, profileOfConfigFile } from './lib/config.js';
 import { scan, sanitizeTags, MAX_BATCH_NAME_LEN, MAX_BATCH_DESC_LEN } from './lib/scanner.js';
 import { stringifyJSON } from './lib/json-write.js';
 import { reconcileFavoriteTree, FAV_ARCHIVE_PKG } from './lib/favorites.js';
@@ -46,13 +46,20 @@ import { normalizeTaskConfig, sanitizeTaskConfig, TaskRunner, buildTaskArgv, quo
 import { openInFileManager, isNonInteractiveSession } from './lib/reveal.js';
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
-// 读取 CLI 参数（--flag value 形式）。
+// 读取 CLI 参数（支持 `--flag value` 与 `--flag=value` 两种写法）。
 //   --config/--profile 切换配置文件；--port/--host 覆盖监听地址；
-//   --tenant[=xxx] 开启租户模式；--data-root 指定数据根目录。
+//   --tenant[=xxx] 开启租户模式；--data-root 指定数据根目录；
+//   --task-config=xxx 指定验证任务配置（xxx = 配置名 → task-config-xxx.json，或直接给路径）。
 function cliValue(...names) {
   for (const n of names) {
+    const eq = n + '=';
+    for (let i = 0; i < process.argv.length; i += 1) {
+      const a = process.argv[i];
+      if (a.indexOf(eq) === 0) return a.slice(eq.length);
+    }
     const i = process.argv.indexOf(n);
-    if (i !== -1 && process.argv[i + 1]) return process.argv[i + 1];
+    const next = i === -1 ? undefined : process.argv[i + 1];
+    if (next && next.indexOf('--') !== 0) return next;
   }
   return undefined;
 }
@@ -82,13 +89,13 @@ const PUBLIC_CONFIG = (function () {
     return readConfigJson(ACTIVE_CONFIG_FILE);
   } catch (e) {
     const msg = e && e.message ? e.message : String(e);
-    console.error('[report-viewer] 配置文件读取失败，/config.json 将下发服务端当前生效配置：'
-      + ACTIVE_CONFIG_FILE + ' → ' + msg);
+    console.error('[report-viewer] Failed to read config file; /config.json will serve the effective server config: '
+      + ACTIVE_CONFIG_FILE + ' -> ' + msg);
     return null;
   }
 })();
 if (CFG.configFileError) {
-  console.error('[report-viewer] 配置文件解析失败，服务端已回退默认值：' + ACTIVE_CONFIG_FILE + ' → ' + CFG.configFileError);
+  console.error('[report-viewer] Failed to parse config file, server fell back to defaults: ' + ACTIVE_CONFIG_FILE + ' -> ' + CFG.configFileError);
 }
 
 // 回退用的「安全配置」：只取浏览器真正需要的字段，不泄露 srcRoot / 数据根等服务器路径。
@@ -125,35 +132,54 @@ const REVEAL_ENABLED = (function () {
 /* ---------- 验证任务（Validation Task）：独立模块 + 独立配置文件 ----------
  * 与 config.json 完全解耦：CLI 命令 / 工作目录 / 环境变量都只活在这个文件里，
  * 下发给浏览器的只有「选项、标签、限制」这些不敏感信息（见 sanitizeTaskConfig）。
- * 路径优先级：
- *   ① --task-config / REPORT_VIEWER_TASK_CONFIG（显式指定，最高）
- *   ② task-config-<profile>.json（profile = REPORT_VIEWER_CONFIG，如 prod → task-config-prod.json）
+ * 路径优先级（完整规则见 lib/config.js 的 resolveTaskConfigFile）：
+ *   ① --task-config=xxx / REPORT_VIEWER_TASK_CONFIG：
+ *        xxx 是路径（含 / \ 或以 .json 结尾）→ 直接用；否则当配置名 → task-config-xxx.json
+ *   ② task-config-<config>.json：<config> 取自**当前生效的配置文件**
+ *        （config-uat.json → task-config-uat.json；--config/--profile 与 REPORT_VIEWER_CONFIG 都算）
  *   ③ task-config-<runType>.json（runType 来自当前生效的 config-*.json）
- *   ④ 都没有 → task-config.json（dev / test 等非 prod 环境共享这一份）
+ *   ④ 都没有 → task-config.json（dev / test 等没有同名配置时共用的默认）
+ *
+ * 显式指定但文件不存在（或解析失败）：**报错并阻止启动**（退出码 1）——
+ *   指定了配置却跑出一份别的配置最容易让人误判，宁可不启动。
+ * 未显式指定、默认 task-config.json 也不存在：告警并把向导置为禁用（服务照常启动）。
  */
-const TASK_CONFIG_FILE = (function () {
-  const custom = cliValue('--task-config') || String(process.env.REPORT_VIEWER_TASK_CONFIG || '').trim();
-  if (custom) return path.resolve(custom);
-  const profile = String(process.env.REPORT_VIEWER_CONFIG || '').trim().toLowerCase();
-  const runType = String(CFG.runType || '').trim().toLowerCase();
-  const names = [];
-  if (profile) names.push('task-config-' + profile + '.json');
-  if (runType && runType !== profile) names.push('task-config-' + runType + '.json');
-  for (let i = 0; i < names.length; i += 1) {
-    const candidate = path.join(SRC_ROOT, names[i]);
-    if (fs.existsSync(candidate)) return candidate;
-  }
-  return path.join(SRC_ROOT, 'task-config.json');
-})();
+const TASK_CONFIG_EXPLICIT = String(cliValue('--task-config') || process.env.REPORT_VIEWER_TASK_CONFIG || '').trim();
+const TASK_CONFIG_FILE = resolveTaskConfigFile({
+  srcRoot: SRC_ROOT,
+  explicit: TASK_CONFIG_EXPLICIT,
+  // 优先用「生效配置文件」反推的同名 profile（config-uat.json → uat），其次环境变量里写的 profile
+  profile: profileOfConfigFile(ACTIVE_CONFIG_FILE) || process.env.REPORT_VIEWER_CONFIG,
+  runType: CFG.runType,
+});
+// 显式指定的配置出问题：打错误并终止进程（在监听端口之前）
+function failTaskConfig(reason) {
+  console.error('[report-viewer] ' + reason);
+  console.error('[report-viewer] The task config was given explicitly via --task-config / REPORT_VIEWER_TASK_CONFIG, '
+    + 'so the server refuses to start. Check the value or the file (a plain name maps to task-config-<name>.json).');
+  process.exit(1);
+}
 const TASK_CFG = (function () {
   try {
     if (!fs.existsSync(TASK_CONFIG_FILE)) {
-      console.warn('[report-viewer] 未找到验证任务配置，向导将保持禁用：' + TASK_CONFIG_FILE);
+      if (TASK_CONFIG_EXPLICIT) {
+        failTaskConfig('Task config not found: ' + TASK_CONFIG_FILE
+          + ' (from --task-config / REPORT_VIEWER_TASK_CONFIG)');
+        return normalizeTaskConfig({ enabled: false });   // 仅为可达性（failTaskConfig 已退出）
+      }
+      // 未显式指定：默认配置缺失 → 向导禁用，服务其它功能照常
+      console.warn('[report-viewer] Task config not found, validation wizard stays disabled: ' + TASK_CONFIG_FILE);
       return normalizeTaskConfig({ enabled: false });
     }
     return normalizeTaskConfig(JSON.parse(fs.readFileSync(TASK_CONFIG_FILE, 'utf8')));
   } catch (e) {
-    console.error('[report-viewer] 验证任务配置读取失败（向导将保持禁用）：' + TASK_CONFIG_FILE + ' → ' + (e && e.message ? e.message : e));
+    const msg = 'Failed to read task config: ' + TASK_CONFIG_FILE + ' -> ' + (e && e.message ? e.message : e);
+    // 显式指定的配置解析不了也是配置错误：同样阻止启动
+    if (TASK_CONFIG_EXPLICIT) {
+      failTaskConfig(msg);
+      return normalizeTaskConfig({ enabled: false });
+    }
+    console.error('[report-viewer] ' + msg + ' (validation wizard stays disabled)');
     return normalizeTaskConfig({ enabled: false });
   }
 })();
@@ -410,11 +436,11 @@ function reconcileFavoritesFile(reason) {
     if (!res.added.length) return res;
     writeJsonAtomic(FAVORITES_FILE, res.tree);
     const head = res.added.slice(0, 5).join(', ') + (res.added.length > 5 ? ' …' : '');
-    console.log('[report-viewer] 收藏自愈（' + reason + '）：' + res.added.length +
-      ' 个批次只有 meta 收藏标记、收藏夹里没有，已补进收藏包 "' + FAV_ARCHIVE_PKG + '"：' + head);
+    console.log('[report-viewer] Favorites self-heal (' + reason + '): ' + res.added.length
+      + ' batch(es) had a favorite flag in meta but were missing from favorites, added to "' + FAV_ARCHIVE_PKG + '": ' + head);
     return res;
   } catch (e) {
-    console.warn('[report-viewer] 收藏自愈失败：' + (e && e.message ? e.message : e));
+    console.warn('[report-viewer] Favorites self-heal failed: ' + (e && e.message ? e.message : e));
     return { tree: null, added: [] };
   }
 }
@@ -532,7 +558,7 @@ async function rescanIndex() {
     reconcileFavoritesFile('meta write-back');
     return true;
   } catch (e) {
-    console.warn('[report-viewer] 元数据写回后索引重建失败：' + (e && e.message ? e.message : e));
+    console.warn('[report-viewer] Index rebuild failed after metadata write-back: ' + (e && e.message ? e.message : e));
     return false;
   }
 }
@@ -671,7 +697,7 @@ function handleReveal(req, res) {
       openInFileManager(real).then(function (launcher) {
         json(res, 200, { ok: true, path: real.split(path.sep).join('/'), launcher: launcher, session: session, remote: remote });
       }).catch(function (e) {
-        console.warn('[report-viewer] 打开目录失败：' + (e && e.message ? e.message : e));
+        console.warn('[report-viewer] Failed to reveal path: ' + (e && e.message ? e.message : e));
         json(res, 500, { ok: false, session: session, remote: remote, error: (e && e.message) ? e.message : String(e) });
       });
     } catch (e) {
@@ -877,7 +903,7 @@ function handleExportPost(req, res) {
       });
       json(res, 200, { ok: true, dir: out.dir.split(path.sep).join('/'), baseDir: dir.split(path.sep).join('/'), files: out.files });
     } catch (e) {
-      console.warn('[report-viewer] 导出失败：' + (e && e.message ? e.message : e));
+      console.warn('[report-viewer] Export failed: ' + (e && e.message ? e.message : e));
       json(res, 500, { ok: false, error: (e && e.message) ? e.message : String(e) });
     }
   });
@@ -981,7 +1007,7 @@ function handleTaskPost(req, res, isRun) {
       json(res, (e && e.code) === 'busy' ? 409 : 400, { ok: false, error: (e && e.message) || String(e), code: (e && e.code) || 'invalid' });
       return;
     }
-    console.log('[report-viewer] 验证任务已启动：' + task.id + ' → ' + task.display);
+    console.log('[report-viewer] Validation task started: ' + task.id + ' -> ' + task.display);
     json(res, 200, { ok: true, id: task.id, display: task.display, argv: task.argv, alias: plan.alias || '', warnings: plan.warnings });
   });
 }
