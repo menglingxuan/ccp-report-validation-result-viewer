@@ -1,0 +1,196 @@
+{
+  "enabled": true,
+  "cli": {
+    "command": [
+      "java",
+      "-jar",
+      "lib/validation-cli.jar"
+    ],
+    "alias": "run-report",
+    "script": "",
+    "launcher": "auto",
+    "bashPath": "",
+    "cwd": "",
+    "shell": false,
+    "timeoutMs": 0,
+    "env": {}
+  },
+  "taskTypes": [
+    {
+      "id": "download",
+      "label": "i18n:taskCfgTypeDownload",
+      "desc": "i18n:taskCfgTypeDownloadDesc",
+      "recommended": false,
+      "subcommand": [
+        "download"
+      ],
+      "steps": [
+        "type",
+        "date",
+        "env",
+        "warnings"
+      ],
+      "warnings": [
+        {
+          "id": "downloadOverwrite",
+          "level": "warn",
+          "text": "i18n:taskCfgWarnOverwrite"
+        }
+      ],
+      "cli": {}
+    },
+    {
+      "id": "validate",
+      "label": "i18n:taskCfgTypeValidate",
+      "desc": "i18n:taskCfgTypeValidateDesc",
+      "recommended": true,
+      "subcommand": [
+        "validate"
+      ],
+      "steps": [
+        "type",
+        "date",
+        "env",
+        "projects",
+        "options",
+        "meta",
+        "warnings"
+      ],
+      "warnings": [
+        {
+          "id": "validateScope",
+          "level": "warn",
+          "text": "i18n:taskCfgWarnScope"
+        }
+      ],
+      "extraOptions": [
+        {
+          "id": "strict",
+          "label": "i18n:taskCfgOptStrict",
+          "type": "bool",
+          "flag": "--strict"
+        }
+      ],
+      "cli": {
+        "alias": "run-validate",
+        "timeoutMs": 3600000,
+        "env": {
+          "TZ": "Asia/Shanghai"
+        }
+      }
+    }
+  ],
+  "steps": {
+    "date": {
+      "flag": "--date",
+      "joining": "=",
+      "defaultOffsetDays": -1
+    },
+    "env": {
+      "flag": "--env",
+      "joining": "=",
+      "required": true,
+      "default": "",
+      "values": [
+        {
+          "id": "A",
+          "label": "i18n:taskCfgEnvA",
+          "desc": "i18n:taskCfgEnvADesc"
+        },
+        {
+          "id": "B",
+          "label": "i18n:taskCfgEnvB",
+          "desc": "i18n:taskCfgEnvBDesc"
+        },
+        {
+          "id": "C",
+          "label": "i18n:taskCfgEnvC",
+          "desc": "i18n:taskCfgEnvCDesc"
+        }
+      ]
+    },
+    "projects": {
+      "flag": "--projects",
+      "joining": "=",
+      "separator": ",",
+      "required": true,
+      "maxItems": 2000,
+      "label": "i18n:taskCfgProjectsLabel",
+      "subprojects": [
+        {
+          "flag": "--subprojects",
+          "label": "i18n:taskCfgSubprojectsLabel",
+          "desc": "i18n:taskCfgSubprojectsDesc"
+        }
+      ],
+      "file": {
+        "flag": "--projects-file",
+        "pathStyle": "linux",
+        "pathMode": "absolute"
+      }
+    },
+    "meta": {
+      "name": {
+        "flag": "--task-name",
+        "joining": "=",
+        "maxLength": 120
+      },
+      "desc": {
+        "flag": "--task-desc",
+        "joining": "=",
+        "maxLength": 4000
+      },
+      "tags": {
+        "flag": "--tags",
+        "joining": "=",
+        "separator": ",",
+        "maxLength": 200
+      }
+    }
+  },
+  "extraOptions": [
+    {
+      "id": "force",
+      "label": "i18n:taskCfgOptForce",
+      "type": "bool",
+      "flag": "--force"
+    },
+    {
+      "id": "trace",
+      "label": "i18n:taskCfgOptTrace",
+      "type": "bool",
+      "flag": "--log-level",
+      "args": [
+        "trace"
+      ],
+      "joining": ""
+    },
+    {
+      "id": "platforms",
+      "label": "i18n:taskCfgOptPlatforms",
+      "type": "list",
+      "flag": "--platforms",
+      "args": [
+        "OTC",
+        "HKTR",
+        "CFTC"
+      ],
+      "separator": ","
+    },
+    {
+      "id": "ignoreFile",
+      "label": "i18n:taskCfgOptIgnoreFile",
+      "type": "file",
+      "flag": "--ignore-file",
+      "pathStyle": "linux",
+      "pathMode": "absolute"
+    }
+  ],
+  "warnings": [
+    {
+      "id": "longRun",
+      "level": "info",
+      "text": "i18n:taskCfgWarnLongRun"
+    }
+  ]
+}

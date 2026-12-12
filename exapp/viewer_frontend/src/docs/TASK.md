@@ -11,7 +11,8 @@ English **New Validation**；HTML 里的英文只是 JS 未执行前的兜底。
 显隐要同时满足两个条件：
 
 1. `config.json` 的 `features.taskWizard`（`config.json` / dev / test 默认 `true`，**prod 默认 `false`：目前不对 prod 开放**）；
-2. `task-config.json` 的 `enabled` 为真且 `cli.command` 已配置（否则按钮不出现，不会露一个空跑向导）。
+2. `task-config.json`（prod 为 `task-config-prod.json`，见下文）的 `enabled` 为真且 `cli.command` 已配置
+   （否则按钮不出现，不会露一个空跑向导）。
 
 交互形态：
 
@@ -19,12 +20,14 @@ English **New Validation**；HTML 里的英文只是 JS 未执行前的兜底。
 - **版式只有两种**（第 1 步以外全部统一，见 `centerSlideHTML`）：
   - 第 1 步「验证路径」：居中大标题 + 一排可选路线卡（圆形图标 / 名称 / 一句话 / 量级胶囊 / 推荐角标）；
   - 其余步骤：居中大标题 + 一句话 + **一张卡片**，卡片里按步骤类型分别是
-    「可选卡」（环境：圆形字标 + 名称 + 副标题，选中 = 强调色描边 + 右上角对勾；**默认不选**）、
+    「可选卡」（环境：渐变圆标 + 名称 + 副标题，整卡居中，选中 = 强调色描边 + 淡底 + 右上角对勾；**默认不选**）、
     「大号数字 + 输入区」（验证项目：id 计数实时刷新 + textarea + 选择文件行）、
     「复选行」（额外参数：勾选框 + 名称 + 绑定的命令行参数，行间细线）、
     「堆叠字段」（任务信息：小标签在上、控件在下）、
     「提醒清单 + 确认行」（执行前提醒）；
-  环境卡片的副标题来自 `steps.env.values[].desc`（如「生产环境」）；
+  环境卡片的文字只有 **label + desc**（副标题来自 `steps.env.values[].desc`，如「生产环境」）；
+  圆标里的字母取自 **label 的最后一段**（「环境 A」→「A」），并按顺序轮换三档蓝/紫渐变（`tone-1/2/3`）；
+  `id`（A / B / C）只是传给命令行的取值，**不作为界面文案**（点选状态靠描边 / 淡底 / 右上角对勾表示）；
 - 底部圆点导航（当前页拉长成胶囊，已完成的圆点可点回退）+ 画布左右圆形箭头翻页，顶部不再放进度条；
 - 第 2 步起底部常驻命令预览条，跟随所选内容实时刷新（参数不齐显示「待补全」）；
 - 翻页动画：前进从右侧切入、后退从左侧切入（`prefers-reduced-motion` 下自动关闭）；
@@ -37,7 +40,9 @@ English **New Validation**；HTML 里的英文只是 JS 未执行前的兜底。
 
 | 组成 | 文件 | 说明 |
 |------|------|------|
-| 配置 | `task-config.json` | 独立配置文件（CLI 命令、步骤↔参数绑定、候选参数、提醒） |
+| 配置 | `task-config.json` | 开发 / 测试共用（CLI 命令、步骤↔参数绑定、候选参数、提醒） |
+| 配置（prod） | `task-config-prod.json` | **仅 prod 生效**：显式指定 > `task-config-<profile>.json` > `task-config-<runType>.json` > `task-config.json` |
+| 文案 | `public/task-i18n.json` | 向导 / 顶栏入口 / 配置文字字段的多语言文案（三语齐平） |
 | 服务端 | `lib/task-runner.js` | 配置规范化、项目 id 解析、命令行拼接、子进程执行 |
 | 接口 | `server.js` → `/api/task/*` | 配置 / 预览 / 执行 / SSE 流 / 取消 / 下载输出 |
 | 前端 | `public/task-wizard.js` | 向导（步骤、校验、命令预览、终端面板） |
@@ -45,6 +50,51 @@ English **New Validation**；HTML 里的英文只是 JS 未执行前的兜底。
 | ANSI | `public/ansi.js` | SGR 解析 + 流式渲染（`\r` 行内覆盖、颜色、属性） |
 | 演示 CLI | `tools/DemoTaskCli.java` | 默认（`java tools/DemoTaskCli.java …`，JDK 11+ 单文件直接跑）；接真实 CLI 后可可删 |
 | 演示 CLI（备选） | `tools/demo-task-cli.mjs` | 不想装 JDK 时用：把 `cli.command` 改成 `["node","tools/demo-task-cli.mjs"]` |
+
+### 配置文件怎么选（dev / test / prod）
+
+```
+--task-config <path>        ┐
+REPORT_VIEWER_TASK_CONFIG   ┘ 显式指定，直接用
+        ↓ 否则
+task-config-<profile>.json     profile = REPORT_VIEWER_CONFIG（如 prod）
+        ↓ 不存在
+task-config-<runType>.json     runType 来自当前生效的 config-*.json
+        ↓ 不存在
+task-config.json               非 prod 环境共享这一份
+```
+
+- 启动日志会打一行 `[report-viewer] Task config: <实际使用的文件>`，排查时先看它；
+- 所以 `REPORT_VIEWER_CONFIG=prod`（或 `config-prod.json` 里 `runType: "prod"`）走
+  `task-config-prod.json`，dev / test 没有各自的专属文件时自动回落到 `task-config.json`；
+- prod 文件里请放**真实 CLI**（示例写的是 `java -jar lib/validation-cli.jar`），
+  dev 的演示命令不要带上去。
+
+### 配置文件与多语言（`task-i18n.json`）
+
+「新报告验证」用到的所有界面文案都集中在 `public/task-i18n.json`（站点其余文案仍在 `public/i18n.json`）：
+
+```jsonc
+// public/task-i18n.json
+{
+  "zh-CN": { "taskWizardTitle": "新报告验证", "taskCfgOptForce": "跳过前置校验", … },
+  "zh-HK": { … },
+  "en":    { … }
+}
+```
+
+- `app.js` 启动时把这两份字典**按语言合并**，所以 `t('taskXxx')` 一处可达，语言切换逻辑不分叉；
+- `task-config.json` / `task-config-prod.json` 里的文字字段（`label` / `desc` / `text` / `placeholder` 等）
+  可以写成 **`"i18n:<key>"`**，浏览器按当前语言去 `task-i18n.json` 取词：
+
+```jsonc
+{ "id": "force", "label": "i18n:taskCfgOptForce", "type": "bool", "flag": "--force" }
+```
+
+- 解析在浏览器侧（`core.js` 的 `localizeTaskConfig`）：服务端下发的仍是原始键，**切语言不用重新请求配置**；
+- 写普通字面量也照旧显示；键写错时界面显示**键名本身**（不会把 `i18n:` 前缀漏给用户）；
+- 示例配置里所有 `label` / `desc` / `text` 已经是 i18n 键（`taskCfg*`），
+  新增配置文案时在 `task-i18n.json` 三种语言里各加一条即可（契约测试会检查三语齐平 + 不缺键）。
 
 ## 步骤 ↔ 命令行参数
 
@@ -93,7 +143,7 @@ English **New Validation**；HTML 里的英文只是 JS 未执行前的兜底。
       "subcommand": ["validate"],
       "steps": ["type", "date", "env", "projects", "options", "meta", "warnings"],
       "warnings": [{ "id": "scope", "level": "warn", "text": "请再次确认验证项目清单" }],
-      // 可选：任务类型级覆盖（只补显式字段，其余继承全局 cli）
+      // 可选：任务类型级 cli 覆盖（与顶层同一套键，默认 {}；同名键盖掉全局）
       "cli": { "alias": "run-validate" },
       // 可选：本类型专属的额外参数（与 warnings 同一个位置）
       "extraOptions": [{ "id": "strict", "label": "严格模式", "type": "bool", "flag": "--strict" }] },
@@ -126,7 +176,7 @@ English **New Validation**；HTML 里的英文只是 JS 未执行前的兜底。
 
 几点约定：
 
-- `label` / `text` 是**字面量**（不走 i18n），所以想换语言直接改配置；
+- `label` / `text` 这类文字字段可以写**字面量**，也可以写成 `"i18n:<key>"`（键在 `task-i18n.json`，见下面的「配置文件与多语言」）；
 - `steps.env.required`（默认 `true`）+ `steps.env.default`（默认空）是两个独立旋钮：
   - `default` 为空 → 打开向导时**不预选**环境；`required` 为真时没选就**不能进入下一步**
     （「上一步」仍可用），执行也会被拒绝（`code: "env"`，预览里算「待补全」）；
@@ -223,7 +273,7 @@ English **New Validation**；HTML 里的英文只是 JS 未执行前的兜底。
 | `pathMode` | `"relative"` | `file` 专用：`relative` 保持相对（绝对路径转为相对 `cli.cwd`）；`absolute` 相对 `cli.cwd` 解析成绝对 |
 | `default` | 空 | `date` / `input` / `text` 专用：勾选时预填的值 |
 | `maxLength` | `200`（`text` 为 `4000`） | `input` / `text` 专用：长度上限 |
-| `placeholder` | 空 | `input` / `text` 专用：输入框占位文案（字面量，留空用内置 i18n 文案） |
+| `placeholder` | 空 | `input` / `text` 专用：输入框占位文案（字面量或 `i18n:<key>`，留空用内置文案） |
 | `when` | `[]` | 全局项专用：只对哪些任务类型生效（空 = 全部） |
 
 对应的命令行（勾选 `force` + `trace`，`platforms` 选 OTC/HKTR，`ignoreFile` 填 `data/ids.txt`）：
@@ -276,8 +326,8 @@ run-report validate … --force --log-level trace --platforms=OTC,HKTR --ignore-
 | `recommended` | `true` 的卡片右上角带「★ 推荐路线」角标并换一套强调色；**未配置时按步数最多的一条兜底**，只有一条类型时不显示角标 |
 | `steps` 长度 | 卡片底部胶囊：`≤ 4` 步显示「轻量 · N 步」，否则「完整 · N 步」 |
 
-三个文案（标题 / 说明 / 提示语）走 i18n：`taskPathTitle` / `taskPathLead` / `taskPathHint`；
-卡片的 label / desc 与提醒文本一样是**字面量**，改语言直接改配置。
+三个文案（标题 / 说明 / 提示语）走 i18n：`taskPathTitle` / `taskPathLead` / `taskPathHint`（都在 `task-i18n.json`）；
+卡片的 label / desc 与提醒文本一样，可以写字面量，也可以写 `i18n:<key>`。
 
 ### 命令别名（`cli.alias`）
 
@@ -291,7 +341,39 @@ run-report validate … --force --log-level trace --platforms=OTC,HKTR --ignore-
 - 别名只替换**命令前缀**（`cli.command` / `cli.script` 整段），子命令与各步骤参数照旧；
 - 只允许字母开头的字母/数字/`_`/`-`（≤ 64），不合法会被忽略并在启动日志里提示；
 - 没配别名时 `display` 与 `argv` 一致（与旧版行为完全相同）；
-- 任务类型可单独覆盖：`taskTypes[].cli.alias`（只补显式字段，其余继承全局）。
+- 任务类型可单独覆盖：`taskTypes[].cli.alias`（默认 `"cli": {}`，见下一节「任务类型级 cli 覆盖」）。
+
+### 任务类型级 cli 覆盖（`taskTypes[].cli`）
+
+每个任务类型都可以带一份 `cli`，**键与顶层 `cli` 完全一致**，默认 `"cli": {}`（= 不覆盖，全部继承）：
+
+```jsonc
+{
+  "cli": { "command": ["java","-jar","validation-cli.jar"], "alias": "run-report", "env": { "TZ": "UTC" }, "timeoutMs": 0 },
+  "taskTypes": [
+    { "id": "download", "cli": {} },                                   // 默认：全继承
+    { "id": "validate", "cli": { "alias": "run-validate",         // 同名键盖掉全局
+                                    "command": ["java","-jar","strict-cli.jar"],
+                                    "env": { "TZ": "Asia/Shanghai" },   // env 按键合并
+                                    "timeoutMs": 3600000 } }
+  ]
+}
+```
+
+| 键 | 规则 |
+|---|---|
+| `command` / `script` | 显式给出即覆盖。**只给 `command` 而没给 `script` → 不再沿用全局的启动脚本**（否则 script 会一直压着 command）；只给 `script` 则用它 |
+| `alias` | 覆盖预览 / 日志里的命令前缀；非法名忽略（继续继承全局） |
+| `cwd` / `launcher` / `bashPath` | 覆盖；`cwd: ""` 表示回到进程当前目录 |
+| `shell` | 布尔，显式 `false` 也能盖掉全局的 `true` |
+| `timeoutMs` | 覆盖；`0` = 这一类不限时（即使全局设了超时） |
+| `env` | **按键合并**：类型级的同名键覆盖全局，其余保留 |
+
+- 顶层 `cli` 不配也行：只要某个类型自己配了 `command` / `script`，`configured` 就算真，向导入口照常出现；
+- 执行时用的就是**合并后的 cli**（`cwd` / `env` / `shell` / `timeoutMs` / `bashPath` 全按类型级生效），
+  不只是展示串；
+- `task-config.json` 里两个类型都是 `"cli": {}`；`task-config-prod.json` 的 `validate` 给了一份真实覆盖示例
+  （`alias: run-validate` + `timeoutMs` + `env.TZ`）。
 
 ### 启动脚本（`cli.script` / `cli.launcher`）
 

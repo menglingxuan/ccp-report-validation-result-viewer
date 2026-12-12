@@ -35,19 +35,33 @@ function posInt(v, dflt) {
   return Number.isFinite(n) && n > 0 ? Math.floor(n) : dflt;
 }
 
-// 任务类型级的 cli 覆盖：只收显式给出的字段（其余继承全局 cli）
+// 任务类型级的 cli 覆盖：与顶层 `cli` **同一套键**，只收显式给出的字段（其余继承全局 cli）。
+// 默认就是一个空对象 `"cli": {}`（等价于不覆盖任何东西）。
+// 注意：`script` / `command` / `env` 用 hasOwnProperty 区分「没给」与「给了空值」，
+// 具体合并规则见 buildTaskArgv()。
 function cliOverrideOf(raw) {
   const r = obj(raw);
   const out = {};
   if (typeof r.alias === 'string' && ALIAS_RE.test(r.alias.trim())) out.alias = r.alias.trim();
-  if (typeof r.script === 'string' && r.script.trim()) out.script = r.script.trim();
+  // script：给了空串 = 显式清掉继承来的启动脚本
+  if (typeof r.script === 'string') out.script = r.script.trim();
   if (typeof r.command === 'string' && r.command.trim()) out.command = [r.command.trim()];
-  else if (Array.isArray(r.command) && r.command.length) out.command = r.command.map(String).filter(Boolean);
+  else if (Array.isArray(r.command) && r.command.map(String).filter(Boolean).length) {
+    out.command = r.command.map(String).filter(Boolean);
+  }
   if (typeof r.cwd === 'string') out.cwd = r.cwd.trim();
   if (typeof r.launcher === 'string' && TASK_LAUNCHERS.indexOf(r.launcher.trim().toLowerCase()) !== -1) {
     out.launcher = r.launcher.trim().toLowerCase();
   }
-  if (typeof r.bashPath === 'string' && r.bashPath.trim()) out.bashPath = r.bashPath.trim();
+  if (typeof r.bashPath === 'string') out.bashPath = r.bashPath.trim();
+  // shell 是布尔：显式 false 也要能盖掉全局的 true
+  if (typeof r.shell === 'boolean') out.shell = r.shell;
+  // timeoutMs：0 表示不限时，可以覆盖全局的超时
+  if (r.timeoutMs !== undefined && Number.isFinite(Number(r.timeoutMs))) {
+    out.timeoutMs = Math.max(0, Math.trunc(Number(r.timeoutMs)));
+  }
+  // env：按键合并（类型级同名键覆盖全局，其余保留）
+  if (r.env && typeof r.env === 'object' && !Array.isArray(r.env)) out.env = Object.assign({}, r.env);
   return out;
 }
 
@@ -298,7 +312,8 @@ export function sanitizeTaskConfig(cfg) {
   const c = cfg || normalizeTaskConfig({});
   return {
     enabled: c.enabled === true,
-    configured: arr(c.cli.command).length > 0 || !!c.cli.script,
+    configured: arr(c.cli.command).length > 0 || !!c.cli.script
+      || c.taskTypes.some(function (t) { const o = t.cli || {}; return !!o.script || arr(o.command).length > 0; }),
     // 展示用别名（前端可做徽标）；script / launcher / cwd 属服务器细节，不下发
     alias: c.cli.alias || '',
     taskTypes: c.taskTypes.map(function (t) {
@@ -614,7 +629,12 @@ export function buildTaskArgv(cfg, sel, opts) {
   if (!c.enabled) throw fail('disabled', '验证任务功能未启用');
   // 执行前缀：启动脚本优先，其次 cli.command（同时配置时以 script 为准）
   const globalCli = Object.assign({}, c.cli);
-  if (!globalCli.script && !globalCli.command.length) {
+  // 顶层没配也行：只要某个任务类型自己配了 cli（类型级可完全覆盖）
+  const anyTypeCli = c.taskTypes.some(function (t) {
+    const o = t.cli || {};
+    return !!o.script || arr(o.command).length > 0;
+  });
+  if (!globalCli.script && !globalCli.command.length && !anyTypeCli) {
     throw fail('not_configured', '未配置 CLI 命令（task-config.json → cli.command 或 cli.script）');
   }
 
@@ -622,8 +642,17 @@ export function buildTaskArgv(cfg, sel, opts) {
   const type = c.taskTypes.find(function (t) { return t.id === typeId; });
   if (!type) throw fail('type', '未知的任务类型：' + (typeId || '(空)'));
 
-  // 任务类型级覆盖
-  const cli = Object.assign({}, globalCli, type.cli || {});
+  // 任务类型级 cli 覆盖：与顶层同一套键，显式给出的盖掉全局（env 按键合并）
+  const over = type.cli || {};
+  const cli = Object.assign({}, globalCli, over);
+  cli.env = Object.assign({}, globalCli.env, over.env || {});
+  // 类型级换成 command、又没给 script → 不再沿用全局的启动脚本（否则 script 会一直压着 command）
+  if (Object.prototype.hasOwnProperty.call(over, 'command') && !Object.prototype.hasOwnProperty.call(over, 'script')) {
+    cli.script = '';
+  }
+  if (!cli.script && !cli.command.length) {
+    throw fail('not_configured', '任务类型 ' + type.id + ' 未配置 CLI 命令（taskTypes[].cli.command 或 cli.script）');
+  }
   const alias = cli.alias || '';
   // tail = 子命令 + 各步骤参数（与执行前缀无关，两种输出共用）
   const tail = type.subcommand.slice();
@@ -741,6 +770,8 @@ export function buildTaskArgv(cfg, sel, opts) {
     verbatim: !!(launch && launch.verbatim),
     extraEnv: (launch && launch.env) || null,
     cwd: cli.cwd,
+    // 合并后的 cli（顶层 + 任务类型级覆盖）：TaskRunner 执行时用它的 cwd / env / shell / timeoutMs
+    cli: cli,
     type: type,
     warnings: c.warnings.filter(function (w) { return !w.when.length || w.when.indexOf(type.id) !== -1; })
       .concat(type.warnings || []),
@@ -808,6 +839,8 @@ export class TaskRunner {
       throw fail('busy', '已有任务正在执行');
     }
     const plan = buildTaskArgv(this.cfg, sel);
+    // 生效的 cli：顶层 + 任务类型级覆盖（cwd / env / shell / timeoutMs / bashPath 都用它）
+    const cli = plan.cli || this.cfg.cli;
     // 启动前预检：脚本存在 / 启动器可用 —— 给出可读错误，而不是等到 spawn 报 ENOENT
     const baseDir = plan.cwd ? path.resolve(plan.cwd) : process.cwd();
     let scriptAbs = '';
@@ -819,7 +852,7 @@ export class TaskRunner {
     }
     if (plan.launcher && plan.launcher !== 'direct') {
       const exe = launcherExecutable(plan.launcher, {
-        bashPath: this.cfg.cli.bashPath,
+        bashPath: cli.bashPath,
         launcher: plan.launcher,
       }, this.launcherEnv || {});
       if (!resolveExecutable(exe, this.launcherEnv || process.env)) {
@@ -869,13 +902,13 @@ export class TaskRunner {
       : (scriptAbs ? path.dirname(scriptAbs) : undefined);
     const spawnOpts = {
       cwd: spawnCwd,
-      env: Object.assign({}, process.env, this.cfg.cli.env, plan.extraEnv || {}, {
+      env: Object.assign({}, process.env, cli.env, plan.extraEnv || {}, {
         // 强制彩色：绝大多数 CLI（含 Java / Node / Python）都认这三个变量之一
         FORCE_COLOR: '1',
         CLICOLOR_FORCE: '1',
         TERM: process.env.TERM && process.env.TERM !== 'dumb' ? process.env.TERM : 'xterm-256color',
       }),
-      shell: this.cfg.cli.shell === true,
+      shell: cli.shell === true,
       // cmd 启动器需要原样传命令行（自己已经按 cmd 规则加好引号）
       windowsVerbatimArguments: plan.verbatim === true,
       windowsHide: true,
@@ -909,11 +942,11 @@ export class TaskRunner {
       self.finish(task, { status: status, code: code, signal: signal });
     });
 
-    if (this.cfg.cli.timeoutMs > 0) {
+    if (cli.timeoutMs > 0) {
       task.timeoutTimer = setTimeout(function () {
         task.cancelRequested = true;
         self.kill(task);
-      }, this.cfg.cli.timeoutMs);
+      }, cli.timeoutMs);
       if (task.timeoutTimer.unref) task.timeoutTimer.unref();
     }
     return task;

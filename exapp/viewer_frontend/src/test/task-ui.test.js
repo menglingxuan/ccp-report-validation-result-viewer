@@ -16,8 +16,13 @@ const WIZARD = read(path.join(PUBLIC, 'task-wizard.js'));
 const CSS = read(path.join(PUBLIC, 'task-wizard.css'));
 const SERVER = read(path.join(SRC, 'server.js'));
 const RUNNER = read(path.join(SRC, 'lib', 'task-runner.js'));
-const I18N = JSON.parse(read(path.join(PUBLIC, 'i18n.json')));
+// 「新报告验证」模块的文案在 task-i18n.json（与站点 i18n.json 分开），这里合并成一份使用
+const I18N_MAIN = JSON.parse(read(path.join(PUBLIC, 'i18n.json')));
+const I18N_TASK = JSON.parse(read(path.join(PUBLIC, 'task-i18n.json')));
+const I18N = {};
+Object.keys(I18N_TASK).forEach((lang) => { I18N[lang] = Object.assign({}, I18N_MAIN[lang] || {}, I18N_TASK[lang]); });
 const TASK_CFG = JSON.parse(read(path.join(SRC, 'task-config.json')));
+const TASK_CFG_PROD = JSON.parse(read(path.join(SRC, 'task-config-prod.json')));
 const LANGS = ['zh-CN', 'zh-HK', 'en'];
 
 test('独立配置文件：task-config.json 结构完整，且与 config.json 无关', () => {
@@ -57,6 +62,15 @@ test('独立配置文件：task-config.json 结构完整，且与 config.json �
   assert.ok(TASK_CFG.extraOptions.some((o) => (o.type || 'bool') === 'list'), '示例里要有 list 类型');
   assert.ok(TASK_CFG.extraOptions.some((o) => o.type === 'file'), '示例里要有 file 类型');
   TASK_CFG.warnings.forEach((w) => assert.ok(!w.flag && !w.args, '提醒不绑定任何命令行参数'));
+  // 任务类型级 cli：每个类型都有（默认 {}），键集与顶层一致；prod 示例给了一份真实覆盖
+  TASK_CFG.taskTypes.forEach((t) => {
+    assert.equal(typeof t.cli, 'object', t.id + ' 要有 cli 键');
+    assert.deepEqual(Object.keys(t.cli), [], t.id + ' 的 cli 是默认空覆盖');
+  });
+  const prodValidate = TASK_CFG_PROD.taskTypes.find((t) => t.id === 'validate');
+  assert.equal(prodValidate.cli.alias, 'run-validate', 'prod：任务类型级 alias 覆盖');
+  assert.ok(prodValidate.cli.timeoutMs > 0, 'prod：任务类型级 timeoutMs 覆盖');
+  assert.deepEqual(prodValidate.cli.env, { TZ: 'Asia/Shanghai' }, 'prod：任务类型级 env 覆盖');
   // 类型专属的额外参数（与 warnings 同一个位置，只对那个类型生效）
   const own = validate.extraOptions || [];
   assert.ok(own.length, '示例里要有类型专属的额外参数');
@@ -131,12 +145,20 @@ test('选择类步骤（环境）：与「验证路径」同一套可选卡片�
   assert.match(WIZARD, /navNextEl\.disabled = last \? !canRun : !v\.ok;/, '没选环境时「下一步」不可用');
   assert.match(WIZARD, /navPrevEl\.hidden = st\.step === 0 \|\| st\.busy;/, '「上一步」仍可用');
   assert.equal(TASK_CFG.steps.env.values.every((v) => !!v.desc), true, '环境项应配置 desc（卡片副标题）');
-  // 与第一步的卡片同形：左对齐、圆形图标、大字名称、底部胶囊
+  // 与第一步的卡片同形：居中、渐变圆标、大字名称、副标题
   assert.match(CSS, /\.tw-cardgrid \{[\s\S]{0,180}justify-content: center/, '卡片网格居中排布');
-  assert.match(CSS, /\.tw-choice \{[\s\S]{0,200}align-items: flex-start/, '内容左对齐（与验证路径同款）');
-  assert.match(CSS, /\.tw-choice \{[\s\S]{0,260}border-radius: 20px/, '卡片圆角与验证路径一致');
+  assert.match(CSS, /\.tw-choice \{[\s\S]{0,200}align-items: center/, '内容居中（渐变圆标在上）');
+  assert.match(CSS, /\.tw-choice \{[\s\S]{0,260}border-radius: 22px/, '卡片大圆角');
   assert.match(CSS, /\.tw-choice\.on \{[\s\S]{0,160}border-color: var\(--accent\)/, '选中用强调色描边 + 淡底');
-  assert.match(CSS, /\.tw-choice-ico \{[\s\S]{0,200}border-radius: 50%/, '圆形字标（环境 id）');
+  assert.match(CSS, /\.tw-choice-ico \{[\s\S]{0,220}border-radius: 50%/, '圆形徽标');
+  assert.match(CSS, /\.tw-choice-ico \{[\s\S]{0,320}linear-gradient/, '圆标是渐变色');
+  assert.match(CSS, /\.tw-choice-ico\.tone-2 \{[\s\S]{0,150}linear-gradient/, '三种色阶轮换');
+  assert.match(CSS, /\.tw-choice-ico\.tone-3 \{[\s\S]{0,150}linear-gradient/);
+  // 圆标上的字取自 label（不是 id），卡片文字仍只有 label + desc
+  assert.match(WIZARD, /function envBadgeText\(label\)/, '圆标文字由 label 推导');
+  assert.match(WIZARD, /class="tw-choice-ico tone-' \+ \(\(i % 3\) \+ 1\) \+ '"/, '按顺序轮换色阶');
+  assert.equal(/' \+ esc\(v\.id\) \+ '<\/span>'/.test(WIZARD), false, '卡片上不渲染 id');
+  assert.match(WIZARD, /class="tw-choice-name">' \+ esc\(v\.label\)/, '名称来自 label');
   // 旧的分栏版式（左说明 + 右大卡片）已整体移除
   assert.equal(/tw-pick-side|tw-pick-art|tw-choices\b/.test(WIZARD), false, '向导不再用分栏版式');
   assert.equal(/\.tw-pick\b|\.tw-pick-side|\.tw-choices\b/.test(CSS), false, '分栏样式已删除');

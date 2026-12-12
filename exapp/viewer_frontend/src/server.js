@@ -125,10 +125,25 @@ const REVEAL_ENABLED = (function () {
 /* ---------- 验证任务（Validation Task）：独立模块 + 独立配置文件 ----------
  * 与 config.json 完全解耦：CLI 命令 / 工作目录 / 环境变量都只活在这个文件里，
  * 下发给浏览器的只有「选项、标签、限制」这些不敏感信息（见 sanitizeTaskConfig）。
- * 路径优先级：--task-config > REPORT_VIEWER_TASK_CONFIG > src/task-config.json。 */
+ * 路径优先级：
+ *   ① --task-config / REPORT_VIEWER_TASK_CONFIG（显式指定，最高）
+ *   ② task-config-<profile>.json（profile = REPORT_VIEWER_CONFIG，如 prod → task-config-prod.json）
+ *   ③ task-config-<runType>.json（runType 来自当前生效的 config-*.json）
+ *   ④ 都没有 → task-config.json（dev / test 等非 prod 环境共享这一份）
+ */
 const TASK_CONFIG_FILE = (function () {
   const custom = cliValue('--task-config') || String(process.env.REPORT_VIEWER_TASK_CONFIG || '').trim();
-  return custom ? path.resolve(custom) : path.join(SRC_ROOT, 'task-config.json');
+  if (custom) return path.resolve(custom);
+  const profile = String(process.env.REPORT_VIEWER_CONFIG || '').trim().toLowerCase();
+  const runType = String(CFG.runType || '').trim().toLowerCase();
+  const names = [];
+  if (profile) names.push('task-config-' + profile + '.json');
+  if (runType && runType !== profile) names.push('task-config-' + runType + '.json');
+  for (let i = 0; i < names.length; i += 1) {
+    const candidate = path.join(SRC_ROOT, names[i]);
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return path.join(SRC_ROOT, 'task-config.json');
 })();
 const TASK_CFG = (function () {
   try {
@@ -1397,6 +1412,8 @@ function startServer() {
     console.log('[report-viewer] Tenant: ' + (CFG.tenant.enabled ? CFG.tenant.id : '(none)'));
     console.log('[report-viewer] Data root: ' + CFG.tenant.dataRoot + (CFG.dataRootIsolated ? ' (isolated -> /' + (CFG.tenant.enabled ? 'tenant' : 'data-root') + '/)' : ' (shared with web root)'));
     console.log('[report-viewer] Config: ' + ACTIVE_CONFIG_FILE);
+    // 验证任务的配置文件与 config.json 同源（prod → task-config-prod.json，其余共享 task-config.json）
+    console.log('[report-viewer] Task config: ' + TASK_CONFIG_FILE);
     console.log('[report-viewer] Web root: ' + CFG.server.webRootAbs);
     console.log('[report-viewer] Batches dir: ' + CFG.scan.basedirAbs);
     console.log('[report-viewer] Index output: ' + CFG.scan.outAbs);

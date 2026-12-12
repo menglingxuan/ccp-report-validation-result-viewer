@@ -7,14 +7,24 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const PUBLIC_DIR = path.join(path.dirname(path.dirname(fileURLToPath(import.meta.url))), 'public');
-const I18N = JSON.parse(fs.readFileSync(path.join(PUBLIC_DIR, 'i18n.json'), 'utf8'));
+const SRC_DIR = path.dirname(PUBLIC_DIR);
+// 站点文案（i18n.json）+「新报告验证」模块文案（task-i18n.json）：后者是后者的独立字典，
+// 浏览器启动时会合并成同一份（见 app.js 的 loadI18n），所以契约测试也按合并后的视图检查。
+const I18N_MAIN = JSON.parse(fs.readFileSync(path.join(PUBLIC_DIR, 'i18n.json'), 'utf8'));
+const I18N_TASK = JSON.parse(fs.readFileSync(path.join(PUBLIC_DIR, 'task-i18n.json'), 'utf8'));
+const I18N = {};
+Object.keys(I18N_MAIN).forEach((lang) => { I18N[lang] = Object.assign({}, I18N_MAIN[lang], I18N_TASK[lang] || {}); });
+Object.keys(I18N_TASK).forEach((lang) => { if (!I18N[lang]) I18N[lang] = Object.assign({}, I18N_TASK[lang]); });
 const LANGS = Object.keys(I18N);
 const BASE_LANG = 'zh-CN';
 
 // 拼成一份「前端源码」文本，用于判断键是否被引用（'key' / "key" / >key< 三种写法）。
 // 验证任务向导是独立模块（task-wizard.js），它的文案也必须纳入死键检查。
+// 另外 task-config*.json 里用 `i18n:<key>` 引用的配置文案也算引用。
 const FRONTEND_SRC = ['app.js', 'index.html', 'core.js', 'worker.js', 'task-wizard.js']
   .map((f) => fs.readFileSync(path.join(PUBLIC_DIR, f), 'utf8'))
+  .concat(['task-config.json', 'task-config-prod.json']
+    .map((f) => fs.readFileSync(path.join(SRC_DIR, f), 'utf8')))
   .join('\n');
 
 test('i18n：语言集合完整（zh-CN / zh-HK / en）', () => {
@@ -36,7 +46,8 @@ test('i18n：不存在死键（每个键都在前端源码中被引用）', () =
   const dead = Object.keys(I18N[BASE_LANG]).filter((k) =>
     FRONTEND_SRC.indexOf("'" + k + "'") === -1
     && FRONTEND_SRC.indexOf('"' + k + '"') === -1
-    && FRONTEND_SRC.indexOf('>' + k + '<') === -1);
+    && FRONTEND_SRC.indexOf('>' + k + '<') === -1
+    && FRONTEND_SRC.indexOf('i18n:' + k) === -1);
   assert.deepEqual(dead, [], '以下键未被任何前端代码引用（应删除或接线）：' + dead.join(', '));
 });
 

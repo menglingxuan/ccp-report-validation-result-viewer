@@ -684,6 +684,111 @@ test('任务类型级 cli 覆盖：只补显式字段', () => {
   assert.equal(buildTaskArgv(cfg, SEL).alias, 'global', '其他类型不受影响');
 });
 
+test('任务类型级 cli：与顶层同一套键（默认 {}），同名键覆盖、env 按键合并', () => {
+  const cfg = normalizeTaskConfig({
+    cli: {
+      command: ['node', 'cli.mjs'], alias: 'global', cwd: 'work', shell: false, timeoutMs: 1000,
+      env: { A: '1', B: '2' },
+    },
+    taskTypes: [
+      {
+        id: 'validate', subcommand: ['validate'], steps: ['type', 'date', 'env'],
+        cli: { alias: 'v', cwd: '', shell: true, timeoutMs: 0, env: { B: '9', C: '3' } },
+      },
+      { id: 'download', subcommand: ['download'], steps: ['type', 'date', 'env'] },
+    ],
+    steps: RAW.steps,
+    limits: { maxOutputBytes: 4096 },
+  });
+  // 默认就是空对象，不覆盖任何东西
+  assert.deepEqual(cfg.taskTypes[1].cli, {}, '没配 cli 的类型 = {}');
+  const p = buildTaskArgv(cfg, { typeId: 'validate', date: '2026-12-09', env: 'A' });
+  assert.equal(p.alias, 'v', 'alias 覆盖');
+  assert.equal(p.cli.cwd, '', 'cwd 显式空串也能覆盖（= 进程当前目录）');
+  assert.equal(p.cli.shell, true, 'shell 是布尔，false→true 覆盖');
+  assert.equal(p.cli.timeoutMs, 0, 'timeoutMs 0（不限时）可覆盖全局');
+  assert.deepEqual(p.cli.env, { A: '1', B: '9', C: '3' }, 'env 按键合并');
+  // 没覆盖的类型仍用全局值
+  const d = buildTaskArgv(cfg, { typeId: 'download', date: '2026-12-09', env: 'A' });
+  assert.equal(d.alias, 'global');
+  assert.equal(d.cli.shell, false);
+  assert.deepEqual(d.cli.env, { A: '1', B: '2' });
+  // plan.cli 带出去给 TaskRunner 用
+  assert.equal(p.cli.bashPath, cfg.cli.bashPath);
+});
+
+test('任务类型级 cli：command 覆盖会丢掉继承的 script；显式 script 优先', () => {
+  const base = {
+    steps: RAW.steps,
+    taskTypes: [{ id: 'validate', subcommand: ['validate'], steps: ['type', 'date', 'env'] }],
+    limits: { maxOutputBytes: 4096 },
+  };
+  // 全局是启动脚本，类型换成自己的 command → 不能继续沿用全局 script
+  const toCommand = normalizeTaskConfig(Object.assign({}, base, {
+    cli: { script: 'run.sh', alias: 'g' },
+    taskTypes: [{ id: 'validate', subcommand: ['validate'], steps: ['type', 'date', 'env'], cli: { command: ['java', '-jar', 'x.jar'] } }],
+  }));
+  const plan = buildTaskArgv(toCommand, { typeId: 'validate', date: '2026-12-09', env: 'A' });
+  assert.equal(plan.script, '', '不再用全局 script');
+  assert.deepEqual(plan.argv.slice(0, 3), ['java', '-jar', 'x.jar']);
+  assert.equal(plan.alias, 'g', 'alias 仍继承全局');
+
+  // 类型同时给 script → 用它（覆盖全局）
+  const toScript = normalizeTaskConfig(Object.assign({}, base, {
+    cli: { command: ['node', 'cli.mjs'] },
+    taskTypes: [{ id: 'validate', subcommand: ['validate'], steps: ['type', 'date', 'env'], cli: { script: 'own.sh', launcher: 'direct' } }],
+  }));
+  assert.equal(buildTaskArgv(toScript, { typeId: 'validate', date: '2026-12-09', env: 'A' }).argv[0], 'own.sh');
+
+  // 顶层完全不配 CLI，只靠类型级也算「已配置」
+  const typeOnly = normalizeTaskConfig(Object.assign({}, base, {
+    taskTypes: [{ id: 'validate', subcommand: ['validate'], steps: ['type', 'date', 'env'], cli: { command: ['node', 'only.mjs'] } }],
+  }));
+  assert.equal(sanitizeTaskConfig(typeOnly).configured, true, '类型级 cli 也算已配置');
+  assert.deepEqual(buildTaskArgv(typeOnly, { typeId: 'validate', date: '2026-12-09', env: 'A' }).argv.slice(0, 3), ['node', 'only.mjs', 'validate']);
+});
+
+test('任务类型级 cli：类型没配 CLI 而全局也没配 → not_configured', () => {
+  const cfg = normalizeTaskConfig({
+    taskTypes: [{ id: 'validate', subcommand: ['validate'], steps: ['type', 'date', 'env'] }],
+    steps: RAW.steps,
+  });
+  assert.throws(() => buildTaskArgv(cfg, { typeId: 'validate', date: '2026-12-09', env: 'A' }),
+    (e) => e.code === 'not_configured', '没配 CLI 时执行被拒');
+  assert.equal(sanitizeTaskConfig(cfg).configured, false);
+});
+
+test('TaskRunner：执行用「合并后的 cli」（env / cwd / timeout 取类型级覆盖）', async () => {
+  const dir = tempRoot();
+  try {
+    const cli = path.join(dir, 'print.cjs');
+    fs.writeFileSync(cli, [
+      "process.stdout.write('env=' + (process.env.RV_MARK || '-') + '\\n');",
+      "process.stdout.write('cwd=' + process.cwd().replace(/\\\\\\\\/g, '/') + '\\n');",
+    ].join('\n'));
+    const sub = path.join(dir, 'sub');
+    fs.mkdirSync(sub, { recursive: true });
+    const cfg = normalizeTaskConfig({
+      cli: { command: [process.execPath, cli], env: { RV_MARK: 'global' } },
+      taskTypes: [{
+        id: 'validate', subcommand: ['validate'], steps: ['type', 'date', 'env'],
+        cli: { env: { RV_MARK: 'type' }, cwd: sub, timeoutMs: 0 },
+      }],
+      steps: RAW.steps,
+      limits: { maxOutputBytes: 8192 },
+    });
+    const runner = new TaskRunner(cfg, { tasksRoot: path.join(dir, 'tasks') });
+    const task = runner.start({ typeId: 'validate', date: '2026-12-09', env: 'A' });
+    await waitExit(runner, task.id);
+    const done = runner.get(task.id);
+    assert.match(done.output, /env=type/, '类型级 env 覆盖全局');
+    assert.match(done.output, new RegExp('cwd=' + sub.replace(/\\\\/g, '/').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), '类型级 cwd 生效');
+    assert.equal(done.code, 0);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('resolveExecutable：绝对路径不存在返回空，存在返回原路径', () => {
   const dir = tempRoot();
   try {

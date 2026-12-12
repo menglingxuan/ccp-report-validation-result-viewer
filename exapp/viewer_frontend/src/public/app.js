@@ -706,14 +706,30 @@
     let ITEM_SEARCH_TIMER = null;
 
     /* ---------- 国际化与主题 ---------- */
+    // 站点文案在 i18n.json；「新报告验证」模块（向导 + 顶栏入口 + 任务列表）的文案独立放
+    // task-i18n.json（与 task-config.json / task-config-prod.json 配套），启动时合并进同一份字典，
+    // 这样 t() 一处可达、语言切换逻辑不用分叉。
     const I18N_URL = 'i18n.json';
+    const TASK_I18N_URL = 'task-i18n.json';
     let I18N = { 'zh-CN': {} };
     async function loadI18n() {
       try {
         const res = await fetch(I18N_URL, { cache: 'no-store' });
-        if (!res.ok) return;
-        const d = await res.json();
-        if (d && typeof d === 'object') I18N = d;
+        if (res.ok) {
+          const d = await res.json();
+          if (d && typeof d === 'object') I18N = d;
+        }
+      } catch (e) {}
+      try {
+        const res = await fetch(TASK_I18N_URL, { cache: 'no-store' });
+        if (res.ok) {
+          const d = await res.json();
+          if (d && typeof d === 'object') {
+            Object.keys(d).forEach(function (lang) {
+              I18N[lang] = Object.assign({}, I18N[lang] || {}, d[lang] || {});
+            });
+          }
+        }
       } catch (e) {}
     }
     const LANGS = [['zh-CN', '简体中文'], ['zh-HK', '繁體中文（香港）'], ['en', 'English']];

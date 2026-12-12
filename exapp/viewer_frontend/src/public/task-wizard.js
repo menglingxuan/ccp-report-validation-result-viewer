@@ -12,6 +12,7 @@
 //   · 版式分两种：第 1 步（验证路径）是一排可选路线卡；其余步骤统一「居中大标题 + 一句话 +
 //     一张卡片」（卡片里分别是可选卡 / 大号数字 + 输入区 / 复选行 / 字段 / 提醒清单）。
 import { AnsiStream, stripAnsi } from './ansi.js';
+import { localizeTaskConfig } from './core.js';
 
 const MAX_DOM_CHARS = 400000;
 // 还没选任务类型时的最小步骤集（与「下载报告」一致），避免步骤条只显示 1 步
@@ -315,15 +316,25 @@ export function openTaskWizard(deps) {
 
   // ③ 环境：与「验证路径」同一套卡片语言 —— 一排可选卡（圆形字标 / 名称 / 说明），
   // 选中 = 强调色描边 + 右上角对勾。**默认不选**：环境是必填项，没选就不能进入下一步（可以回上一步）。
+  // 圆标上的字：取 label 的最后一段首字符（「环境 A」→「A」、「Environment B」→「B」，单段文案取首字符）。
+  // v.id 只用来拼 --env=A，**不作为界面文案**。
+  function envBadgeText(label) {
+    const parts = String(label == null ? '' : label).trim().split(/\s+/).filter(Boolean);
+    const seg = parts.length > 1 ? parts[parts.length - 1] : (parts[0] || '');
+    const chars = Array.from(seg);
+    return chars.length ? chars[0].toUpperCase() : '·';
+  }
+
+  // 卡片：渐变圆标（按顺序轮换三种色阶）+ 名称 + 副标题，整卡居中；文字只有 label + desc。
   function envStepHTML() {
     const conf = (st.cfg && st.cfg.steps && st.cfg.steps.env) || {};
     const values = conf.values || [];
-    return '<div class="tw-cardgrid">' + values.map(function (v) {
+    return '<div class="tw-cardgrid">' + values.map(function (v, i) {
         const on = v.id === st.env;
         return '<button type="button" class="tw-choice' + (on ? ' on' : '') + '" data-tw-env="' + esc(v.id) + '"' +
             ' aria-pressed="' + (on ? 'true' : 'false') + '">' +
           '<span class="tw-choice-check" aria-hidden="true">✓</span>' +
-          '<span class="tw-choice-ico" aria-hidden="true">' + esc(v.id) + '</span>' +
+          '<span class="tw-choice-ico tone-' + ((i % 3) + 1) + '" aria-hidden="true">' + esc(envBadgeText(v.label)) + '</span>' +
           '<span class="tw-choice-name">' + esc(v.label) + '</span>' +
           (v.desc ? '<span class="tw-choice-sub">' + esc(v.desc) + '</span>' : '') +
         '</button>';
@@ -1417,7 +1428,10 @@ export function openTaskWizard(deps) {
 
   /* ---------------- 启动 ---------------- */
 
-  fetch('/api/task/config').then(function (r) { return r.json(); }).then(function (cfg) {
+  fetch('/api/task/config').then(function (r) { return r.json(); }).then(function (raw) {
+    // 配置里的 label / desc / 提醒文案等可以是 "i18n:xxx"（指向 task-i18n.json），
+    // 先按当前语言展开，后面所有渲染只用展开后的纯文本。
+    const cfg = localizeTaskConfig(raw, t);
     st.cfg = cfg;
     if (!cfg || cfg.ok === false || cfg.enabled === false) { fail(t('taskDisabled')); return; }
     if (cfg.configured === false) { fail(t('taskNotConfigured')); return; }

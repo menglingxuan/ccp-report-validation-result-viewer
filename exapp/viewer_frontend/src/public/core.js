@@ -2257,3 +2257,32 @@ export function descExToolsVisible(rowCount, pageSize, maxPages) {
   const limit = (typeof maxPages === 'number' && maxPages > 0) ? Math.floor(maxPages) : DESC_EX_TOOLS_MAX_PAGES;
   return Math.ceil(rows / per) > limit;
 }
+
+/* ---------- 「新报告验证」配置里的多语言文案 ----------
+ * task-config.json / task-config-prod.json 里的文字字段（label / desc / text / placeholder……）
+ * 可以写成 `"i18n:<key>"`，键定义在 public/task-i18n.json；字面量照旧直接显示。
+ * 解析放在浏览器侧：服务端下发的仍是原始值，切语言不用重新请求配置。
+ * 缺键时退回**键名本身**（而不是把 `i18n:` 前缀漏给用户），方便一眼看出漏配。
+ * ------------------------------------------------------------------ */
+export const TASK_I18N_PREFIX = 'i18n:';
+
+export function localizeTaskConfig(cfg, lookup) {
+  const fn = typeof lookup === 'function' ? lookup : function (k) { return (lookup || {})[k]; };
+  const walk = function (v) {
+    if (typeof v === 'string') {
+      if (v.indexOf(TASK_I18N_PREFIX) !== 0) return v;
+      const key = v.slice(TASK_I18N_PREFIX.length).trim();
+      if (!key) return '';
+      const hit = fn(key);
+      return typeof hit === 'string' && hit ? hit : key;
+    }
+    if (Array.isArray(v)) return v.map(walk);
+    if (v && typeof v === 'object') {
+      const out = {};
+      Object.keys(v).forEach(function (k) { out[k] = walk(v[k]); });
+      return out;
+    }
+    return v;
+  };
+  return walk(cfg);
+}
