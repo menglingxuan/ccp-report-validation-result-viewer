@@ -344,6 +344,19 @@ run-report validate … --force --log-level trace --platforms=OTC,HKTR --ignore-
 三个文案（标题 / 说明 / 提示语）走 i18n：`taskPathTitle` / `taskPathLead` / `taskPathHint`（都在 `task-i18n.json`）；
 卡片的 label / desc 与提醒文本一样，可以写字面量，也可以写 `i18n:<key>`。
 
+### 结果页按钮开关（`ui.*`）
+
+结果页左栏的三颗按钮都能关掉（不写 = 显示，只有显式 `false` 才隐藏）：
+
+| 字段 | 作用 |
+|---|---|
+| `ui.copyOutput` | 是否显示【复制输出】 |
+| `ui.downloadOutput` | 是否显示【下载输出】 |
+| `taskTypes[].rescanAfterRun` | 是否显示【重新扫描批次】（见上表，按任务类型分开） |
+
+`task-config-prod.json` 里默认三颗全关（prod 环境不希望把终端输出带出去，也不需要用户手动重扫）；
+`task-config.json`（dev / test）里三颗都开着。隐藏后对应的接口仍在，只是界面上没入口。
+
 ### 命令别名（`cli.alias`）
 
 界面上的预览 / 运行日志 / 任务列表都以**别名**开头，而不是 `java -jar xxx.jar`：
@@ -462,8 +475,11 @@ src/task-config.json          共用默认
 - **执行中**整窗锁定：✕ / Tab / 已握焦点的控件都无效，只留【停止】；
   执行结束后 ✕ 恢复可用，底部只留【再执行一次】（不再提供第二个「关闭」按钮）；
 - 输出超过 `limits.maxOutputBytes` 会被截断并提示（浏览器侧另有 40 万字符的 DOM 上限）；
+- **超时**（`cli.timeoutMs` 到点）与手动【停止】是两个不同状态：超时 → `status: "timeout"`，
+  顶栏显示 `⏱ 超时`、底栏提示「超过 N ms 未结束，已终止」，输出里也会追加一行 `[超时] …`；
+  手动停止才是 `status: "cancelled"`（`■ 已取消`）。`summary.json` 里另有 `timedOut` / `timeoutMs`；
 - 日志落盘：`<数据根>/tasks/<taskId>/output.log`（原始 ANSI 文本）与 `summary.json`；
-- 结束时若该任务类型配了 `rescanAfterRun: true`（默认只有「新的验证」打开），终端底栏多一颗
+- 结束时若该任务类型配了 `rescanAfterRun: true`（dev/test 的「新的验证」打开，prod 关闭），终端底栏多一颗
   【重新扫描批次】——它走的是 `/scan` 全量扫描后重读索引（会重写 `batches-index.json`），
   不是“只刷新页面”；没配这个字段的类型不显示，避免验证一次就白扫一遍盘。
 - **CRLF**：Windows CLI 默认输出的 `\r\n` 按换行处理，只有裸 `\r` 才是「行内覆盖」——

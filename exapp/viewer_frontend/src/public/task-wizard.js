@@ -828,6 +828,7 @@ export function openTaskWizard(deps) {
   function statusBadge() {
     if (st.status === 'success') return '<span class="tw-badge ok">' + esc(t('taskStatusSuccess')) + '</span>';
     if (st.status === 'failed') return '<span class="tw-badge bad">' + esc(t('taskStatusFailed')) + '</span>';
+    if (st.status === 'timeout') return '<span class="tw-badge warn">' + esc(t('taskStatusTimeout')) + '</span>';
     if (st.status === 'cancelled') return '<span class="tw-badge warn">' + esc(t('taskStatusCancelled')) + '</span>';
     return '<span class="tw-badge run"><i class="tw-dot"></i>' + esc(t('taskRunning')) + ' <b id="twElapsed">0.0s</b></span>';
   }
@@ -897,8 +898,13 @@ export function openTaskWizard(deps) {
       '</div>' +
       '<div class="tw-side-acts">' +
         // 复制的是终端输出（不是命令）：用独立文案，免得和命令条那颗「复制」混淆
-        '<button type="button" class="tw-side-btn" data-tw-copyterm>' + esc(t('taskCopyOutput')) + '</button>' +
-        '<button type="button" class="tw-side-btn" data-tw-dl>' + esc(t('taskDownload')) + '</button>' +
+        // 两颗都能用 ui.copyOutput / ui.downloadOutput 关掉（prod 默认关闭，避免把输出带出环境）
+        (uiOn('copyOutput')
+          ? '<button type="button" class="tw-side-btn" data-tw-copyterm>' + esc(t('taskCopyOutput')) + '</button>'
+          : '') +
+        (uiOn('downloadOutput')
+          ? '<button type="button" class="tw-side-btn" data-tw-dl>' + esc(t('taskDownload')) + '</button>'
+          : '') +
         // 跑完后才有意义的两颗（执行中整窗锁定，不给入口）：
         // 【再执行一次】= 留在本向导、回到最后一页（参数都还在）；专属色（强调色渐变）
         (st.status !== '' ? '<button type="button" class="tw-side-btn is-primary" data-tw-newrun>' + esc(t('taskAgain')) + '</button>' : '') +
@@ -1014,12 +1020,21 @@ export function openTaskWizard(deps) {
     return !!(onRefresh && ty && ty.rescanAfterRun === true);
   }
 
+  // 结果页按钮开关（task-config 的 ui.*）：只有显式 false 才隐藏，不写 = 显示。
+  function uiOn(name) {
+    const u = (st.cfg && st.cfg.ui) || {};
+    return u[name] !== false;
+  }
+
   function termFootHTML() {
     if (st.status === '') return '<span>' + esc(t('taskRunningHint')) + '</span>';
     const dur = st.result ? (st.result.durationMs / 1000).toFixed(1) + 's' : '-';
     const code = st.result && st.result.code != null ? String(st.result.code) : '-';
     return '<span>' + esc(t('taskDuration').replace('{s}', dur)) + '</span>' +
       '<span>' + esc(t('taskExitCode').replace('{code}', code)) + '</span>' +
+      (st.result && st.result.timedOut
+        ? '<span class="tw-warnish">' + esc(t('taskTimeoutNotice').replace('{ms}', String(st.result.timeoutMs || 0))) + '</span>'
+        : '') +
       (st.result && st.result.truncated ? '<span class="tw-warnish">' + esc(t('taskTruncated')) + '</span>' : '') +
       '<span class="tw-spacer"></span>' +
       (wantsRefresh() ? '<button type="button" class="tw-mini" data-tw-refresh>' + esc(t('taskRefresh')) + '</button>' : '');
@@ -1089,7 +1104,7 @@ export function openTaskWizard(deps) {
         if (term.outEl) term.outEl.innerHTML = '';
         if (term.liveEl) term.liveEl.innerHTML = '';
         feed(msg.task.output || '');
-        if (msg.task.status !== 'running') finishRun({ status: msg.task.status, code: msg.task.code, durationMs: msg.task.durationMs || 0, truncated: msg.task.truncated, signal: msg.task.signal });
+        if (msg.task.status !== 'running') finishRun({ status: msg.task.status, code: msg.task.code, durationMs: msg.task.durationMs || 0, truncated: msg.task.truncated, signal: msg.task.signal, timedOut: msg.task.timedOut, timeoutMs: msg.task.timeoutMs });
         return;
       }
       if (msg.type === 'chunk') { feed(msg.text); return; }
@@ -1103,16 +1118,20 @@ export function openTaskWizard(deps) {
   function finishRun(res) {
     stopClock();
     st.busy = false;
-    st.status = res.status === 'success' ? 'success' : (res.status === 'cancelled' ? 'cancelled' : 'failed');
+    st.status = res.status === 'success' ? 'success'
+      : res.status === 'timeout' ? 'timeout'
+        : (res.status === 'cancelled' ? 'cancelled' : 'failed');
     st.result = res;
     closeEs();
     backdrop.setAttribute('data-task-busy', '0');
     closeBtn.setAttribute('aria-disabled', 'false');
     const head = bodyEl.querySelector('.tw-term-head');
     if (head) {
-      const stateCls = st.status === 'success' ? 'ok' : (st.status === 'cancelled' ? 'warn' : 'bad');
-      const stateTxt = st.status === 'success' ? t('taskStatusSuccess') : (st.status === 'cancelled' ? t('taskStatusCancelled') : t('taskStatusFailed'));
-      const glyph = st.status === 'success' ? '✓' : (st.status === 'cancelled' ? '■' : '!');
+      const stateCls = st.status === 'success' ? 'ok' : (st.status === 'failed' ? 'bad' : 'warn');
+      const stateTxt = st.status === 'success' ? t('taskStatusSuccess')
+        : st.status === 'timeout' ? t('taskStatusTimeout')
+          : (st.status === 'cancelled' ? t('taskStatusCancelled') : t('taskStatusFailed'));
+      const glyph = st.status === 'success' ? '✓' : (st.status === 'timeout' ? '⏱' : (st.status === 'cancelled' ? '■' : '!'));
       head.innerHTML =
         '<span class="tw-term-dots" aria-hidden="true"><i></i><i></i><i></i></span>' +
         '<span class="tw-term-title">' + esc(t('taskTermTitle')) + '</span>' +
@@ -1315,9 +1334,9 @@ export function openTaskWizard(deps) {
       requestPreview();
       return;
     }
-    if (el.id === 'twName') { st.meta.name = el.value; syncFoot(); return; }
-    if (el.id === 'twDesc') { st.meta.desc = el.value; syncFoot(); return; }
-    if (el.id === 'twTags') { st.meta.tags = el.value; syncFoot(); return; }
+    if (el.id === 'twName') { st.meta.name = el.value; syncFoot(); requestPreview(); return; }
+    if (el.id === 'twDesc') { st.meta.desc = el.value; syncFoot(); requestPreview(); return; }
+    if (el.id === 'twTags') { st.meta.tags = el.value; syncFoot(); requestPreview(); return; }
     if (el.id === 'twDate') {
       st.date = el.value;
       const big = document.getElementById('twBigDate');

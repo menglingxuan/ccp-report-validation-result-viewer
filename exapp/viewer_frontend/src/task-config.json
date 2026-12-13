@@ -217,5 +217,9 @@
       "level": "info",
       "text": "i18n:taskCfgWarnLongRun"
     }
-  ]
+  ],
+  "ui": {
+    "copyOutput": true,
+    "downloadOutput": true
+  }
 }

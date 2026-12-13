@@ -91,6 +91,26 @@ test('taskTypes[].rescanAfterRun：只认 === true，并下发给浏览器（结
   assert.deepEqual(pub.taskTypes.map((t) => t.rescanAfterRun), [true, false, false], '要下发到浏览器侧');
 });
 
+test('ui.copyOutput / ui.downloadOutput：不写默认显示，显式 false 才隐藏，并下发到浏览器', () => {
+  // 不写：默认开（老配置升级后行为不变）
+  const dflt = sanitizeTaskConfig(normalizeTaskConfig({ cli: { command: ['node', 'cli.mjs'] } }));
+  assert.deepEqual(dflt.ui, { copyOutput: true, downloadOutput: true }, '不写 = 显示');
+
+  // 显式 false（prod 就是这样配的）
+  const off = sanitizeTaskConfig(normalizeTaskConfig({
+    cli: { command: ['node', 'cli.mjs'] },
+    ui: { copyOutput: false, downloadOutput: false },
+  }));
+  assert.deepEqual(off.ui, { copyOutput: false, downloadOutput: false }, '显式 false = 隐藏');
+
+  // 只关一颗时另一颗不受影响；非布尔值不被当成开
+  const half = sanitizeTaskConfig(normalizeTaskConfig({
+    cli: { command: ['node', 'cli.mjs'] },
+    ui: { copyOutput: false, downloadOutput: 'yes' },
+  }));
+  assert.deepEqual(half.ui, { copyOutput: false, downloadOutput: true }, '只认 === false');
+});
+
 test('parseProjectIds：换行 / 逗号 / 分号 / 空白分隔，去重且保序', () => {
   assert.deepEqual(parseProjectIds('A\nB\r\nC').ids, ['A', 'B', 'C']);
   assert.deepEqual(parseProjectIds('A, B,C;D，E；F').ids, ['A', 'B', 'C', 'D', 'E', 'F']);
@@ -549,6 +569,29 @@ test('TaskRunner：取消 → cancelled（进程树被杀）', async () => {
   const ev = await waitExit(runner, task.id);
   assert.equal(ev.status, 'cancelled');
   assert.equal(runner.cancel(task.id), false, '已结束的任务不能再取消');
+});
+
+test('TaskRunner：超时 → timeout（不能伪装成 cancelled），输出留提示', async () => {
+  const dir = tempRoot();
+  const cli = path.join(dir, 'cli.cjs');
+  fs.writeFileSync(cli, "process.stdout.write('start\\n');setInterval(()=>{},1000);");
+  const cfg = normalizeTaskConfig(Object.assign({}, RAW, {
+    cli: { command: [process.execPath, cli], timeoutMs: 600 },
+    limits: { maxOutputBytes: 4096 },
+  }));
+  const runner = new TaskRunner(cfg, { tasksRoot: path.join(dir, 'tasks') });
+  const task = runner.start(SEL);
+  const ev = await waitExit(runner, task.id);
+  assert.equal(ev.status, 'timeout', '超时是独立状态，不是「已取消」');
+  assert.equal(ev.timedOut, true);
+  assert.equal(ev.timeoutMs, 600);
+  assert.equal(task.timedOut, true);
+  assert.match(task.output, /\[超时\] 超过 600 ms 仍未结束/, '输出里要说明是超时');
+  assert.equal(runner.publicTask(task).timedOut, true, 'SSE 首帧快照也要带 timedOut');
+  const summary = JSON.parse(fs.readFileSync(path.join(dir, 'tasks', task.id, 'summary.json'), 'utf8'));
+  assert.equal(summary.status, 'timeout');
+  assert.equal(summary.timedOut, true);
+  assert.equal(summary.timeoutMs, 600);
 });
 
 test('TaskRunner：并发只允许一个（limits.allowConcurrent 默认 false）', async () => {

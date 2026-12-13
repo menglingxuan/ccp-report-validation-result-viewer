@@ -44,7 +44,7 @@
       "label": "i18n:taskCfgTypeValidate",
       "desc": "i18n:taskCfgTypeValidateDesc",
       "recommended": true,
-      "rescanAfterRun": true,
+      "rescanAfterRun": false,
       "subcommand": [
         "validate"
       ],
@@ -193,5 +193,9 @@
       "level": "info",
       "text": "i18n:taskCfgWarnLongRun"
     }
-  ]
+  ],
+  "ui": {
+    "copyOutput": false,
+    "downloadOutput": false
+  }
 }

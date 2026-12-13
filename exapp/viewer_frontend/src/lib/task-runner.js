@@ -282,6 +282,9 @@ export function normalizeTaskConfig(raw) {
   }).filter(function (w) { return !!w.text; });
 
   const limitsRaw = obj(r.limits);
+  // 结果页的几颗按钮做成了配置项：某些环境（如 prod）不希望用户把输出带走，
+  // 直接把按钮藏掉（不写 = 显示，只有显式 false 才隐藏）。
+  const uiRaw = obj(r.ui);
   return {
     enabled: r.enabled !== false,
     cli: cli,
@@ -289,6 +292,10 @@ export function normalizeTaskConfig(raw) {
     steps: steps,
     extraOptions: extraOptions,
     warnings: warnings,
+    ui: {
+      copyOutput: uiRaw.copyOutput !== false,
+      downloadOutput: uiRaw.downloadOutput !== false,
+    },
     limits: {
       maxOutputBytes: posInt(limitsRaw.maxOutputBytes, 5 * 1024 * 1024),
       allowConcurrent: limitsRaw.allowConcurrent === true,
@@ -352,6 +359,8 @@ export function sanitizeTaskConfig(cfg) {
     },
     extraOptions: sanitizeOptionList(c.extraOptions),
     warnings: c.warnings.map(function (w) { return { id: w.id, level: w.level, text: w.text, when: w.when.slice() }; }),
+    // 结果页按钮开关（纯展示开关）
+    ui: { copyOutput: c.ui.copyOutput !== false, downloadOutput: c.ui.downloadOutput !== false },
     limits: { maxOutputBytes: c.limits.maxOutputBytes, allowConcurrent: c.limits.allowConcurrent },
   };
 }
@@ -884,6 +893,10 @@ export class TaskRunner {
       output: '',
       truncated: false,
       cancelRequested: false,
+      // 超时与手动取消必须分开记账：超时是「任务卡死」，取消是「用户主动停」，
+      // 前端据 timedOut 显示不同状态与提示（不再伪装成「已取消」）。
+      timedOut: false,
+      timeoutMs: cli.timeoutMs > 0 ? cli.timeoutMs : 0,
       dir: dir,
       logFile: path.join(dir, 'output.log'),
       stream: null,
@@ -943,13 +956,17 @@ export class TaskRunner {
       if (restOut) self.append(task, 'stdout', restOut);
       const restErr = decoders.stderr.end();
       if (restErr) self.append(task, 'stderr', restErr);
-      const status = task.cancelRequested ? 'cancelled' : (code === 0 ? 'success' : 'failed');
+      const status = task.timedOut ? 'timeout'
+        : (task.cancelRequested ? 'cancelled' : (code === 0 ? 'success' : 'failed'));
       self.finish(task, { status: status, code: code, signal: signal });
     });
 
     if (cli.timeoutMs > 0) {
       task.timeoutTimer = setTimeout(function () {
-        task.cancelRequested = true;
+        if (task.status !== 'running') return;
+        task.timedOut = true;
+        // 输出里留一行明确说明，用户回看日志时不用靠退出码猜原因
+        self.append(task, 'stderr', '\n[超时] 超过 ' + cli.timeoutMs + ' ms 仍未结束，已终止进程。\n');
         self.kill(task);
       }, cli.timeoutMs);
       if (task.timeoutTimer.unref) task.timeoutTimer.unref();
@@ -1019,12 +1036,14 @@ export class TaskRunner {
           status: task.status, code: task.code, signal: task.signal,
           startedAt: task.startedAt, endedAt: task.endedAt, durationMs: task.durationMs,
           truncated: task.truncated, outputBytes: Buffer.byteLength(task.output, 'utf8'),
+          timedOut: task.timedOut === true, timeoutMs: task.timeoutMs || 0,
         }, null, 2) + '\n');
       } catch (e) {}
     }
     this.emit({
       type: 'exit', id: task.id, status: task.status, code: task.code, signal: task.signal,
       durationMs: task.durationMs, truncated: task.truncated, error: task.error || '',
+      timedOut: task.timedOut === true, timeoutMs: task.timeoutMs || 0,
     });
   }
 
@@ -1035,6 +1054,7 @@ export class TaskRunner {
       startedAt: task.startedAt, endedAt: task.endedAt, code: task.code, signal: task.signal,
       output: task.output, truncated: task.truncated, projectCount: task.projectCount,
       durationMs: task.durationMs || 0, error: task.error || '',
+      timedOut: task.timedOut === true, timeoutMs: task.timeoutMs || 0,
     };
   }
 

@@ -59,7 +59,7 @@
     "descriptionEx": true,
     "clearLocalCache": false,
     "homeButton": false,
-    "taskWizard": false
+    "taskWizard": true
   },
   "healthOptions": {
     "mode": "fields",

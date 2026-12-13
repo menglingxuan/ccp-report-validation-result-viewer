@@ -937,6 +937,8 @@
       THEMES.forEach(function (th) { const o = document.createElement('option'); o.value = th[0]; o.textContent = t(th[1]); ts.appendChild(o); });
       ts.value = THEME;
       document.getElementById('langSelect').value = LANG;
+      // 页面语言跟着走：屏幕阅读器发音、:lang() 选择器与中英混排换行都依赖它
+      document.documentElement.lang = LANG;
     }
     function setLang(lang) { LANG = lang; applyStaticText(); render(); renderBatchDock(); renderBatchPanel(); renderBatchBadge(); renderForceBanner(); savePrefs(); }
 

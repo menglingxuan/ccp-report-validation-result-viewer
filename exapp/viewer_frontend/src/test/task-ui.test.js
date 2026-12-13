@@ -621,3 +621,47 @@ test('演示 CLI：默认走 Java 单文件版，且带 --simulate-fail 之类�
   const demo = read(path.join(SRC, 'tools', 'demo-task-cli.mjs'));
   assert.match(demo, /--simulate-fail/, 'Node 版演示 CLI 保留');
 });
+
+test('任务信息页输入要立刻刷新命令预览（与其它输入框一致）', () => {
+  // 回归：twName / twDesc / twTags 曾只调 syncFoot()，预览条停留在上一次的命令
+  assert.match(WIZARD, /if \(el\.id === 'twName'\) \{ st\.meta\.name = el\.value; syncFoot\(\); requestPreview\(\); return; \}/, '任务名输入 → 刷新预览');
+  assert.match(WIZARD, /if \(el\.id === 'twDesc'\) \{ st\.meta\.desc = el\.value; syncFoot\(\); requestPreview\(\); return; \}/, '描述输入 → 刷新预览');
+  assert.match(WIZARD, /if \(el\.id === 'twTags'\) \{ st\.meta\.tags = el\.value; syncFoot\(\); requestPreview\(\); return; \}/, '标签输入 → 刷新预览');
+});
+
+test('超时与手动取消要区分开：状态 / 徽标 / 底栏提示都单独处理', () => {
+  // 服务端：超时独立记账，不再复用 cancelRequested
+  assert.match(RUNNER, /timedOut: false,/, '任务对象要有 timedOut 标志');
+  assert.match(RUNNER, /task\.timedOut = true;/, '超时回调置 timedOut');
+  assert.match(RUNNER, /const status = task\.timedOut \? 'timeout'/, '超时 → status=timeout');
+  assert.match(RUNNER, /\[超时\] 超过 ' \+ cli\.timeoutMs \+ ' ms/, '输出里要留超时说明');
+  // 前端：四种状态各自有文案 / 徽标，底栏给超时提示
+  assert.match(WIZARD, /if \(st\.status === 'timeout'\) return '<span class="tw-badge warn">'/, '侧栏要有「超时」徽标');
+  assert.match(WIZARD, /res\.status === 'timeout' \? 'timeout'/, 'finishRun 要识别 timeout');
+  assert.match(WIZARD, /st\.result\.timedOut[\s\S]{0,140}taskTimeoutNotice/, '底栏要显示超时提示');
+  LANGS.forEach((lang) => {
+    assert.equal(typeof I18N[lang].taskStatusTimeout, 'string', lang + '.taskStatusTimeout 缺失');
+    assert.match(I18N[lang].taskTimeoutNotice, /\{ms\}/, lang + '.taskTimeoutNotice 需要 {ms}');
+  });
+});
+
+test('<html lang> 跟随语言切换（屏幕阅读器 / :lang() 依赖它）', () => {
+  assert.match(APP, /document\.documentElement\.lang = LANG;/, 'applyStaticText 里要同步 <html lang>');
+});
+
+test('结果页按钮开关：ui.copyOutput / ui.downloadOutput，prod 默认隐藏（含重新扫描批次）', () => {
+  // 前端：两颗按钮都过 uiOn()，只有显式 false 才不渲染
+  assert.match(WIZARD, /function uiOn\(name\) \{[\s\S]{0,140}return u\[name\] !== false;/, 'uiOn：只有显式 false 才关');
+  assert.match(WIZARD, /\(uiOn\('copyOutput'\)[\s\S]{0,160}data-tw-copyterm/, '【复制输出】受 ui.copyOutput 控制');
+  assert.match(WIZARD, /\(uiOn\('downloadOutput'\)[\s\S]{0,160}data-tw-dl/, '【下载输出】受 ui.downloadOutput 控制');
+  // 服务端：只认 === false，不写=显示；并下发到浏览器
+  const RUNNER_SRC = read(path.join(SRC, 'lib', 'task-runner.js'));
+  assert.match(RUNNER_SRC, /copyOutput: uiRaw\.copyOutput !== false,/, 'normalize：默认开');
+  assert.match(RUNNER_SRC, /ui: \{ copyOutput: c\.ui\.copyOutput !== false, downloadOutput: c\.ui\.downloadOutput !== false \}/, 'sanitize：下发 ui.*');
+
+  // 配置：dev/test 全开；prod 三颗全隐藏
+  assert.deepEqual(TASK_CFG.ui, { copyOutput: true, downloadOutput: true }, 'dev/test 显示两颗按钮');
+  assert.equal(TASK_CFG.taskTypes.find((x) => x.id === 'validate').rescanAfterRun, true, 'dev/test 显示【重新扫描批次】');
+  assert.deepEqual(TASK_CFG_PROD.ui, { copyOutput: false, downloadOutput: false }, 'prod 隐藏【复制输出】【下载输出】');
+  assert.equal(TASK_CFG_PROD.taskTypes.find((x) => x.id === 'validate').rescanAfterRun, false, 'prod 隐藏【重新扫描批次】');
+});
