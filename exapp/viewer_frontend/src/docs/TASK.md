@@ -117,6 +117,11 @@ task-config.json               没有同名配置时共用的默认
 |---------|------|------|
 | `type` | 选择任务类型（下载报告 / 新的验证） | 子命令 `taskTypes[].subcommand` |
 | `date` | 报告日期（默认「昨天」） | `steps.date.flag` + `steps.date.joining` |
+
+- `steps.date.defaultOffsetDays`：默认日期相对「今天」的偏移（默认 `-1` = 昨天）；
+- `steps.date.timeZone`：算「今天」用的时区（IANA 名称），**默认固定 `Asia/Hong_Kong`**，不再看浏览器 / 本机时区
+  （用户机器设成 UTC 等也会按香港时间算「昨天」）；可改成 `Asia/Shanghai` 等；写错时区名时回落到香港时间，不报错；
+  向导日期页的说明文案会把这个时区显示出来（`taskDateHint` 里的 `{tz}`）。
 | `env` | 环境 A / B / C（**必填，默认不选**：没选不能进下一步，可以回上一步） | `steps.env.flag` + `steps.env.values` + `steps.env.joining` + `steps.env.required` |
 | `projects` | 验证项目：多行文本或选择文件，换行/逗号/分号/空格分隔，自动去重；可配多个**选项卡**（每页一个参数名） | `steps.projects.flag`（逗号拼接成一个参数）+ `.joining` + `.subprojects[]` + `.file` |
 | `options` | 额外参数：勾选条目 → 按 `type` 展开（开关 / 多选 / 文件），每一项自己绑参数；可按类型专属配置 | `extraOptions[].type` + `.flag` + `.args` + `.joining` + `.separator` + `.pathStyle` + `.pathMode` + `.when` |
@@ -162,13 +167,13 @@ task-config.json               没有同名配置时共用的默认
       "extraOptions": [{ "id": "strict", "label": "严格模式", "type": "bool", "flag": "--strict" }] },
   ],
   "steps": {
-    "date": { "flag": "--date", "joining": "=", "defaultOffsetDays": -1 },
+    "date": { "flag": "--date", "joining": "=", "defaultOffsetDays": -1, "timeZone": "Asia/Hong_Kong" },
     "env": { "flag": "--env", "joining": "=", "required": true, "default": "", "values": [{ "id": "A", "label": "环境 A", "desc": "生产环境" }, { "id": "B", "label": "环境 B", "desc": "测试环境" }] },
     "projects": {
       "flag": "--projects", "joining": "=", "separator": ",", "required": true, "maxItems": 2000,
       "label": "项目 Id",
       "subprojects": [{ "flag": "--subprojects", "label": "子项目 Id", "desc": "按子项目 id 传递" }],
-      "file": { "flag": "--projects-file", "pathStyle": "win", "pathMode": "relative" }
+      "file": { "flag": "--projects-file", "pathStyle": "win", "pathMode": "relative", "expandContent": true }
     },
     "meta": {
       "name": { "flag": "--task-name", "joining": "=", "maxLength": 120 },
@@ -204,7 +209,20 @@ task-config.json               没有同名配置时共用的默认
   - 全局 `warnings[]`：`when` 写任务类型 id 表示只对该类型显示，空数组 = 所有类型；
   - 类型内的 `taskTypes[].warnings[]`：跟着该类型走，与其它类型**完全分开配置**（例如下载报告的
     「同名文件会被覆盖」只出现在下载报告里）。两者在 `warnings` 步骤里合并展示；
-- 只要该类型包含 `warnings` 步骤、且解析出至少一条提醒，就必须勾选「我已知悉」才能执行；
+- **`errors[]`（错误消息）**：与 `warnings` 同形状、同一套合并规则（全局 `when` 圈定类型 + 类型内
+  `taskTypes[].errors[]`），只是**没有 `level`**、行样式是红色 + `✕` 图标，并且**永远排在 warnings 前面**：
+
+```jsonc
+"errors": [
+  { "id": "prodData", "text": "环境 C 指向生产数据，请再次确认", "when": ["validate"] }
+],
+"taskTypes": [
+  { "id": "validate", "errors": [{ "id": "scope", "text": "验证项目清单有误将直接污染批次数据" }] }
+]
+```
+
+- 只要该类型包含 `warnings` 步骤、且解析出至少一条**提醒或错误**，就必须勾选「我已知悉」才能执行
+  （`errors` 同样参与确认门槛，但不阻止执行）；
 - `limits.allowConcurrent` 默认 `false`：同一时间只允许一个任务；
 - `cli.command` 与 `cli.script` 都为空时向导会显示「尚未配置 CLI」，前端入口不出现。
 
@@ -218,7 +236,11 @@ task-config.json               没有同名配置时共用的默认
   "flag": "--projects",            // 父项的参数名 = 第一个选项卡（默认值）
   "label": "项目 Id",             // 第一个选项卡的标题（留空用步骤名兜底）
   "subprojects": [                 // 额外选项卡：每项一处参数名
-    { "flag": "--subprojects", "label": "子项目 Id", "desc": "按子项目 id 传递" }
+    {
+      "flag": "--subprojects", "label": "子项目 Id", "desc": "按子项目 id 传递",
+      // 可选：这个选项卡单独绑定的文件参数（不写就回落父级 projects.file）
+      "file": { "flag": "--subprojects-file", "pathStyle": "linux", "pathMode": "absolute", "expandContent": false }
+    }
   ],
   "file": { "flag": "--projects-file", "pathStyle": "win", "pathMode": "relative" }
 }
@@ -230,8 +252,10 @@ task-config.json               没有同名配置时共用的默认
 | `subprojects[].flag` | 切到这个选项卡时用的参数名；与父项同名、重复、为空的项会被丢掉 |
 | `subprojects[].label` | 选项卡标题（界面上显示的就是它），留空 = 直接用 `flag` |
 | `subprojects[].desc` | 选项卡的悬停提示（`title`），不再占界面版面 |
+| `subprojects[].file` | 可选，形状与 `steps.projects.file` 完全一致；**当前选项卡配了就用它的**（参数名 / 路径风格都跟着变），没配才回落 `steps.projects.file` |
 
 - **只发送当前选项卡的 id**，参数名跟着选项卡变（`--projects=P-1,P-2` ⇄ `--subprojects=P-1,P-2`），不会两个参数一起带；
+  （如果选了文件且该层配了 `file.flag`，连这个 id 参数也不出，只出文件参数 —— 见下一节）
 - 每个选项卡的输入内容各自保存，来回切不会串；`required` / `maxItems` / 校验规则对当前选项卡生效；
 - 命令预览始终显示当前选项卡拼出的那个参数，不会「默默丢掉选的东西」。
 
@@ -239,11 +263,18 @@ task-config.json               没有同名配置时共用的默认
 
 | 字段 | 默认 | 作用 |
 |---|---|---|
-| `flag` | 空 | 非空时出现可编辑的路径框，并把路径作为一个独立参数传递；为空则只把文件内容读进输入框 |
-| `pathStyle` | `"win"` | 分隔符风格：`win` → `dir\sub\ids.txt`，`linux` → `dir/sub/ids.txt` |
-| `pathMode` | `"relative"` | `relative` → 相对 `cli.cwd`（已给相对路径的保持原样）；`absolute` → 相对 `cli.cwd` 解析成绝对路径 |
+| `flag` | 空 | 非空时这个文件会作为一个独立参数传递；为空则只把文件内容读进输入框 |
+| `expandContent` | `true` | 传给命令行的是**文件内容**（按输入框规则拆开、去重，再用 `projects.separator` 连起来，如 `--projects-file=12121,234235`）；`false` 时才传文件名 / 路径（这时才出现可编辑的路径框） |
+| `pathStyle` | `"win"` | 分隔符风格：`win` → `dir\sub\ids.txt`，`linux` → `dir/sub/ids.txt`（仅 `expandContent: false` 时用） |
+| `pathMode` | `"relative"` | `relative` → 相对 `cli.cwd`（已给相对路径的保持原样）；`absolute` → 相对 `cli.cwd` 解析成绝对路径（仅 `expandContent: false` 时用） |
 
-- 选完文件后路径框先填**文件名**（相对路径），可以手动改成 `batches/2026-08-16/ids.txt` 或 `E:/data/ids.txt`；
+- 选完文件后：`expandContent: false` 时路径框先填**文件名**（相对路径，可手改）；默认（`true`）不给路径框（路径不进命令行，显示文件名即可）；
+- **选了文件且配了 `file.flag` 时，`file.flag` 顶掉 `projects.flag` / `subprojects.flag`**：命令行只出文件参数
+  （`--projects-file=…` 或 `subprojects[].file.flag`），不再同时带 `--projects=` / `--subprojects=` 的 id 列表；
+  `file.flag` 为空（含 subproject 没配 file 且父级也没配）、或（`expandContent: false` 时）路径为空 / 清洗后为空 → 回落成 id 列表参数；
+- 没选文件（路径为空）→ 不管 `expandContent` 是什么，都还是传 `--projects=` / `--subprojects=` 的 id 列表；
+- 选项卡（`subprojects[].file`）配了自己的 `file` 时，这个文件参数改用它那一份（`flag` / `expandContent` / `pathStyle` / `pathMode` 都按它算）；
+  没配该字段的选项卡仍用这里的 `projects.file`；配了但 `flag` 为空 → 该选项卡不把文件当参数传，只读内容进输入框；
 - 留空 = 不带这个参数（它**不是必填**，不影响「命令是否完整」）；
 - 路径里的控制字符会被剔除、长度封顶 500；还是没走到 `projects` 这一步时，预览里也不会出现它。
 
@@ -253,7 +284,7 @@ task-config.json               没有同名配置时共用的默认
 
 ```jsonc
 "extraOptions": [
-  { "id": "force",  "label": "跳过前置校验", "type": "bool", "flag": "--force" },
+  { "id": "force",  "label": "跳过前置校验", "desc": "不跑前置校验，直接执行任务", "type": "bool", "flag": "--force" },
   { "id": "trace",  "label": "输出调试日志", "type": "bool", "flag": "--log-level", "args": ["trace"], "joining": "" },
   { "id": "platforms", "label": "限定平台", "type": "list", "flag": "--platforms",
     "args": ["OTC", "HKTR", "CFTC"], "separator": "," },
@@ -278,6 +309,7 @@ task-config.json               没有同名配置时共用的默认
 |---|---|---|
 | `id` | `opt1`… | 提交时用的键（前端不认识参数名，只传 `id → 值`） |
 | `label` | = `id` | 显示名称。**不要再重复写参数名**，右侧已经显示了 `--xxx` |
+| `desc` | 空 | 可选副标题：配了就在 `label` 下一行显示一行小字说明；不写 / 空串则保持原来的单行样式。同样支持 `i18n:<key>`，不进命令行 |
 | `type` | `"bool"` | `bool` / `list` / `file` / `date` / `input` / `text`（见下表） |
 | `flag` | 必填 | 参数名（`--log-level`）。没有参数名的项会被丢弃 |
 | `joining` | `"="` | flag 与取值之间的拼接符；`""` → 两段式（`--log-level trace`） |
@@ -337,7 +369,7 @@ run-report validate … --force --log-level trace --platforms=OTC,HKTR --ignore-
 |---|---|
 | `label` | 卡片标题（如「下载报告」） |
 | `desc` | 卡片标题下方的一句话（如「走捷径，直接获取报告文件」）；留空则不显示该行 |
-| `recommended` | `true` 的卡片右上角带「★ 推荐路线」角标并换一套强调色；**未配置时按步数最多的一条兜底**，只有一条类型时不显示角标 |
+| `recommended` | 三态、**按任务类型判**：`true` → 该卡片带「★ 推荐路线」角标并换强调色；`false` → 不显示；**允许多条同时为推荐**。全都没写（`null`）时才按步数最多的一条兜底；只有一条类型时不显示角标 |
 | `steps` 长度 | 卡片底部胶囊：`≤ 4` 步显示「轻量 · N 步」，否则「完整 · N 步」 |
 | `rescanAfterRun` | `true` 时该类任务跑完，结果页终端底栏给一颗【重新扫描批次】（默认 false；**验证类默认打开**，纯下载 / 归档类不写） |
 
@@ -492,8 +524,12 @@ src/task-config.json          共用默认
 - **执行只有两个入口**：末页的 `▶` 导航键，或直接按 `Enter`（只在末页、校验通过且预览已就绪时生效；
   多行文本框里 `Enter` 仍是换行，焦点在按钮上时交给原生点击）。底栏不再放重复的「执行」按钮；
 - **一步就能定下来的页选完自动前进**：第一步的「验证路径」卡片、第二步的「日期」、第三步的「环境」，点中即滑到下一页
-  （当帧就切，不留等待）。日期页三种方式都算：点「昨天 / 今天 / 前天」、日历里选一个、输入一个完整日期后按 `↲` 或失焦；
-  逐字键入不触发（`31` 打到第一个 `3` 时值 `…-03` 也是合法日期，会误跳）；清空 / 填一半则留在本页并提示；
+  （当帧就切，不留等待）。日期页四种方式：点「昨天 / 今天 / 前天」、日历里选一个 → 立刻前进；
+  **手动键入日期则要等失焦（或按 `↲`）**才前进——浏览器日期框是分段的，填完「月」就已是合法日期，
+  若此时就翻页根本输不完完整日期（逐字键入时 `change` 只落值，不翻页）；清空 / 填一半则留在本页并提示；
+  年份只收 4 位：日期框带 `max="9999-12-31"`，另有 `clampDateInput()` 把 6 位年份（`202612-12-13`）截回前 4 位；
+  **年份下限 2020**（`MIN_DATE_YEAR`）：早于 2020 时日期框上方那行小标签就地变红，写「年份需为 2020 年及以后」，
+  下一步按钮同时禁用（打字时即时出现，不需要等失焦）；
 - 翻页过渡：新页横向滑入 + 页内元素错峰上浮，旧页克隆成残影原地淡出（交叉溶解，不再闪白）；
   系统开了「减少动态效果」时全部关掉；
 - 步骤进度只保留底部圆点（可点击直达已解锁步骤），顶部不再重复进度条；
@@ -502,11 +538,16 @@ src/task-config.json          共用默认
     去掉只对两条路线成立的虚线装饰，副标题换成「每条路线的参数和步骤各不相同」；
   - 环境 > 4 个：环境卡改成定宽换行网格（`flex: 0 1 176px`，最后一行也居中），小圆标 + 小字号，
     8 个环境正好 4×2 一屏放完；
+  - **额外参数列表限高**（`.tw-opts` 的 `max-height: min(44vh, 300px)` + 自己纵向滚）：条目再多也不会把卡片顶出舞台、
+    压到下方的命令预览条上；整页（`.tw-slide.is-center`）允许压缩，卡片才能真正收缩；
   - 再多就纵向滚动（`.tw-body` 自己滚，滚动条位置永久预留，翻页不会左右跳）；
 - 关窗只认右上角的 ✕（点遮罩 / `ESC` 都不关，执行中也一样）；
 - **从第 2 步起底部常驻命令预览条**，改日期 / 环境 / 项目 / 附加参数都会即时刷新；参数不齐时显示
   「待补全」标签并列出缺失项（预览走 `/api/task/preview` 的 `partial` 模式，不报错）。
-  命令条本身单行省略，鼠标悬停的 `title` 是「将执行的命令：<完整命令>」；
+  命令条本身单行省略，鼠标悬停的 `title` 是「将执行的命令：<完整命令>」；**被省略时命令文字可以点** ——
+  点一下**在鼠标位置**弹出完整命令（复用主列表长文本那个 `.val-panel` 浮层：可拉伸、右上角可复制；
+  光标右边/下边放不下时会自动翻到左侧/上方并夹在视口内），再点一次 / 按 `Esc` / 点外面 / 翻页都会收起；
+  没有溢出时点了不弹；
   配色全部由主题变量推导：浅色主题是一层很淡的强调色浅底（脚注卡），深色主题是比画布暗一级的
   `--surface-2`（凹陷的代码条，和输入框同层），不再写死深色 —— 暖色 / 森林 / 海洋等主题下也协调。
   结果页的终端面板同理：浅色主题用「主题墨色 + 一点强调色」压出深底（不描外框，靠明暗差立住），

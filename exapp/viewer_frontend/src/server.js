@@ -938,8 +938,9 @@ function taskSelectionFrom(data) {
 function taskNeedsAck(sel) {
   const type = TASK_CFG.taskTypes.find(function (t) { return t.id === String((sel && sel.typeId) || '').trim(); });
   if (!type || type.steps.indexOf('warnings') === -1) return false;
-  // 类型专属提醒 + 全局里命中该类型的提醒，任一存在就需要勾选确认
-  if ((type.warnings || []).length) return true;
+  // 类型专属提醒 / 错误 + 全局里命中该类型的，任一存在就需要勾选确认
+  if ((type.errors || []).length || (type.warnings || []).length) return true;
+  if (TASK_CFG.errors.some(function (w) { return !w.when.length || w.when.indexOf(type.id) !== -1; })) return true;
   return TASK_CFG.warnings.some(function (w) { return !w.when.length || w.when.indexOf(type.id) !== -1; });
 }
 
@@ -985,6 +986,7 @@ function handleTaskPost(req, res, isRun) {
         projectCount: plan.projectCount,
         duplicateProjects: plan.duplicateProjects,
         warnings: plan.warnings,
+        errors: plan.errors,
       });
       return;
     }

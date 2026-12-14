@@ -18,10 +18,27 @@ const MAX_DOM_CHARS = 400000;
 // 还没选任务类型时的最小步骤集（与「下载报告」一致），避免步骤条只显示 1 步
 const BASE_TASK_STEPS = ['type', 'date', 'env'];
 
-function pad2(n) { return String(n).padStart(2, '0'); }
-function ymd(d) { return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
-function yesterday() { const d = new Date(); d.setDate(d.getDate() - 1); return ymd(d); }
-function shiftYmd(offsetDays) { const d = new Date(); d.setDate(d.getDate() + Number(offsetDays || 0)); return ymd(d); }
+// 报告日期的时区：默认固定香港时间（UTC+8），不看浏览器/系统时区 ——
+// 用户机器可能设成别的时区（甚至 UTC），「昨天」必须与报表口径一致。
+// 可用配置 steps.date.timeZone 覆盖（IANA 名称，如 "Asia/Shanghai"）。
+const DEFAULT_DATE_TZ = 'Asia/Hong_Kong';
+let DATE_TZ = DEFAULT_DATE_TZ;
+function ymdInTz(offsetDays, tz) {
+  const zone = tz || DEFAULT_DATE_TZ;
+  const fmt = function (z) {
+    return new Intl.DateTimeFormat('en-US', { timeZone: z, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date());
+  };
+  let parts;
+  try { parts = fmt(zone); } catch (e) { parts = fmt(DEFAULT_DATE_TZ); }  // 时区名写错时回落到默认
+  const pick = function (type) {
+    const p = parts.find(function (x) { return x.type === type; });
+    return p ? Number(p.value) : 0;
+  };
+  const base = Date.UTC(pick('year'), pick('month') - 1, pick('day'));
+  return new Date(base + Number(offsetDays || 0) * 86400000).toISOString().slice(0, 10);
+}
+function yesterday() { return ymdInTz(-1, DATE_TZ); }
+function shiftYmd(offsetDays) { return ymdInTz(offsetDays, DATE_TZ); }
 function splitIds(text) {
   const parts = String(text == null ? '' : text).split(/[\s,;，；]+/).map(function (s) { return s.trim(); }).filter(Boolean);
   const seen = new Set();
@@ -106,6 +123,11 @@ export function openTaskWizard(deps) {
   const navPrevEl = backdrop.querySelector('[data-tw-prev]');
   const navNextEl = backdrop.querySelector('[data-tw-next]');
 
+  // 日期框是不是正在被键盘编辑：键盘改值时 change 会在「填完一段」就触发
+  // （填完月份就成合法日期），这时不能翻页，否则根本输不完完整日期；
+  // 手动输入要等失焦（focusout）或回车才滑到下一步。
+  let dateTyping = false;
+
   /* ---------------- 步骤与校验 ---------------- */
 
   function types() { return (st.cfg && st.cfg.taskTypes) || []; }
@@ -125,6 +147,17 @@ export function openTaskWizard(deps) {
   }
   function maxProjects() { return (st.cfg && st.cfg.steps.projects.maxItems) || 2000; }
 
+  // 报告日期的年份下限：报表都是近年数据，早于 2020 的一律不收（提示画在日期框下方，见 syncDateWarn）。
+  const MIN_DATE_YEAR = 2020;
+  function dateYearOf(ymd) {
+    const m = /^(\d{4})-\d{2}-\d{2}$/.exec(String(ymd || ''));
+    return m ? Number(m[1]) : NaN;
+  }
+  function dateYearTooEarly() {
+    const y = dateYearOf(st.date);
+    return Number.isFinite(y) && y < MIN_DATE_YEAR;
+  }
+
   // 默认报告日期：按配置 steps.date.defaultOffsetDays 偏移（默认 -1 = 昨天）。
   // 打开向导与【新报告验证】都走这里，保证两条路径的默认值一致。
   function defaultDate() {
@@ -142,6 +175,8 @@ export function openTaskWizard(deps) {
     }
     if (id === 'date') {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(st.date)) return { ok: false, msg: t('taskDateInvalid') };
+      // 年份早于 2020：不让走（提示用日期框下面那行，不要和底部错误重复一遍）
+      if (dateYearTooEarly()) return { ok: false, msg: '' };
       return { ok: true, msg: '' };
     }
     if (id === 'env') {
@@ -169,9 +204,21 @@ export function openTaskWizard(deps) {
       return { ok: true, msg: '' };
     }
     if (id === 'warnings') {
-      return { ok: st.acknowledged || !warningsOf(st.typeId).length, msg: t('taskWarningsNeedAck') };
+      // 没勾选就不能过：errors / warnings 任一存在都要确认
+      return { ok: st.acknowledged || !(errorsOf(st.typeId).length + warningsOf(st.typeId).length), msg: t('taskWarningsNeedAck') };
     }
     return { ok: true, msg: '' };
+  }
+
+  // 错误消息（errors）：与 warnings 同一套合并规则（全局按 when 圈定 + 类型自带的），
+  // 界面上永远排在 warnings 前面。
+  function errorsOf(typeId) {
+    const ty = types().find(function (x) { return x.id === typeId; }) || null;
+    const own = (ty && ty.errors) || [];
+    const shared = ((st.cfg && st.cfg.errors) || []).filter(function (w) {
+      return !w.when || !w.when.length || w.when.indexOf(typeId) !== -1;
+    });
+    return shared.concat(own);
   }
 
   function warningsOf(typeId) {
@@ -222,7 +269,7 @@ export function openTaskWizard(deps) {
   // 第一步（类型）有专门的「路径卡片」版式（自带标题），不在这里取文案。
   function slideMeta(id) {
     const map = {
-      date: { title: t('taskDateTitle'), lead: t('taskDateHint') },
+      date: { title: t('taskDateTitle'), lead: t('taskDateHint').replace('{tz}', DATE_TZ) },
       env: { title: t('taskStepEnv'), lead: t('taskEnvHint') },
       projects: { title: t('taskProjectsTitle'), lead: t('taskProjectsHint') },
       options: { title: t('taskStepOptions'), lead: t('taskOptionsHint') },
@@ -251,22 +298,25 @@ export function openTaskWizard(deps) {
   };
   const PATH_ART_FALLBACK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="7.6"/><path d="M12 8.4v3.6l2.4 1.6"/></svg>';
 
-  // 推荐路线：配置里标了 recommended 的优先；没标就取步数最多的那条（通常是「完整」路线）
-  function recommendedTypeId(list) {
-    const pick = list.find(function (ty) { return ty.recommended === true; });
-    if (pick) return pick.id;
+  // 推荐路线：**按任务类型判** —— recommended === true 的就推荐（可同时多条）；
+  // 显式 false 的不推荐；全都未写（null / undefined）时才按步数最多那条兜底（兼容旧配置）
+  function recommendedTypeIds(list) {
+    const picks = list.filter(function (ty) { return ty.recommended === true; })
+      .map(function (ty) { return ty.id; });
+    if (picks.length) return picks;
+    if (list.some(function (ty) { return ty.recommended === false; })) return [];
     let best = list[0];
     list.forEach(function (ty) {
       if (((ty.steps || []).length) > ((best.steps || []).length)) best = ty;
     });
-    return best ? best.id : '';
+    return best ? [best.id] : [];
   }
 
   function typeStepHTML() {
     const list = types();
     if (!list.length) return '<div class="tw-empty">' + esc(t('taskNoTypes')) + '</div>';
     // 只有一条路线时不做「推荐」区分，避免自己给自己挂牌
-    const recId = list.length > 1 ? recommendedTypeId(list) : '';
+    const recIds = list.length > 1 ? recommendedTypeIds(list) : [];
     // 超过 3 条路线就走紧凑版式（4 列、小图标、去掉“两条路线汇聚”的装饰）
     const many = list.length > 3;
     return '<div class="tw-paths' + (many ? ' is-many' : '') + '">' +
@@ -280,7 +330,7 @@ export function openTaskWizard(deps) {
         '</svg>' +
         '<div class="tw-paths-grid">' + list.map(function (ty) {
           const on = ty.id === st.typeId;
-          const rec = ty.id === recId;
+          const rec = recIds.indexOf(ty.id) !== -1;
           const n = (ty.steps || []).length;
           const kind = n <= 4 ? t('taskPathKindLight') : t('taskPathKindFull');
           return '<button type="button" class="tw-path' + (on ? ' on' : '') + (rec ? ' is-rec' : '') + '"' +
@@ -299,6 +349,27 @@ export function openTaskWizard(deps) {
 
   const CALENDAR_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.6" y="5.2" width="16.8" height="15.2" rx="2.8"/><path d="M3.6 9.9h16.8"/><path d="M8.3 3.1v4.2"/><path d="M15.7 3.1v4.2"/></svg>';
 
+  // 原生日期框的「年」段最多能敲 6 位（Chrome 上限 275760），会输成 202612-12-13。
+  // 除了给两个日期框加 max="9999-12-31" 让浏览器自己卡住，这里再兜一层：
+  // 年超过 4 位就截成前 4 位（与「年只允许 4 位」的约定一致，不把怪日期下发给 CLI）。
+  function clampDateInput(el) {
+    if (!el || !el.value) return;
+    const m = /^(\d{4,})-(\d{2})-(\d{2})$/.exec(el.value);
+    if (!m) return;
+    el.value = m[1].slice(0, 4) + '-' + m[2] + '-' + m[3];
+  }
+
+  // 年份早于下限的提示：直接改日期框上方那行小字（不整页重绘，否则输入框会丢焦点；
+  // 也不另占一行高度 —— 日期卡片本来就顶得满，再加一行会被预览条裁掉）。
+  // 打字过程中每敲一下都会走 syncFoot → 这里，所以「输入时」就能看到提示。
+  function syncDateWarn() {
+    const k = document.getElementById('twDateFieldK');
+    if (!k) return;
+    const bad = dateYearTooEarly();
+    k.classList.toggle('is-bad', bad);
+    k.textContent = bad ? t('taskDateYearMin').replace('{year}', String(MIN_DATE_YEAR)) : t('taskDateLabel');
+  }
+
   // 第二步：大号日期 + 三颗快选胶囊 + 带图标的日期框（居中版式）
   function dateStepHTML() {
     const quick = [[-1, t('taskDateYesterday')], [0, t('taskDateToday')], [-2, t('taskDateDayBefore')]];
@@ -309,8 +380,8 @@ export function openTaskWizard(deps) {
           return '<button type="button" class="tw-chipbtn' + on + '" data-tw-quickdate="' + q[0] + '">' + esc(q[1]) + '</button>';
         }).join('') + '</div>' +
         '<div class="tw-datefield">' +
-          '<span class="tw-datefield-k">' + esc(t('taskDateLabel')) + '</span>' +
-          '<input type="date" class="tw-datefield-in" id="twDate" value="' + esc(st.date) + '" aria-label="' + esc(t('taskDateLabel')) + '">' +
+          '<span class="tw-datefield-k" id="twDateFieldK" aria-live="polite">' + esc(t('taskDateLabel')) + '</span>' +
+          '<input type="date" class="tw-datefield-in" id="twDate" value="' + esc(st.date) + '" max="9999-12-31" aria-label="' + esc(t('taskDateLabel')) + '">' +
           '<button type="button" class="tw-datefield-ico" data-tw-datepick tabindex="-1" aria-label="' + esc(t('taskDateLabel')) + '">' + CALENDAR_ICON + '</button>' +
         '</div>' +
       '</div>';
@@ -348,12 +419,18 @@ export function openTaskWizard(deps) {
   // 后面是配置里的 subprojects（每个对象一处参数名 + 选项卡标题 + 说明）。
   function projTabs() {
     const p = (st.cfg && st.cfg.steps && st.cfg.steps.projects) || {};
-    const main = { flag: p.flag || '--projects', label: p.label || t('taskProjectsTitle'), desc: '' };
+    // 父项（默认选项卡）用父级 projects.file；subprojects 各自带自己的 file（null = 没配，回落父级）
+    const main = { flag: p.flag || '--projects', label: p.label || t('taskProjectsTitle'), desc: '', file: p.file || null };
     return [main].concat(p.subprojects || []);
   }
   function projActiveTab() {
     const list = projTabs();
     return list.find(function (x) { return x.flag === st.projTab; }) || list[0];
+  }
+  // 当前选项卡生效的 file 配置（选项卡自带优先，没配回落父级 projects.file）
+  function projFileCfg() {
+    const conf = (st.cfg && st.cfg.steps && st.cfg.steps.projects) || {};
+    return projActiveTab().file || conf.file || {};
   }
   // 当前选项卡下的输入内容（每个选项卡各自一份，切回来不会丢）
   function projText() {
@@ -387,8 +464,11 @@ export function openTaskWizard(deps) {
     // 有选项卡时输入区少一行：多出来的高度留给选项卡，卡片整体高度不至于把小窗口撑到要滚动
     const rows = tabs.length > 1 ? 4 : 5;
     // 选中的文件要不要单独绑定一个参数，由配置决定（file.flag 为空时只把内容读进输入框）
-    const fileCfg = conf.file || {};
-    const fileHTML = fileCfg.flag
+    // 当前选项卡（subproject）自己有 file 配置就用它的，没配才回落到父级 projects.file
+    const fileCfg = active.file || conf.file || {};
+    // expandContent（默认 true）= 传给命令行的是文件内容（就是输入框里那些 id），不是路径，
+    // 所以这时不给可编辑的路径框（给了也不会进命令行）
+    const fileHTML = (fileCfg.flag && fileCfg.expandContent === false)
       ? '<input type="text" class="tw-textarea tw-filepath" id="twFilePath" spellcheck="false" value="' + esc(st.filePath) + '"' +
         ' placeholder="' + esc(t('taskProjectsFilePathPh')) + '"' +
         ' title="' + esc(t('taskProjectsFilePathTip').replace('{flag}', fileCfg.flag)) + '">'
@@ -497,7 +577,7 @@ export function openTaskWizard(deps) {
     const ph = o.placeholder;
     if (o.type === 'date') {
       return '<div class="tw-subpanel">' +
-          '<input type="date" class="tw-input tw-fielddate" data-tw-optfree="' + esc(o.id) + '" value="' + esc(v) + '">' +
+          '<input type="date" class="tw-input tw-fielddate" data-tw-optfree="' + esc(o.id) + '" value="' + esc(v) + '" max="9999-12-31">' +
         '</div>';
     }
     if (o.type === 'text') {
@@ -540,13 +620,15 @@ export function openTaskWizard(deps) {
             '<label class="tw-opt">' +
               '<input type="checkbox" data-tw-opt="' + esc(o.id) + '"' + (on ? ' checked' : '') + '>' +
               '<span class="tw-opt-label">' + esc(o.label) + '</span>' +
+              // desc 配了才多一行副标题；不配时 DOM 与原来完全一致
+              (o.desc ? '<span class="tw-opt-desc">' + esc(o.desc) + '</span>' : '') +
               '<code class="tw-opt-args" data-tw-optcode="' + esc(o.id) + '">' + esc(optArgv(o)) + '</code>' +
             '</label>' +
             panel +
           '</div>';
       }).join('') + '</div>'
       : '<div class="tw-empty">' + esc(t('taskOptionsNone')) + '</div>';
-    return '<div class="tw-card tw-card-wide">' + rows + '</div>';
+    return '<div class="tw-card tw-card-wide tw-optcard">' + rows + '</div>';
   }
 
   // ⑥ 任务信息：一张卡内三组「小标签在上、控件在下」的字段（与日期页的日期框同一套堆叠结构）。
@@ -565,15 +647,21 @@ export function openTaskWizard(deps) {
 
   // ⑦ 执行前提醒：一张卡内是提醒清单 + 底部的「我已知悉」确认行（未勾选不能执行）。
   function warningsStepHTML() {
+    // errors 永远排在 warnings 前面（两类各自保持配置顺序）
+    const errs = errorsOf(st.typeId);
     const list = warningsOf(st.typeId);
-    if (!list.length) return '<div class="tw-card"><div class="tw-empty">' + esc(t('taskWarningsNone')) + '</div></div>';
+    if (!errs.length && !list.length) return '<div class="tw-card"><div class="tw-empty">' + esc(t('taskWarningsNone')) + '</div></div>';
+    const rowHTML = function (text, cls, ico) {
+      return '<li class="tw-warn ' + cls + '">' +
+          '<span class="tw-warn-ico">' + ico + '</span>' +
+          '<span class="tw-warn-text">' + esc(text) + '</span>' +
+        '</li>';
+    };
     return '<div class="tw-card tw-card-wide">' +
-        '<ul class="tw-warns">' + list.map(function (w) {
-          return '<li class="tw-warn ' + (w.level === 'warn' ? 'is-warn' : 'is-info') + '">' +
-            '<span class="tw-warn-ico">' + (w.level === 'warn' ? '!' : 'i') + '</span>' +
-            '<span class="tw-warn-text">' + esc(w.text) + '</span>' +
-          '</li>';
-        }).join('') + '</ul>' +
+        '<ul class="tw-warns">' +
+        errs.map(function (w) { return rowHTML(w.text, 'is-err', '✕'); }).join('') +
+        list.map(function (w) { return rowHTML(w.text, (w.level === 'warn' ? 'is-warn' : 'is-info'), (w.level === 'warn' ? '!' : 'i')); }).join('') +
+        '</ul>' +
         '<label class="tw-ack"><input type="checkbox" id="twAck"' + (st.acknowledged ? ' checked' : '') + '> ' + esc(t('taskWarningsAck')) + '</label>' +
       '</div>';
   }
@@ -657,6 +745,7 @@ export function openTaskWizard(deps) {
 
   function render() {
     if (st.view === 'term') { renderTerm(); return; }
+    closeCmdPanel();   // 翻页 / 重绘时旧命令已失效，浮层一并收起
     const id = stepId();
     const paths = id === 'type';
     const anim = st.anim;   // 'next' | 'prev' | ''（只有翻页才做过渡，普通重绘不做）
@@ -716,6 +805,53 @@ export function openTaskWizard(deps) {
     previewBarEl.title = cmd ? t('taskPreviewTitleTip').replace('{cmd}', cmd) : t('taskPreviewTitle');
     previewBarEl.setAttribute('aria-label', t('taskPreviewTitle'));
     previewBarEl.innerHTML = '<span class="tw-prevbar-prompt" aria-hidden="true">&gt;_</span>' + body;
+    syncPreviewClip();
+  }
+
+  // 命令比命令条宽（单行省略）时打个 is-clipped，鼠标变成可放大图标，点击可弹完整命令
+  function syncPreviewClip() {
+    const codeEl = previewBarEl && previewBarEl.querySelector('code');
+    if (!codeEl) return;
+    codeEl.classList.toggle('is-clipped', codeEl.scrollWidth > codeEl.clientWidth + 1);
+  }
+
+  // 完整命令浮层（复用主列表那个长文本 .val-panel 的皮肤）：出现在鼠标处，位置夹在视口内
+  let cmdPanel = null;
+  function closeCmdPanel() {
+    if (cmdPanel) { cmdPanel.remove(); cmdPanel = null; }
+  }
+  function openCmdPanel(x, y, text) {
+    if (cmdPanel) { closeCmdPanel(); return; }   // 再点一次收起
+    const panel = document.createElement('div');
+    panel.className = 'val-panel tw-cmdpanel';
+    panel.innerHTML =
+      '<pre class="val-panel-pre">' + esc(text) + '</pre>' +
+      '<button class="val-panel-copy" type="button" data-tw-copypanel title="' + esc(t('taskCopy')) + '" aria-label="' + esc(t('taskCopy')) + '">⧉</button>';
+    document.body.appendChild(panel);
+    const pw = panel.offsetWidth, ph = panel.offsetHeight;
+    // 跟随鼠标：以光标为锚点，右下放不下就往左上翻，整体夹在视口内
+    let left = x + 10;
+    let top = y + 14;
+    if (left + pw > window.innerWidth - 8) left = Math.max(8, x - pw - 10);
+    if (top + ph > window.innerHeight - 8) top = Math.max(8, y - ph - 14);
+    panel.style.left = left + 'px';
+    panel.style.top = top + 'px';
+    panel.__text = text;
+    panel.addEventListener('click', function (e) {
+      const cp = e.target.closest('[data-tw-copypanel]');
+      if (!cp) return;
+      copyText(panel.__text);
+      cp.classList.add('copied');
+      setTimeout(function () { cp.classList.remove('copied'); }, 1200);
+    });
+    // 点外面 / 点回命令条都收起
+    const outside = function (e) {
+      if (panel.contains(e.target) || e.target.closest('.tw-previewbar code')) return;
+      document.removeEventListener('click', outside, true);
+      closeCmdPanel();
+    };
+    setTimeout(function () { document.addEventListener('click', outside, true); }, 0);
+    cmdPanel = panel;
   }
 
   /* ---------------- 命令预览（打字防抖，离散操作立刻请求） ---------------- */
@@ -765,6 +901,7 @@ export function openTaskWizard(deps) {
     const v = validateStep(stepId());
     const err = document.getElementById('twErr');
     if (err) err.textContent = v.ok ? '' : v.msg;
+    syncDateWarn();
     const last = st.step >= steps().length - 1;
     const canRun = canRunNow();
     if (navPrevEl) { navPrevEl.hidden = st.step === 0 || st.busy; navPrevEl.disabled = st.step === 0; }
@@ -1166,11 +1303,14 @@ export function openTaskWizard(deps) {
     e.preventDefault();
   };
   document.addEventListener('keydown', onBusyKey, true);
+  // 窗口变宽 / 变窄时命令条的「是否被截断」要重算
+  window.addEventListener('resize', syncPreviewClip);
 
   // 键盘：← / → （以及 PageUp / PageDown）翻页；Enter 在末页直接开始执行
   const onNavKey = function (e) {
     if (!document.body.contains(backdrop)) { document.removeEventListener('keydown', onNavKey); return; }
     if (st.busy || st.view === 'term') return;
+    if (e.key === 'Escape' && cmdPanel) { closeCmdPanel(); e.preventDefault(); return; }
     const el = e.target;
     const inTextarea = el && (el.tagName === 'TEXTAREA' || el.isContentEditable);
     const typing = el && (el.tagName === 'INPUT' || inTextarea);
@@ -1180,6 +1320,14 @@ export function openTaskWizard(deps) {
     if (e.key === 'Enter') {
       if (inTextarea) return;
       if (el && el.tagName === 'BUTTON') return;
+      // 日期框里回车 = 确认这次手动输入（与失焦同一条路：合法就进入下一步）
+      if (el && el.id === 'twDate') {
+        st.date = el.value;
+        dateTyping = false;
+        if (!advanceFromDate()) syncFoot();
+        e.preventDefault();
+        return;
+      }
       if (!canRunNow()) return;
       e.preventDefault();
       runTask();
@@ -1215,6 +1363,15 @@ export function openTaskWizard(deps) {
   }
 
   backdrop.addEventListener('click', function (e) {
+    // 命令条：文字被截断时，点一下弹出完整命令（再点一次收起）
+    const codeEl = e.target.closest ? e.target.closest('.tw-previewbar code') : null;
+    if (codeEl && codeEl.classList.contains('is-clipped') && st.preview && st.preview.display) {
+      // 浮层跟着鼠标：有坐标就用光标位置；键盘触发（clientX/Y 为 0）才回退到命令条位置
+      const r = codeEl.getBoundingClientRect();
+      const usePointer = !!(e.clientX || e.clientY);
+      openCmdPanel(usePointer ? e.clientX : r.left + 8, usePointer ? e.clientY : r.top, String(st.preview.display));
+      return;
+    }
     // 关窗只认右上角的 ✕：点遮罩 / 点空白一律不关（避免误点把正在填写或已经跑完的结果关掉）。
     const btn = e.target.closest('button, [data-tw-goto]');
     if (!btn) return;
@@ -1328,6 +1485,7 @@ export function openTaskWizard(deps) {
     if (el.hasAttribute && el.hasAttribute('data-tw-optfree')) {
       const id = el.getAttribute('data-tw-optfree');
       if (!findOpt(id)) return;
+      if (el.type === 'date') clampDateInput(el);
       st.options[id] = el.value;
       syncOptCode(id);
       syncFoot();
@@ -1338,6 +1496,10 @@ export function openTaskWizard(deps) {
     if (el.id === 'twDesc') { st.meta.desc = el.value; syncFoot(); requestPreview(); return; }
     if (el.id === 'twTags') { st.meta.tags = el.value; syncFoot(); requestPreview(); return; }
     if (el.id === 'twDate') {
+      // 年敲成 6 位（202612-12-13）时先拉回来
+      clampDateInput(el);
+      // 段还没填完时 value 是空串（浏览器行为）：此时不要清空大号日期，否则边打字边闪
+      if (!el.value) return;
       st.date = el.value;
       const big = document.getElementById('twBigDate');
       if (big) big.textContent = st.date;
@@ -1350,12 +1512,42 @@ export function openTaskWizard(deps) {
     }
   });
 
+  // 日期框里一旦用键盘（数字 / 退格 / 方向键）改过值，就标记为「手动输入」，
+  // 让 change 不翻页（浏览器的日期框填完月份就成合法日期了）。
+  backdrop.addEventListener('keydown', function (e) {
+    if (e.target && e.target.id === 'twDate') dateTyping = true;
+  });
+
+  // 日期框失焦：手动输入完成后才滑到下一步。
+  // 若焦点落到「自己会改日期 / 自己会翻页」的控件上，交给那颗按钮自己处理，
+  // 否则会抢在它前面用旧值翻页。
+  backdrop.addEventListener('focusout', function (e) {
+    if (st.busy || st.view !== 'wizard') return;
+    const el = e.target;
+    if (!el || el.id !== 'twDate') return;
+    // 已经翻页 / 旧输入框已被重绘移除：浏览器此时也会补一发 focusout，
+    // 别拿那个残留的旧值去覆盖 st.date（否则刚点快捷胶囊选的日期会被冲掉）。
+    if (stepId() !== 'date' || !backdrop.contains(el)) return;
+    dateTyping = false;
+    st.date = el.value;
+    const to = e.relatedTarget;
+    // 焦点落到「自己会改日期 / 自己会翻页」的控件上时别抢跑（快捷胶囊、箭头、步骤点、日历图标、关闭）：
+    // 交给那颗按钮的 click 处理，否则会拿旧日期先跳走。
+    if (to && backdrop.contains(to) && to.closest && to.closest('[data-tw-quickdate],[data-tw-next],[data-tw-prev],[data-tw-goto],[data-tw-datepick],[data-tw-close]')) { syncFoot(); return; }
+    if (!advanceFromDate()) syncFoot();
+  });
+
   backdrop.addEventListener('change', function (e) {
     if (st.busy) return;
     const el = e.target;
-    // 日期：日历里选完 / 输入完（↲ 或失焦）后自动滑到下一步
+    // 日期：日历里选完直接滑到下一步；键盘敲出来的值先只落值，等失焦再走（见 focusout）
     if (el.id === 'twDate') {
+      clampDateInput(el);
       st.date = el.value;
+      const byTyping = dateTyping;
+      dateTyping = false;
+      // 手动输入（含退格 / 方向键）：change 会在填完月份时就触发，此时翻页就输不完完整日期
+      if (byTyping) { syncFoot(); return; }
       // 没定下来（清空 / 填了一半）时不整页重绘，否则输入框会丢焦点，只同步提示
       if (!advanceFromDate()) syncFoot();
       return;
@@ -1404,9 +1596,10 @@ export function openTaskWizard(deps) {
     if (el.id === 'twFile' && el.files && el.files[0]) {
       const file = el.files[0];
       st.fileName = file.name;
-      // 配了「单独绑定参数」时，路径框先填文件名（相对路径，可手改）
-      const conf = (st.cfg && st.cfg.steps && st.cfg.steps.projects) || {};
-      if (conf.file && conf.file.flag) {
+      // 配了「单独绑定参数」时，路径框先填文件名（相对路径，可手改）；
+      // 没路径框（expandContent）也要记下文件名 —— 服务端靠 projectsFile 是否存在判断「选了文件」
+      const fileCfg = projFileCfg();
+      if (fileCfg.flag) {
         st.filePath = file.name;
         const ip = document.getElementById('twFilePath');
         if (ip) ip.value = st.filePath;
@@ -1535,6 +1728,8 @@ export function openTaskWizard(deps) {
     if (st.busy) return;
     stopClock();
     closeEs();
+    closeCmdPanel();
+    window.removeEventListener('resize', syncPreviewClip);
     document.removeEventListener('keydown', onBusyKey, true);
     document.removeEventListener('keydown', onNavKey);
     backdrop.remove();
@@ -1547,6 +1742,8 @@ export function openTaskWizard(deps) {
     // 先按当前语言展开，后面所有渲染只用展开后的纯文本。
     const cfg = localizeTaskConfig(raw, t);
     st.cfg = cfg;
+    // 日期时区：配置 steps.date.timeZone 优先，不写则固定香港时间
+    DATE_TZ = (cfg && cfg.steps && cfg.steps.date && cfg.steps.date.timeZone) || DEFAULT_DATE_TZ;
     if (!cfg || cfg.ok === false || cfg.enabled === false) { fail(t('taskDisabled')); return; }
     if (cfg.configured === false) { fail(t('taskNotConfigured')); return; }
     // 环境默认不选：只有配置显式给了 default 才预选（不再回落到第一个值）。

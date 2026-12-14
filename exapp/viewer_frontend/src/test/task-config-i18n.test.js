@@ -69,6 +69,7 @@ test('task-config*.json：文字字段一律走 i18n 键，且键都已定义', 
     (cfg.taskTypes || []).forEach((t) => {
       texts.push(t.label, t.desc || '');
       (t.warnings || []).forEach((w) => texts.push(w.text));
+      (t.errors || []).forEach((e) => texts.push(e.text));
       (t.extraOptions || []).forEach((o) => texts.push(o.label));
     });
     ((cfg.steps && cfg.steps.env && cfg.steps.env.values) || []).forEach((v) => texts.push(v.label, v.desc || ''));
@@ -78,6 +79,7 @@ test('task-config*.json：文字字段一律走 i18n 键，且键都已定义', 
     }
     (cfg.extraOptions || []).forEach((o) => texts.push(o.label));
     (cfg.warnings || []).forEach((w) => texts.push(w.text));
+    (cfg.errors || []).forEach((e) => texts.push(e.text));
     const hardcoded = texts.filter((t) => t && t.indexOf(TASK_I18N_PREFIX) !== 0);
     assert.deepEqual(hardcoded, [], name + ' 里还有写死的文案：' + hardcoded.join(' / '));
   });

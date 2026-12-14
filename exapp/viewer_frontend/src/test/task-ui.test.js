@@ -79,6 +79,25 @@ test('独立配置文件：task-config.json 结构完整，且与 config.json �
     assert.equal(o.label.indexOf('--'), -1, o.id + ' 的名称不要重复写参数名');
   });
   assert.equal(download.extraOptions, undefined, '下载报告不需要专属项');
+  // 样例配置要覆盖新增能力：errors（全局 + 类型级）、多个项目选项卡 + 每个选项卡自带的 file、file.expandContent
+  [TASK_CFG, TASK_CFG_PROD].forEach((cfg, i) => {
+    const tag = i ? 'prod ' : 'dev ';
+    const v = cfg.taskTypes.find((t) => t.id === 'validate');
+    assert.ok(Array.isArray(cfg.errors) && cfg.errors.length, tag + '要有全局 errors 示例');
+    assert.ok(Array.isArray(v.errors) && v.errors.length, tag + '要有类型级 errors 示例');
+    cfg.errors.concat(v.errors).forEach((e) => {
+      assert.ok(e.id && e.text, tag + 'errors 要有 id 与 text');
+      assert.equal(e.level, undefined, tag + 'errors 不分级（没有 level）');
+    });
+    const proj = cfg.steps.projects;
+    assert.ok(proj.subprojects.length >= 2, tag + '至少两个项目选项卡（父项 + subprojects）');
+    proj.subprojects.forEach((sp) => {
+      assert.ok(sp.file && sp.file.flag, tag + sp.flag + ' 要带自己的 file 参数示例');
+      assert.equal(typeof sp.file.expandContent, 'boolean', tag + sp.flag + ' 要显式写 expandContent');
+    });
+    assert.equal(typeof proj.file.expandContent, 'boolean', tag + 'projects.file 要显式写 expandContent');
+    assert.ok(proj.subprojects.some((sp) => sp.file.expandContent === false), tag + '要有一份 expandContent: false 的写法');
+  });
 });
 
 test('服务端：配置路径可覆盖，且 /api/task/config 不下发 cli', () => {
@@ -195,7 +214,7 @@ test('其余步骤（项目 / 参数 / 任务信息 / 提醒）：统一「居�
   assert.match(proj, /data-tw-pickfile/, '文件导入按钮保留');
   assert.match(WIZARD, /const big = document\.getElementById\('twProjBig'\);/, '输入 / 导入时大号计数同步刷新');
   // ⑤ 额外参数：一张卡内的复选行
-  assert.match(opts, /class="tw-card tw-card-wide"/);
+  assert.match(opts, /class="tw-card tw-card-wide tw-optcard"/, '额外参数卡片带限高类');
   assert.match(opts, /class="tw-opts"/);
   assert.match(opts, /data-tw-opt=/, '勾选接线不变');
   assert.match(opts, /class="tw-opt-args"/, '行内右侧仍展示绑定的命令行参数');
@@ -208,6 +227,14 @@ test('其余步骤（项目 / 参数 / 任务信息 / 提醒）：统一「居�
   assert.match(warn, /class="tw-warns"/);
   assert.match(warn, /class="tw-ack"><input type="checkbox" id="twAck"/, '确认行在卡片底部');
   assert.match(CSS, /\.tw-ack:has\(input:checked\)/, '勾选后确认行上色');
+  // errors 永远排在 warnings 前面（各自保持配置顺序），行样式 / 图标不同
+  assert.match(warn, /errs\.map\(function \(w\) \{ return rowHTML\(w\.text, 'is-err', '✕'\); \}\)/, 'errors 先渲染，红色 + ✕ 图标');
+  assert.match(WIZARD, /errs\.map\(function \(w\) \{ return rowHTML[\s\S]{0,200}list\.map\(function \(w\) \{ return rowHTML/, 'errors 在 warnings 之前');
+  assert.match(WIZARD, /if \(!errs\.length && !list\.length\) return '<div class="tw-card"><div class="tw-empty">'/, '两类都没有才显示空状态');
+  assert.match(WIZARD, /function errorsOf\(typeId\) \{[\s\S]{0,260}st\.cfg\.errors/, 'errors 的合并规则与 warnings 相同');
+  assert.match(WIZARD, /st\.acknowledged \|\| !\(errorsOf\(st\.typeId\)\.length \+ warningsOf\(st\.typeId\)\.length\)/, '有 errors 也要勾选确认');
+  assert.match(CSS, /\.tw-warn\.is-err \{[\s\S]{0,200}color: var\(--fail\);/, '错误行用 --fail 色');
+  assert.match(CSS, /\.tw-warn\.is-err \.tw-warn-ico \{ background: var\(--fail\); \}/, '错误图标底色');
   // 共用版式：第一步之外一律「居中标题 + 一句话 + 卡片」
   assert.match(WIZARD, /function centerSlideHTML\(id, bodyHTML\)/, '所有非第一步共用同一个版式函数');
   assert.match(WIZARD, /const inner = paths \? typeStepHTML\(\) : centerSlideHTML\(id, stepBodyHTML\(\)\);/, '第一步之外都走卡片版式');
@@ -217,7 +244,7 @@ test('验证项目选项卡：subprojects 决定输入框所属选项卡，切�
   const proj = WIZARD.slice(WIZARD.indexOf('function projectsStepHTML()'), WIZARD.indexOf('function optionsStepHTML()'));
   // 配置结构：父项 flag 是默认选项卡，subprojects 里每项一处参数名
   assert.match(WIZARD, /function projTabs\(\)/, '选项卡清单由配置生成');
-  assert.match(WIZARD, /const main = \{ flag: p\.flag \|\| '--projects', label: p\.label \|\| t\('taskProjectsTitle'\), desc: '' \};/, '父项 flag = 默认选项卡');
+  assert.match(WIZARD, /const main = \{ flag: p\.flag \|\| '--projects', label: p\.label \|\| t\('taskProjectsTitle'\), desc: '', file: p\.file \|\| null \};/, '父项 flag = 默认选项卡（并带上父级 file）');
   assert.match(WIZARD, /return \[main\]\.concat\(p\.subprojects \|\| \[\]\);/, 'subprojects 追加在后面');
   assert.match(proj, /data-tw-projtab="' \+ esc\(x\.flag\) \+ '"/, '每个选项卡带自己的参数名');
   assert.equal(/tw-tab-flag/.test(proj), false, '选项卡上不显示参数名（只在 data-tw-projtab / title 里）');
@@ -234,9 +261,10 @@ test('验证项目选项卡：subprojects 决定输入框所属选项卡，切�
   assert.match(WIZARD, /projectsFile: st\.filePath,/, '文件路径也一并下发');
   assert.match(SERVER, /projectsFlag: typeof d\.projectsFlag === 'string' \? d\.projectsFlag : '',/, '接口透传选项卡');
   assert.match(SERVER, /projectsFile: typeof d\.projectsFile === 'string' \? d\.projectsFile : '',/, '接口透传文件路径');
-  // 文件路径框：配置了 file.flag 才单独绑参数
-  assert.match(proj, /const fileCfg = conf\.file \|\| \{\};/, '读 file 配置');
-  assert.match(proj, /fileCfg\.flag\s*\n?\s*\?/, '配了 flag 才出现路径框');
+  // 文件路径框：配置了 file.flag 才单独绑参数；subproject 可自带 file，没配回落父级
+  assert.match(proj, /const fileCfg = active\.file \|\| conf\.file \|\| \{\};/, '按当前选项卡取 file 配置（没配回落父级）');
+  assert.match(proj, /fileCfg\.flag && fileCfg\.expandContent === false/, '只有 expandContent: false 才画可编辑路径框');
+  assert.match(proj, /const fileHTML = \(fileCfg\.flag && fileCfg\.expandContent === false\)\s*\n\s*\?/, '配了 flag 且传路径时才出现路径框');
   assert.match(proj, /id="twFilePath"/, '路径可编辑（相对 / 绝对都行）');
   assert.match(WIZARD, /if \(el\.id === 'twFilePath'\) \{ st\.filePath = el\.value;/, '手改路径');
   assert.match(WIZARD, /st\.filePath = file\.name;/, '选文件后先把文件名填进路径框');
@@ -249,6 +277,7 @@ test('验证项目选项卡：subprojects 决定输入框所属选项卡，切�
     const s = I18N[lang].taskProjectsFilePathPh;
     assert.equal(typeof s, 'string', lang + ' 缺 taskProjectsFilePathPh');
     assert.ok(s.length > 0, lang + ' 的路径框占位符不能为空');
+    assert.match(I18N[lang].taskProjectsFilePathTip, /\{flag\}/, lang + '.taskProjectsFilePathTip 需要 {flag}（不同选项卡参数名不同）');
   });
 });
 
@@ -258,6 +287,11 @@ test('额外参数：初始是复选框列表，勾选后按 type 展开（list 
   assert.match(opts, /<div class="tw-optwrap' \+ \(on \? ' on' : ''\) \+ '">/, '每项一个容器');
   assert.match(opts, /<input type="checkbox" data-tw-opt="' \+ esc\(o.id\)/, '复选框接线不变');
   assert.match(opts, /class="tw-opt-args" data-tw-optcode="/, '右侧显示并标记这一项会加什么参数');
+  // 可选副标题：配置了 desc 才渲染一行，没配时 DOM 与原来完全一致
+  assert.match(opts, /\(o\.desc \? '<span class="tw-opt-desc">' \+ esc\(o\.desc\) \+ '<\/span>' : ''\)/, 'desc 有值才多一行副标题');
+  assert.match(CSS, /\.tw-opt-desc \{[\s\S]{0,200}grid-column: 2 \/ -1; grid-row: 2;/, '副标题占第二行、对齐文字列');
+  assert.match(RUNNER, /desc: str\(x\.desc\)\.trim\(\),/, 'normalize 保留 desc');
+  assert.match(RUNNER, /id: o\.id, label: o\.label, desc: o\.desc \|\| '', type: o\.type/, 'sanitize 下发 desc');
   assert.match(WIZARD, /function optArgv\(o\)/, '参数预览按类型拼');
   assert.match(WIZARD, /const OPT_PLACEHOLDER = '…';/, 'list / file 还没选值时占位');
   // list：候选值渲染成多个复选框，用 separator 连接
@@ -287,6 +321,12 @@ test('额外参数：初始是复选框列表，勾选后按 type 展开（list 
   assert.match(WIZARD, /const opts = optList\(\)\.filter\(optChecked\);/, '侧栏按勾选过滤');
   // CSS
   assert.match(CSS, /\.tw-optwrap \{ border-bottom: 1px solid var\(--border\); \}/, '细线画在整项上（子面板不被切开）');
+  // 条目多时列表自己滚，卡片不越过舞台压到命令预览条上
+  assert.match(opts, /return '<div class="tw-card tw-card-wide tw-optcard">' \+ rows \+ '<\/div>';/, '额外参数卡片带 .tw-optcard');
+  assert.match(CSS, /\.tw-optcard \{ flex: 0 1 auto; min-height: 0; max-height: 100%; \}/, '卡片可以收缩');
+  assert.match(CSS, /\.tw-opts \{[\s\S]{0,400}overflow-y: auto;[\s\S]{0,200}max-height: min\(44vh, 300px\);/, '列表限高 + 内部滚动');
+  assert.match(CSS, /\.tw-opts \{[\s\S]{0,300}overscroll-behavior: contain;/, '滚到底不把整页带着滚');
+  assert.match(CSS, /\.tw-slide\.is-center \{[^}]*min-height: 0;/, '整页允许压缩，卡片收缩才生效');
   assert.match(CSS, /\.tw-subpanel \{[\s\S]{0,120}display: flex/, '子面板');
   assert.match(CSS, /\.tw-subopt\.on \{[\s\S]{0,160}border-color: var\(--accent\)/, '候选值选中态');
   assert.match(CSS, /\.tw-subpanel\.tw-filepick \{[\s\S]{0,80}flex-wrap: nowrap/, 'file 子面板一行到底');
@@ -419,7 +459,7 @@ test('第一步「验证路径」：居中大标题 + 两张大卡片（图标 /
   assert.match(WIZARD, /class="tw-path-pill"><i aria-hidden="true"><\/i>/, '量级胶囊（圆点 + 文案）');
   assert.match(WIZARD, /taskPathKindLight[\s\S]{0,120}taskPathKindFull/, '轻量 / 完整按步数分档');
   assert.match(WIZARD, /class="tw-path-ribbon">★ ' \+ esc\(t\('taskPathRecommended'\)\)/, '推荐角标（星标 + 文案）');
-  assert.match(WIZARD, /function recommendedTypeId\(list\)/, '推荐路线集中在一处判定');
+  assert.match(WIZARD, /function recommendedTypeIds\(list\)/, '推荐路线集中在一处判定');
   assert.match(WIZARD, /ty\.recommended === true/, '配置标了 recommended 的优先');
   assert.match(WIZARD, /class="tw-paths-hint">' \+ esc\(t\('taskPathHint'\)\)/, '底部提示语');
   assert.match(WIZARD, /const paths = id === 'type';/, '第一步单独走 paths 版式');
@@ -442,6 +482,14 @@ test('第一步「验证路径」：居中大标题 + 两张大卡片（图标 /
     assert.ok(ty.desc.length > 0, ty.id + ' 的 desc 不能为空');
   });
   assert.equal(TASK_CFG.taskTypes.filter((t) => t.recommended === true).length, 1, '恰好一条推荐路线');
+  // recommended 按任务类型判：true 就推荐（可多条），false 不推荐，全都未写才兜底
+  assert.match(WIZARD, /const picks = list\.filter\(function \(ty\) \{ return ty\.recommended === true; \}\)/, 'true 的（可多条）都是推荐路线');
+  assert.match(WIZARD, /if \(picks\.length\) return picks;/, '一个或多个 true → 直接用');
+  assert.match(WIZARD, /if \(list\.some\(function \(ty\) \{ return ty\.recommended === false; \}\)\) return \[\];/, '显式 false 且无 true → 不推荐任何一条');
+  assert.match(WIZARD, /const recIds = list\.length > 1 \? recommendedTypeIds\(list\) : \[\];/, '推荐判定返回 id 列表');
+  assert.match(WIZARD, /const rec = recIds\.indexOf\(ty\.id\) !== -1;/, '每张卡各自判是否推荐');
+  assert.match(RUNNER, /recommended: o\.recommended === true \? true : \(o\.recommended === false \? false : null\)/, 'normalize 保三态');
+  assert.match(RUNNER, /recommended: t\.recommended === true \? true : \(t\.recommended === false \? false : null\)/, 'sanitize 保三态');
 });
 
 test('向导外壳：顶栏只留标题 + 关闭，第一步不提供导航键，选中即进入下一步', () => {
@@ -472,14 +520,36 @@ test('第二步「日期」：居中标题 + 大卡片（大号日期 / 快选�
   assert.match(html, /class="tw-bigvalue" id="twBigDate"/, '大号日期是视觉主体');
   assert.match(html, /class="tw-chipbtn' \+ on \+ '" data-tw-quickdate=/, '快选仍是胶囊按钮（昨天 / 今天 / 前天）');
   assert.match(html, /class="tw-datefield"/, '日期框：标签 + 取值 + 图标三段式');
-  assert.match(html, /class="tw-datefield-k">' \+ esc\(t\('taskDateLabel'\)\)/, '框内上方是「报告日期」小标签');
+  assert.match(html, /class="tw-datefield-k" id="twDateFieldK"[^>]*>' \+ esc\(t\('taskDateLabel'\)\)/, '框内上方是「报告日期」小标签');
   assert.match(html, /class="tw-datefield-in" id="twDate"/, '取值仍是原生 date 输入（保留 id 供事件绑定）');
   assert.match(html, /class="tw-datefield-ico" data-tw-datepick/, '右侧日历按钮');
   assert.match(WIZARD, /if \(btn\.hasAttribute\('data-tw-datepick'\)\) \{[\s\S]{0,220}showPicker/, '点日历按钮打开原生选择器（不支持则聚焦）');
-  // 日期步也是「选完就前进」：快捷按钮 / 日历选择 / 输入完成（↲ 或失焦）三种都算
+  // 日期步「选完就前进」：快捷按钮 / 日历选择立即翻页；**手动键入则等失焦或回车**
+  // （原生日期框分段编辑，填完「月」就已经是合法日期，此时翻页根本输不完完整日期）
   assert.match(WIZARD, /function advanceFromDate\(\)/, '日期确定后自动滑到下一步');
   assert.match(WIZARD, /st\.date = shiftYmd\(btn\.getAttribute\('data-tw-quickdate'\)\);[\s\S]{0,160}advanceFromDate\(\)/, '点「昨天 / 今天 / 前天」即前进');
-  assert.match(WIZARD, /if \(el\.id === 'twDate'\) \{[\s\S]{0,200}advanceFromDate\(\)/, '选择 / 输入日期（change）后前进');
+  assert.match(WIZARD, /if \(el\.id === 'twDate'\) \{[\s\S]{0,260}if \(byTyping\) \{ syncFoot\(\); return; \}/, '键盘改值时 change 只落值不翻页');
+  assert.match(WIZARD, /if \(byTyping\) \{ syncFoot\(\); return; \}[\s\S]{0,220}if \(!advanceFromDate\(\)\) syncFoot\(\);/, '日历选择（无键盘的 change）仍立即前进');
+  assert.match(WIZARD, /backdrop\.addEventListener\('keydown', function \(e\) \{[\s\S]{0,140}e\.target\.id === 'twDate'\) dateTyping = true;/, '日期框里按键盘 → 标记手动输入');
+  assert.match(WIZARD, /backdrop\.addEventListener\('focusout', function \(e\) \{[\s\S]{0,900}if \(!advanceFromDate\(\)\) syncFoot\(\);/, '失焦才滑到下一步');
+  assert.match(WIZARD, /if \(stepId\(\) !== 'date' \|\| !backdrop\.contains\(el\)\) return;/, '翻页重绘后不再用旧值覆盖 st.date');
+  assert.match(WIZARD, /if \(el && el\.id === 'twDate'\) \{[\s\S]{0,160}advanceFromDate\(\)/, '日期框里回车 = 确认并前进');
+  assert.match(WIZARD, /if \(!el\.value\) return;/, '段未填完（value 为空）时不清空大号日期');
+  // 年份上限：原生日期框的「年」段能敲到 6 位（Chrome 上限 275760）→ 202612-12-13
+  assert.match(html, /id="twDate"[\s\S]{0,120}max="9999-12-31"/, '日期框带 max，浏览器自己卡住年份');
+  assert.match(WIZARD, /function clampDateInput\(el\) \{[\s\S]{0,200}\.slice\(0, 4\)/, '年超过 4 位就截成前 4 位');
+  assert.match(WIZARD, /if \(el\.id === 'twDate'\) \{\s*\n\s*\/\/ 年敲成 6 位（202612-12-13）时先拉回来\s*\n\s*clampDateInput\(el\);/, 'input 路径兜底');
+  assert.match(WIZARD, /if \(el\.id === 'twDate'\) \{\s*\n\s*clampDateInput\(el\);/, 'change 路径兜底');
+  assert.match(WIZARD, /data-tw-optfree="' \+ esc\(o\.id\) \+ '" value="' \+ esc\(v\) \+ '" max="9999-12-31"/, '额外参数的日期框同样加上限');
+  // 年份下限 2020：不合法时标签位就地变红提示，并禁止前进
+  assert.match(WIZARD, /const MIN_DATE_YEAR = 2020;/, '年份下限 2020');
+  assert.match(WIZARD, /if \(dateYearTooEarly\(\)\) return \{ ok: false, msg: '' \};/, '早于 2020 不让走（提示在日期框内，不重复报一遍）');
+  assert.match(html, /class="tw-datefield-k" id="twDateFieldK" aria-live="polite"/, '标签位带 id + aria-live，供就地改写');
+  assert.match(WIZARD, /function syncDateWarn\(\) \{[\s\S]{0,260}k\.classList\.toggle\('is-bad', bad\);/, '不合法时切红');
+  assert.match(WIZARD, /k\.textContent = bad \? t\('taskDateYearMin'\)/, '提示文案走 i18n');
+  assert.match(WIZARD, /function syncFoot\(\) \{[\s\S]{0,200}syncDateWarn\(\);/, '每次 syncFoot 都刷新提示（打字时即时可见）');
+  assert.match(CSS, /\.tw-datefield-k\.is-bad \{ color: var\(--fail\);/, '标签变红');
+  LANGS.forEach((lang) => assert.match(I18N[lang].taskDateYearMin, /\{year\}/, lang + '.taskDateYearMin 需要 {year}'));
   assert.match(WIZARD, /if \(!validateStep\('date'\)\.ok\) return false;/, '日期不合法（如清空）时留在本页');
   // 版式：日期步走居中版式（不再用左说明 + 右卡片）
   assert.match(WIZARD, /const inner = paths \? typeStepHTML\(\) : centerSlideHTML\(id, stepBodyHTML\(\)\);/, '除第一步外都走居中卡片版式');
@@ -506,6 +576,46 @@ test('第二步「日期」：居中标题 + 大卡片（大号日期 / 快选�
     ['taskDateTitle', 'taskFootHint'].forEach((k) => assert.equal(typeof I18N[lang][k], 'string', lang + ' 缺 ' + k));
   });
   assert.equal(I18N['zh-CN'].taskDateTitle, '选择报告日期');
+});
+
+test('命令预览：文字被省略时点击命令区域弹出完整命令（复用 .val-panel 浮层）', () => {
+  // 溢出判定：scrollWidth > clientWidth 才打 is-clipped（短命令点了不弹）
+  assert.match(WIZARD, /function syncPreviewClip\(\) \{[\s\S]{0,220}classList\.toggle\('is-clipped', codeEl\.scrollWidth > codeEl\.clientWidth \+ 1\)/, '按实际溢出标记');
+  assert.match(WIZARD, /previewBarEl\.innerHTML = '<span class="tw-prevbar-prompt"[\s\S]{0,180}syncPreviewClip\(\);/, '每次重绘命令条都重算');
+  assert.match(WIZARD, /window\.addEventListener\('resize', syncPreviewClip\);/, '窗口尺寸变化也重算');
+  // 点击：只有被截断的 code 才弹浮层
+  assert.match(WIZARD, /const codeEl = e\.target\.closest \? e\.target\.closest\('\.tw-previewbar code'\) : null;/, '点命令区域');
+  assert.match(WIZARD, /codeEl\.classList\.contains\('is-clipped'\) && st\.preview && st\.preview\.display\) \{[\s\S]{0,260}openCmdPanel\(usePointer \? e\.clientX : r\.left \+ 8, usePointer \? e\.clientY : r\.top, String\(st\.preview\.display\)\);/, '只有被截断才弹，并且把光标坐标传进去');
+  // 浮层：与主列表同一套 .val-panel 皮肤 + 复制按钮 + 视口内定位
+  assert.match(WIZARD, /panel\.className = 'val-panel tw-cmdpanel';/, '复用 .val-panel');
+  assert.match(WIZARD, /<pre class="val-panel-pre">' \+ esc\(text\) \+ '<\/pre>'/, '完整内容按多行显示');
+  assert.match(WIZARD, /data-tw-copypanel/, '浮层内可复制');
+  assert.match(WIZARD, /function openCmdPanel\(x, y, text\) \{[\s\S]{0,160}if \(cmdPanel\) \{ closeCmdPanel\(\); return; \}/, '再点一次收起');
+  assert.match(WIZARD, /let left = x \+ 10;\s*\n\s*let top = y \+ 14;/, '浮层跟在鼠标处（光标右下方）；光标坐标作锥点');
+  assert.match(WIZARD, /if \(left \+ pw > window\.innerWidth - 8\) left = Math\.max\(8, x - pw - 10\);/, '右边放不下→翻到光标左侧');
+  assert.match(WIZARD, /if \(top \+ ph > window\.innerHeight - 8\) top = Math\.max\(8, y - ph - 14\);/, '下面放不下→翻到光标上方');
+  // 关闭时机：Esc / 点外面 / 翻页重绘 / 关窗
+  assert.match(WIZARD, /if \(e\.key === 'Escape' && cmdPanel\) \{ closeCmdPanel\(\); e\.preventDefault\(\); return; \}/, 'Esc 关闭');
+  assert.match(WIZARD, /if \(panel\.contains\(e\.target\) \|\| e\.target\.closest\('\.tw-previewbar code'\)\) return;/, '点外面关闭');
+  assert.match(WIZARD, /function render\(\) \{[\s\S]{0,140}closeCmdPanel\(\);/, '重绘 / 翻页收起');
+  assert.match(WIZARD, /function closeWizard\(\) \{[\s\S]{0,260}closeCmdPanel\(\);[\s\S]{0,120}removeEventListener\('resize', syncPreviewClip\)/, '关窗清理');
+  // 样式
+  assert.match(CSS, /\.tw-previewbar code\.is-clipped \{ cursor: zoom-in; \}/, '被截断时鼠标变可放大');
+});
+
+test('默认日期按固定时区算（默认香港，可配 steps.date.timeZone），不用本机时区', () => {
+  assert.match(WIZARD, /const DEFAULT_DATE_TZ = 'Asia\/Hong_Kong';/, '默认时区 = 香港');
+  assert.match(WIZARD, /function ymdInTz\(offsetDays, tz\) \{[\s\S]{0,460}timeZone: z, year: 'numeric'/, '用 Intl 按指定时区取「今天」');
+  assert.match(WIZARD, /catch \(e\) \{ parts = fmt\(DEFAULT_DATE_TZ\); \}/, '时区名写错 → 回落默认，不能抛异常');
+  assert.match(WIZARD, /function shiftYmd\(offsetDays\) \{ return ymdInTz\(offsetDays, DATE_TZ\); \}/, '昨天 / 今天 / 前天走同一套时区');
+  assert.equal(/d\.getDate\(\) \+ Number\(offsetDays/.test(WIZARD), false, '不再用本机时区的 Date 偏移');
+  assert.match(WIZARD, /DATE_TZ = \(cfg && cfg\.steps && cfg\.steps\.date && cfg\.steps\.date\.timeZone\) \|\| DEFAULT_DATE_TZ;/, '配置可覆盖时区');
+  // 日期页那句说明要显示当前时区
+  assert.match(WIZARD, /date: \{ title: t\('taskDateTitle'\), lead: t\('taskDateHint'\)\.replace\('\{tz\}', DATE_TZ\) \}/, '说明文案带上时区');
+  LANGS.forEach((lang) => assert.match(I18N[lang].taskDateHint, /\{tz\}/, lang + '.taskDateHint 需要 {tz}'));
+  // 两个配置文件都显式写上香港时区
+  assert.equal(TASK_CFG.steps.date.timeZone, 'Asia/Hong_Kong', 'dev/test 配置：香港时区');
+  assert.equal(TASK_CFG_PROD.steps.date.timeZone, 'Asia/Hong_Kong', 'prod 配置：香港时区');
 });
 
 test('i18n：按钮文案与向导标题随语言切换（中文「新报告验证」）', () => {

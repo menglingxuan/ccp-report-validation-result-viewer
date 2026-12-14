@@ -75,6 +75,21 @@ test('sanitizeTaskConfig：不下发 cli（命令 / 工作目录 / 环境变量�
   assert.equal(sanitizeTaskConfig(normalizeTaskConfig({})).configured, false);
 });
 
+test('steps.date.timeZone：默认固定香港时区，可覆盖，并下发给浏览器', () => {
+  // 不写 → 固定 Asia/Hong_Kong（不看本机时区）
+  const dflt = sanitizeTaskConfig(normalizeTaskConfig({ cli: { command: ['node', 'cli.mjs'] } }));
+  assert.equal(dflt.steps.date.timeZone, 'Asia/Hong_Kong', '默认香港时区');
+  // 显式覆盖
+  const sh = sanitizeTaskConfig(normalizeTaskConfig({
+    cli: { command: ['node', 'cli.mjs'] },
+    steps: { date: { timeZone: ' Asia/Shanghai ' } },
+  }));
+  assert.equal(sh.steps.date.timeZone, 'Asia/Shanghai', '可覆盖（前后空格会去掉）');
+  // 空白 → 回到默认
+  const blank = normalizeTaskConfig({ cli: { command: ['node', 'cli.mjs'] }, steps: { date: { timeZone: '   ' } } });
+  assert.equal(blank.steps.date.timeZone, 'Asia/Hong_Kong', '空白等同不写');
+});
+
 test('taskTypes[].rescanAfterRun：只认 === true，并下发给浏览器（结果页据此给「重新扫描批次」）', () => {
   const cfg = normalizeTaskConfig({
     cli: { command: ['node', 'cli.mjs'] },
@@ -139,6 +154,82 @@ test('buildTaskArgv：按配置拼出完整命令行（子命令 → 各步 flag
   assert.equal(plan.warnings.length, 1);
   assert.equal(quoteArgv(plan.argv).indexOf('"回归"') === -1, true, '无空格的中文不需要引号');
   assert.equal(quoteArgv(['a b']), '"a b"');
+});
+
+test('taskTypes[].recommended：三态（true / false / 未写），false 不能退化成「未写」', () => {
+  const cfg = normalizeTaskConfig({
+    cli: { command: ['node', 'cli.mjs'] },
+    taskTypes: [
+      { id: 'a', steps: ['type'], recommended: true },
+      { id: 'b', steps: ['type', 'date'], recommended: false },
+      { id: 'c', steps: ['type', 'date', 'env'] },
+    ],
+  });
+  assert.deepEqual(cfg.taskTypes.map((t) => t.recommended), [true, false, null], '未写 = null（前端才兜底）');
+  const pub = sanitizeTaskConfig(cfg);
+  assert.deepEqual(pub.taskTypes.map((t) => t.recommended), [true, false, null], '三态要原样下发');
+});
+
+test('errors：顶层 / 任务类型级都能配，归一化与下发改形状与 warnings 一致', () => {
+  const cfg = normalizeTaskConfig({
+    cli: { command: ['node', 'cli.mjs'] },
+    taskTypes: [
+      {
+        id: 'validate', subcommand: ['validate'], steps: ['type', 'date', 'warnings'],
+        warnings: [{ id: 'tw', level: 'warn', text: '类型提醒' }],
+        errors: [{ id: 'te', text: '  类型错误  ' }, { text: '' }, { text: '第二条错误' }],
+      },
+      { id: 'download', subcommand: ['download'], steps: ['type', 'date', 'warnings'] },
+    ],
+    warnings: [{ id: 'gw', level: 'info', text: '全局提醒', when: ['validate'] }],
+    errors: [
+      { id: 'ge', text: '全局错误', when: ['validate'] },
+      { text: '只给下载用的错误', when: ['download'] },
+      { text: '   ' },                       // 空文本丢掉
+    ],
+  });
+  assert.deepEqual(cfg.errors.map((e) => e.text), ['全局错误', '只给下载用的错误'], '顶层 errors（空文本丢掉）');
+  assert.deepEqual(cfg.errors[0].when, ['validate']);
+  assert.equal(cfg.errors[0].level, undefined, 'errors 没有 level 字段');
+  assert.deepEqual(cfg.taskTypes[0].errors.map((e) => e.text), ['类型错误', '第二条错误'], '类型级 errors（trim）');
+  assert.deepEqual(cfg.taskTypes[1].errors, [], '没配就是空数组');
+  assert.equal(cfg.taskTypes[0].errors[0].id, 'te', '显式 id 保留');
+  assert.equal(cfg.taskTypes[0].errors[1].id, 'validate-err3', '缺省 id 按原序号自动生成（与 warnings 一致）');
+
+  // 下发：全局 + 每类型都带
+  const pub = sanitizeTaskConfig(cfg);
+  assert.deepEqual(pub.errors.map((e) => e.text), ['全局错误', '只给下载用的错误']);
+  assert.deepEqual(pub.errors[0], { id: 'ge', text: '全局错误', when: ['validate'] });
+  assert.deepEqual(pub.taskTypes[0].errors, [{ id: 'te', text: '类型错误' }, { id: 'validate-err3', text: '第二条错误' }]);
+  assert.deepEqual(pub.taskTypes[1].errors, []);
+
+  // 拼命令行时按类型筛出来（预览 / 执行前可据此展示）
+  const plan = buildTaskArgv(cfg, {
+    typeId: 'validate', date: '2026-12-09', env: 'A', projects: 'P-1', options: {}, meta: {}, acknowledged: true,
+  });
+  assert.deepEqual(plan.errors.map((e) => e.text), ['全局错误', '类型错误', '第二条错误'], '全局(when 命中) + 类型自带，顺序在前');
+  assert.deepEqual(plan.warnings.map((w) => w.text), ['全局提醒', '类型提醒'], 'warnings 还是原来的合并结果');
+});
+
+test('quoteArgv：带空格的 --key=value 只给值加引号（--key="a b"），不是 "--key=a b"', () => {
+  assert.equal(
+    quoteArgv(['--subprojects-file=新建 Text Document.txt']),
+    '--subprojects-file="新建 Text Document.txt"',
+    '分隔符留在引号外',
+  );
+  assert.equal(
+    quoteArgv(['--projects-file=C:\\Program Files\\ids.txt']),
+    '--projects-file="C:\\Program Files\\ids.txt"',
+    'Windows 路径同理',
+  );
+  assert.equal(quoteArgv(['--task-name=a b']), '--task-name="a b"');
+  // 值里本身有双引号：转义放在引号内
+  assert.equal(quoteArgv(['--note=a "b"']), '--note="a \\"b\\""');
+  // 没有等号 / 等号在开头或结尾 / key 本身带空格：仍然整串加引号
+  assert.equal(quoteArgv(['a b']), '"a b"');
+  assert.equal(quoteArgv(['=a b']), '"=a b"', '等号在第一位不算 key');
+  assert.equal(quoteArgv(['a b=c']), '"a b=c"', 'key 含空格 → 整串加引号');
+  assert.equal(quoteArgv(['--date=2026-12-09']), '--date=2026-12-09', '不需要引号的保持原样');
 });
 
 test('buildTaskArgv：下载报告只有 3 步 —— 不带项目 / 元信息 / 额外参数', () => {
@@ -279,7 +370,7 @@ test('subprojects：选项卡换的是参数名（父项 flag = 默认值）', (
   const cfg = projCfg({ flag: '--projects', label: '项目 Id', subprojects: [{ flag: '--subprojects', label: '子项目 Id', desc: '按子项目传' }] });
   assert.equal(cfg.steps.projects.flag, '--projects', '父项 flag 就是默认选项卡');
   assert.equal(cfg.steps.projects.label, '项目 Id');
-  assert.deepEqual(cfg.steps.projects.subprojects, [{ flag: '--subprojects', label: '子项目 Id', desc: '按子项目传' }]);
+  assert.deepEqual(cfg.steps.projects.subprojects, [{ flag: '--subprojects', label: '子项目 Id', desc: '按子项目传', file: null }]);
 
   assert.ok(projArgv(cfg, {}).includes('--projects=P-1,P-2'), '默认用父项的参数名');
   const sub = projArgv(cfg, { projectsFlag: '--subprojects' });
@@ -293,25 +384,28 @@ test('subprojects：选项卡换的是参数名（父项 flag = 默认值）', (
     flag: '--projects',
     subprojects: [{ flag: '--projects' }, { flag: '--x' }, { flag: '--x', label: '再来一个' }, { label: '没有 flag' }],
   });
-  assert.deepEqual(dup.steps.projects.subprojects, [{ flag: '--x', label: '--x', desc: '' }]);
+  assert.deepEqual(dup.steps.projects.subprojects, [{ flag: '--x', label: '--x', desc: '', file: null }]);
   assert.deepEqual(projCfg({}).steps.projects.subprojects, [], '没配就是普通单参数');
 });
 
 test('file：选中的文件单独绑参数，路径风格 / 相对绝对按配置转换', () => {
-  const rel = projCfg({ file: { flag: '--projects-file', pathStyle: 'win', pathMode: 'relative' } }, { cwd: 'E:/repo/app' });
+  const rel = projCfg({ file: { flag: '--projects-file', pathStyle: 'win', pathMode: 'relative', expandContent: false } }, { cwd: 'E:/repo/app' });
   const relArgv = projArgv(rel, { projectsFile: 'batches/2026-08-16/ids.txt' });
-  assert.ok(relArgv.includes('--projects-file=batches\\2026-08-16\\ids.txt'), 'win 风格分隔符 + 相对路径');
+  assert.ok(relArgv.includes('--projects-file=batches\\2026-08-16\\ids.txt'), 'win 风格分隔符 + 相对路径（expandContent: false）');
 
-  const abs = projCfg({ file: { flag: '--ids-file', pathStyle: 'linux', pathMode: 'absolute' } }, { cwd: 'E:/repo/app' });
+  const abs = projCfg({ file: { flag: '--ids-file', pathStyle: 'linux', pathMode: 'absolute', expandContent: false } }, { cwd: 'E:/repo/app' });
   const want = path.resolve('E:/repo/app', 'data/ids.txt').split(path.sep).join('/');
   const absArgv = projArgv(abs, { projectsFile: 'data/ids.txt' });
   assert.equal(absArgv.find((a) => a.indexOf('--ids-file=') === 0), '--ids-file=' + want, 'linux 风格 + 相对 cli.cwd 转绝对');
 
-  // 默认值：pathStyle=win、pathMode=relative
+  // 默认值：pathStyle=win、pathMode=relative、expandContent=true
   const bare = projCfg({ file: { flag: '--f' } });
-  assert.deepEqual(bare.steps.projects.file, { flag: '--f', pathStyle: 'win', pathMode: 'relative' });
-  // 没配 flag：命令行不加参数（只把文件内容读进输入框）
+  assert.deepEqual(bare.steps.projects.file, { flag: '--f', pathStyle: 'win', pathMode: 'relative', expandContent: true });
+  // 不写 expandContent → 默认传内容（而不是路径）
+  assert.ok(projArgv(bare, { projectsFile: 'data/ids.txt' }).includes('--f=P-1,P-2'), 'expandContent 默认 true → 传内容');
+  // 没配 flag：命令行不加参数（只把文件内容读进输入框），此时 id 参数照常带
   assert.equal(projArgv(projCfg({}), { projectsFile: 'x.txt' }).some((a) => a.indexOf('x.txt') !== -1), false);
+  assert.ok(projArgv(projCfg({}), { projectsFile: 'x.txt' }).includes('--projects=P-1,P-2'), 'file.flag 为空 → 回落到 id 列表参数');
   assert.equal(projCfg({}).steps.projects.file.flag, '', '没配 file 时 flag 为空');
   // 空白路径不产生参数
   assert.equal(projArgv(rel, { projectsFile: '   ' }).some((a) => a.indexOf('--projects-file') === 0), false);
@@ -333,8 +427,100 @@ test('sanitizeTaskConfig：选项卡 / 文件参数配置要下发到浏览器',
     file: { flag: '--projects-file', pathStyle: 'linux', pathMode: 'absolute' },
   }));
   assert.equal(pub.steps.projects.label, '项目 Id');
-  assert.deepEqual(pub.steps.projects.subprojects, [{ flag: '--subprojects', label: '子项目 Id', desc: '按子项目传' }]);
-  assert.deepEqual(pub.steps.projects.file, { flag: '--projects-file', pathStyle: 'linux', pathMode: 'absolute' });
+  assert.deepEqual(pub.steps.projects.subprojects, [{ flag: '--subprojects', label: '子项目 Id', desc: '按子项目传', file: null }]);
+  assert.deepEqual(pub.steps.projects.file, { flag: '--projects-file', pathStyle: 'linux', pathMode: 'absolute', expandContent: true });
+});
+
+test('subprojects[].file：选项卡自己的文件参数配置，没配才回落父级 projects.file', () => {
+  const two = {
+    flag: '--projects',
+    subprojects: [
+      { flag: '--subs', label: '子项目', file: { flag: '--subs-file', pathStyle: 'linux', pathMode: 'absolute', expandContent: false } },
+      { flag: '--plain', label: '无文件配置' },
+    ],
+    file: { flag: '--projects-file', pathStyle: 'win', pathMode: 'relative', expandContent: false },
+  };
+  const cfg = projCfg(two, { cwd: 'E:/repo/app' });
+  assert.deepEqual(cfg.steps.projects.subprojects[0].file, { flag: '--subs-file', pathStyle: 'linux', pathMode: 'absolute', expandContent: false });
+  assert.equal(cfg.steps.projects.subprojects[1].file, null, '没写 file → null');
+
+  // 默认选项卡（父项）→ 用父级 --projects-file（win 风格相对路径）
+  const main = projArgv(cfg, { projectsFile: 'batches/ids.txt' });
+  assert.ok(main.includes('--projects-file=batches\\ids.txt'), '父级选项卡走 projects.file');
+  // 有自己 file 的 subproject → 用它的 flag / 风格
+  const sub = projArgv(cfg, { projectsFlag: '--subs', projectsFile: 'data/ids.txt' });
+  const want = path.resolve('E:/repo/app', 'data/ids.txt').split(path.sep).join('/');
+  assert.equal(sub.find((a) => a.indexOf('--subs-file=') === 0), '--subs-file=' + want, 'subproject 的 file 配置生效（flag + 路径风格）');
+  assert.equal(sub.some((a) => a.indexOf('--projects-file') === 0), false, '不同时带父级文件参数');
+  // 没配 file 的 subproject → 回落父级 projects.file
+  const fallback = projArgv(cfg, { projectsFlag: '--plain', projectsFile: 'batches/ids.txt' });
+  assert.ok(fallback.includes('--projects-file=batches\\ids.txt'), '没配 file 的 subproject 回落父级');
+  assert.equal(fallback.some((a) => a.indexOf('--subs-file') === 0), false);
+
+  // 下发到浏览器：带 file 的 subproject 要有，没配的是 null
+  const pub = sanitizeTaskConfig(cfg);
+  assert.deepEqual(pub.steps.projects.subprojects[0].file, { flag: '--subs-file', pathStyle: 'linux', pathMode: 'absolute', expandContent: false });
+  assert.equal(pub.steps.projects.subprojects[1].file, null);
+});
+
+test('选了文件 + 配了 file.flag：file.flag 顶掉 projects.flag / subprojects.flag（两者只出一个）', () => {
+  const cfg = projCfg({
+    flag: '--projects',
+    subprojects: [
+      { flag: '--subs', label: '子项目', file: { flag: '--subs-file', expandContent: false } },
+      { flag: '--plain', label: '无文件配置' },
+    ],
+    file: { flag: '--projects-file', pathStyle: 'win', pathMode: 'relative', expandContent: false },
+  });
+  // 默认选项卡 + 文件 → 只有 --projects-file，没有 --projects
+  const main = projArgv(cfg, { projectsFile: 'data/ids.txt' });
+  assert.equal(main.some((a) => a.indexOf('--projects-file=') === 0), true, '文件参数在');
+  assert.equal(main.some((a) => a.indexOf('--projects=') === 0), false, '有文件就不再传 id 列表');
+  // 没选文件 → 照旧传 id 列表
+  assert.ok(projArgv(cfg, {}).includes('--projects=P-1,P-2'));
+  // 子项目选项卡（自带 file）+ 文件 → 只有 --subs-file，没有 --subs
+  const sub = projArgv(cfg, { projectsFlag: '--subs', projectsFile: 'data/ids.txt' });
+  assert.equal(sub.some((a) => a.indexOf('--subs-file=') === 0), true);
+  assert.equal(sub.some((a) => a.indexOf('--subs=') === 0), false, 'subprojects.flag 被顶掉');
+  assert.equal(sub.some((a) => a.indexOf('--projects-file=') === 0), false, '不同时带父级文件参数');
+  // 子项目选项卡（没单独配 file）+ 文件 → 回落父级 file.flag，同样不带 --plain=
+  const fb = projArgv(cfg, { projectsFlag: '--plain', projectsFile: 'data/ids.txt' });
+  assert.equal(fb.some((a) => a.indexOf('--projects-file=') === 0), true, '回落父级 file 配置');
+  assert.equal(fb.some((a) => a.indexOf('--plain=') === 0), false, 'id 列表参数仍然被顶掉');
+  // 空白文件路径 → 回落成 id 列表
+  assert.ok(projArgv(cfg, { projectsFile: '   ' }).includes('--projects=P-1,P-2'));
+  // 路径清洗后为空（只有控制字符）→ 也回落成 id 列表
+  const junk = projArgv(cfg, { projectsFile: '\u0000\u0001' });
+  assert.ok(junk.includes('--projects=P-1,P-2'), '清洗后为空 → 回落 id 列表');
+  assert.equal(junk.some((a) => a.indexOf('--projects-file=') === 0), false);
+});
+
+test('file.expandContent：默认 true → 传文件内容（按输入框规则拆好去重、用 separator 连接）；false → 传文件名/路径', () => {
+  const sel = { projects: ' 12121 , 234235\n12121 234235 ', projectsFile: 'data/ids.txt' };   // 混分隔符 + 重复
+  const expand = projCfg({ file: { flag: '--projects-file', pathStyle: 'win', pathMode: 'relative' } }, { cwd: 'E:/repo/app' });
+  assert.equal(expand.steps.projects.file.expandContent, true, '不写 = true');
+  const expandArgv = projArgv(expand, sel);
+  assert.ok(expandArgv.includes('--projects-file=12121,234235'), '内容去重后用 separator 连起来（不是路径）');
+  assert.equal(expandArgv.some((a) => a.indexOf('--projects=') === 0), false, 'id 参数被顶掉');
+
+  // 显式 false → 传路径（按 pathStyle / pathMode 整理）
+  const pathCfg = projCfg({ file: { flag: '--projects-file', pathStyle: 'win', pathMode: 'relative', expandContent: false } }, { cwd: 'E:/repo/app' });
+  const pathArgv = projArgv(pathCfg, sel);
+  assert.ok(pathArgv.includes('--projects-file=data\\ids.txt'), 'false → 传文件名 / 路径');
+  assert.equal(pathArgv.some((a) => a.indexOf('--projects-file=12121') === 0), false);
+
+  // 没选文件（projectsFile 为空）→ 不管 expandContent，都还是传 id 列表
+  assert.ok(projArgv(expand, { projects: '12121,234235', projectsFile: '' }).includes('--projects=12121,234235'), '没选文件 → 照旧 --projects');
+  // 选了文件但内容为空 → required 校验直接拦下（不会拼出个空参数）
+  assert.throws(() => projArgv(expand, { projects: '', projectsFile: 'empty.txt' }), /验证项目/, '内容为空 → 校验拦下');
+  // subproject 自己配 expandContent: false → 该选项卡传路径
+  const mixed = projCfg({
+    flag: '--projects',
+    subprojects: [{ flag: '--subs', label: '子项目', file: { flag: '--subs-file', expandContent: false } }],
+    file: { flag: '--projects-file' },
+  });
+  assert.ok(projArgv(mixed, { projectsFlag: '--subs', projectsFile: 'data/ids.txt' }).includes('--subs-file=data\\ids.txt'), 'sub 的 expandContent: false 生效');
+  assert.ok(projArgv(mixed, { projectsFile: 'data/ids.txt' }).includes('--projects-file=P-1,P-2'), '父级仍默认 true（传内容）');
 });
 
 /* ---------------- 额外参数：bool / list / file 三种类型 ---------------- */
@@ -501,7 +687,7 @@ test('sanitizeTaskConfig：额外参数的类型配置要下发到浏览器', ()
     { id: 'f', label: '忽略清单', type: 'file', flag: '--ignore-file', pathStyle: 'linux', pathMode: 'absolute' },
   ]));
   assert.deepEqual(pub.extraOptions[0], {
-    id: 'l', label: '限定平台', type: 'list', flag: '--platforms', joining: '=',
+    id: 'l', label: '限定平台', desc: '', type: 'list', flag: '--platforms', joining: '=',
     args: [], values: [{ value: 'A', label: 'A' }, { value: 'B', label: 'B' }],
     separator: '|', pathStyle: 'win', pathMode: 'relative',
     default: '', maxLength: 200, placeholder: '',
@@ -510,6 +696,25 @@ test('sanitizeTaskConfig：额外参数的类型配置要下发到浏览器', ()
   assert.equal(pub.extraOptions[1].type, 'file');
   assert.equal(pub.extraOptions[1].pathStyle, 'linux');
   assert.equal(pub.extraOptions[1].pathMode, 'absolute');
+});
+
+test('extraOptions[].desc：可选副标题，不写 = 空串，写了就下发（trim）', () => {
+  const cfg = optCfg([
+    { id: 'a', label: '跳过前置校验', type: 'bool', flag: '--force', desc: '  不跑校验，直接执行  ' },
+    { id: 'b', label: '无说明', type: 'bool', flag: '--trace' },
+  ]);
+  assert.equal(cfg.extraOptions[0].desc, '不跑校验，直接执行', '归一化时 trim');
+  assert.equal(cfg.extraOptions[1].desc, '', '不写 = 空串');
+  const pub = sanitizeTaskConfig(cfg);
+  assert.equal(pub.extraOptions[0].desc, '不跑校验，直接执行', '要下发到浏览器');
+  assert.equal(pub.extraOptions[1].desc, '');
+  // 不影响命令行
+  const argv = buildTaskArgv(cfg, {
+    typeId: 'validate', date: '2026-12-09', env: 'A', projects: 'P-1',
+    options: { a: true }, meta: {}, acknowledged: true,
+  }).argv;
+  assert.ok(argv.includes('--force'));
+  assert.equal(argv.some((x) => String(x).indexOf('不跑校验') !== -1), false, 'desc 只是展示，不进命令行');
 });
 
 /* ---------------- 执行器 ---------------- */

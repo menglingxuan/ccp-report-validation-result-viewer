@@ -120,6 +120,9 @@ body.theme-aurora .tw-backdrop {
   flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   color: var(--text);
 }
+/* 命令被省略时：鼠标变可放大，点一下弹完整命令（浮层沿用主列表的 .val-panel 皮肤） */
+.tw-previewbar code.is-clipped { cursor: zoom-in; }
+.tw-previewbar code.is-clipped:hover { color: var(--accent); }
 .tw-prevbar-dim { color: var(--muted); font-style: italic; }
 .tw-prevbar-err { flex: 1; color: var(--fail); }
 .tw-prevbar-tag {
@@ -599,7 +602,7 @@ body.theme-aurora .tw-backdrop {
 
 /* ---------- ② 日期：居中标题 + 一张大卡片（大号日期 / 快选胶囊 / 带日历图标的日期框） ---------- */
 .tw-body.is-center { padding: 12px 32px 6px; align-items: center; }
-.tw-slide.is-center { max-width: 900px; flex: 1; display: flex; width: 100%; margin: 0 auto; }
+.tw-slide.is-center { max-width: 900px; flex: 1; min-height: 0; display: flex; width: 100%; margin: 0 auto; }
 .tw-slide.is-center::after { display: none; }
 .tw-center {
   flex: 1; min-height: 0; width: 100%;
@@ -653,6 +656,8 @@ body.theme-aurora .tw-backdrop {
   grid-column: 1; grid-row: 1;
   font-size: 12px; line-height: 1.5; color: var(--muted);
 }
+/* 年份早于下限：标签位就地变红报错（不额外占高度，卡片不会被预览条裁切） */
+.tw-datefield-k.is-bad { color: var(--fail); font-weight: 600; }
 .tw-datefield-in {
   grid-column: 1; grid-row: 2;
   width: 100%; border: none; background: none; padding: 0;
@@ -711,20 +716,37 @@ body.theme-aurora .tw-backdrop {
 .tw-filepath { flex: 1; min-width: 0; height: 34px; padding: 7px 11px; resize: none; }
 
 /* ⑤ 额外参数：一张卡内的复选行清单（行间细线分隔，选中行上色，选中后按 type 展开子面板） */
-.tw-opts { display: flex; flex-direction: column; }
+/* 条目多时把卡片高度封顶在舞台内、只让列表自己纵向滚 —— 否则卡片会顶出去，
+   被下方的命令预览条压住（看起来像重叠）。 */
+.tw-optcard { flex: 0 1 auto; min-height: 0; max-height: 100%; }
+.tw-opts {
+  display: flex; flex-direction: column;
+  flex: 0 1 auto; min-height: 0; overflow-y: auto;
+  /* 列表最大高度：留出上方标题 + 下方命令预览条的位置，条目再多也只在这里滚 */
+  max-height: min(44vh, 300px);
+  overscroll-behavior: contain;
+  /* 滚动条位置预留，出现 / 消失时行宽不跳 */
+  scrollbar-gutter: stable;
+}
 /* 一项 = 一行复选 +（可能有的）子面板，细线画在整项上，子面板才不会被切开 */
 .tw-optwrap { border-bottom: 1px solid var(--border); }
 .tw-optwrap:last-child { border-bottom: none; }
 .tw-opt {
   display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center; gap: 12px;
+  align-items: center; gap: 2px 12px;
   min-height: 46px; padding: 0 2px;
   cursor: pointer;
 }
 .tw-opt:hover .tw-opt-label { color: var(--accent); }
 .tw-opt input { margin: 0; width: 16px; height: 16px; accent-color: var(--accent); }
 .tw-opt-label { font-size: 13.5px; transition: color .14s ease; }
+/* 副标题（配置了 desc 才渲染）：占第二行、对齐到文字列，参数名仍在右侧一行 */
+.tw-opt-desc {
+  grid-column: 2 / -1; grid-row: 2;
+  font-size: 12px; line-height: 1.5; color: var(--muted);
+}
 .tw-opt:has(input:checked) .tw-opt-label { font-weight: 600; color: var(--accent); }
+.tw-opt:has(input:checked) .tw-opt-desc { color: color-mix(in srgb, var(--accent) 70%, var(--muted)); }
 .tw-opt-args { white-space: nowrap; }
 /* 展开的子面板：缩进对齐到文字列（list = 候选值胶囊，file = 按钮 + 路径框） */
 .tw-subpanel { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 2px 12px 30px; }
@@ -756,12 +778,19 @@ body.theme-aurora .tw-backdrop {
 }
 .tw-warn.is-warn { border-color: color-mix(in srgb, var(--warn) 45%, var(--border)); background: var(--warn-bg); color: var(--warn); }
 .tw-warn.is-info { border-color: color-mix(in srgb, var(--accent) 32%, var(--border)); background: var(--accent-bg); color: var(--accent); }
+/* errors（配置里的「错误消息」）：比 warn 更重的红色，永远排在 warnings 前面 */
+.tw-warn.is-err {
+  border-color: color-mix(in srgb, var(--fail) 55%, var(--border));
+  background: color-mix(in srgb, var(--fail) 10%, var(--card));
+  color: var(--fail);
+}
 /* 图标：实心圆 + 白字（底色跟随该行的语义色，逐行指定 —— currentColor 在这里会取到文字色） */
 .tw-warn-ico {
   flex: none; width: 18px; height: 18px; border-radius: 50%;
   display: inline-flex; align-items: center; justify-content: center;
   font-size: 11px; font-weight: 800; color: #fff;
 }
+.tw-warn.is-err .tw-warn-ico { background: var(--fail); }
 .tw-warn.is-warn .tw-warn-ico { background: var(--warn); }
 .tw-warn.is-info .tw-warn-ico { background: var(--accent); }
 .tw-warn-text { flex: 1; }

@@ -64,6 +64,12 @@
           "text": "i18n:taskCfgWarnScope"
         }
       ],
+      "errors": [
+        {
+          "id": "scope",
+          "text": "i18n:taskCfgErrScope"
+        }
+      ],
       "extraOptions": [
         {
           "id": "strict",
@@ -85,7 +91,8 @@
     "date": {
       "flag": "--date",
       "joining": "=",
-      "defaultOffsetDays": -1
+      "defaultOffsetDays": -1,
+      "timeZone": "Asia/Hong_Kong"
     },
     "env": {
       "flag": "--env",
@@ -121,13 +128,31 @@
         {
           "flag": "--subprojects",
           "label": "i18n:taskCfgSubprojectsLabel",
-          "desc": "i18n:taskCfgSubprojectsDesc"
+          "desc": "i18n:taskCfgSubprojectsDesc",
+          "file": {
+            "flag": "--subprojects-file",
+            "pathStyle": "linux",
+            "pathMode": "absolute",
+            "expandContent": true
+          }
+        },
+        {
+          "flag": "--subprojects-path",
+          "label": "i18n:taskCfgSubprojectsPathLabel",
+          "desc": "i18n:taskCfgSubprojectsPathDesc",
+          "file": {
+            "flag": "--subprojects-path-file",
+            "pathStyle": "linux",
+            "pathMode": "absolute",
+            "expandContent": false
+          }
         }
       ],
       "file": {
         "flag": "--projects-file",
         "pathStyle": "linux",
-        "pathMode": "absolute"
+        "pathMode": "absolute",
+        "expandContent": true
       }
     },
     "meta": {
@@ -192,6 +217,15 @@
       "id": "longRun",
       "level": "info",
       "text": "i18n:taskCfgWarnLongRun"
+    }
+  ],
+  "errors": [
+    {
+      "id": "prodData",
+      "text": "i18n:taskCfgErrProdData",
+      "when": [
+        "validate"
+      ]
     }
   ],
   "ui": {

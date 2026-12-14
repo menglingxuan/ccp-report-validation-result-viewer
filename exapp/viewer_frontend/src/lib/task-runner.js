@@ -109,6 +109,8 @@ function normalizeOptionList(raw, idPrefix) {
     return {
       id: id,
       label: str(x.label).trim() || id,
+      // 一行副标题（可选）；留空则界面保持原来的单行样式
+      desc: str(x.desc).trim(),
       type: type,
       flag: flag,
       joining: legacy && !hasJoining ? '' : joinOf(x),
@@ -188,18 +190,29 @@ export function normalizeTaskConfig(raw) {
           when: [],
         };
       }).filter(function (w) { return !!w.text; });
+      // 类型专属错误（与 warnings 同形状，但没有 level）：界面上永远排在 warnings 前面
+      const ownErrors = arr(o.errors).map(function (w, xi) {
+        const x = obj(w);
+        return {
+          id: str(x.id).trim() || (id + '-err' + (xi + 1)),
+          text: str(x.text).trim(),
+          when: [],
+        };
+      }).filter(function (w) { return !!w.text; });
       return {
         id: id,
         label: str(o.label).trim() || id,
         // 第一步卡片的一句话说明 / 推荐角标（都只影响展示）
         desc: str(o.desc).trim(),
-        recommended: o.recommended === true,
+        // 三态：true = 推荐；false = 明确不推荐（整份配置不再自动推荐）；null = 没写（前端才兜底）
+        recommended: o.recommended === true ? true : (o.recommended === false ? false : null),
         // 跑完之后值不值得提示「重新扫描批次」：验证类任务会写回/更新数据，默认打开；
         // 纯下载/归档类一般不需要，配置里就不写（默认 false）
         rescanAfterRun: o.rescanAfterRun === true,
         subcommand: arr(o.subcommand).map(String).filter(Boolean),
         steps: steps.length ? steps : BASE_TASK_STEPS,
         warnings: ownWarnings,
+        errors: ownErrors,
         // 类型专属的额外参数：只在这个类型的「额外参数」步骤里出现
         extraOptions: normalizeOptionList(o.extraOptions, id),
         // 任务类型级覆盖（只补显式给出的字段，其余继承全局 cli）
@@ -215,6 +228,20 @@ export function normalizeTaskConfig(raw) {
   const metaRaw = obj(stepsRaw.meta);
   // 验证项目的默认参数名（同时也是第一个选项卡的参数名）
   const projFlag = str(projRaw.flag, '--projects').trim() || '--projects';
+  // 「选中的文件单独绑一个参数」的配置（父级与每个 subproject 各一份，形状相同）
+  const projFileCfg = function (raw) {
+    const o = obj(raw);
+    return {
+      flag: str(o.flag).trim(),
+      // 分隔符风格：win → `a\b`，linux → `a/b`
+      pathStyle: str(o.pathStyle, 'win').trim().toLowerCase() === 'linux' ? 'linux' : 'win',
+      // 相对（相对 cli.cwd）/ 绝对
+      pathMode: str(o.pathMode, 'relative').trim().toLowerCase() === 'absolute' ? 'absolute' : 'relative',
+      // true（默认）：传文件**内容**（按输入框规则拆好、去重，再用 separator 连起来）
+      // false：传文件名 / 路径（旧行为）
+      expandContent: o.expandContent !== false,
+    };
+  };
   // 额外选项卡：每项一处参数名（flag + 选项卡标题 label + 说明 desc）；与默认参数名重复的丢掉
   const projSubs = [];
   arr(projRaw.subprojects).forEach(function (o) {
@@ -222,14 +249,22 @@ export function normalizeTaskConfig(raw) {
     const flag = str(x.flag).trim();
     if (!flag || flag === projFlag) return;
     if (projSubs.some(function (s) { return s.flag === flag; })) return;
-    projSubs.push({ flag: flag, label: str(x.label).trim() || flag, desc: str(x.desc).trim() });
+    projSubs.push({
+      flag: flag,
+      label: str(x.label).trim() || flag,
+      desc: str(x.desc).trim(),
+      // 可选：这个选项卡自己的 file 配置；不写（null）= 回落到父级 projects.file
+      file: x.file && typeof x.file === 'object' ? projFileCfg(x.file) : null,
+    });
   });
-  const projFileRaw = obj(projRaw.file);
   const steps = {
     date: {
       flag: str(dateRaw.flag, '--date').trim() || '--date',
       joining: joinOf(dateRaw),
       defaultOffsetDays: Number.isFinite(Number(dateRaw.defaultOffsetDays)) ? Math.trunc(Number(dateRaw.defaultOffsetDays)) : -1,
+      // 报告日期的「今天」按哪个时区算：默认固定香港时间（UTC+8），不看本机时区；
+      // 填 IANA 名称（如 Asia/Shanghai）可改成别的时区
+      timeZone: str(dateRaw.timeZone).trim() || 'Asia/Hong_Kong',
     },
     env: {
       flag: str(envRaw.flag, '--env').trim() || '--env',
@@ -253,14 +288,8 @@ export function normalizeTaskConfig(raw) {
       label: str(projRaw.label).trim(),
       // 额外选项卡：UI 上以「多行文本框所属选项卡」展示，切到哪个就用哪个的参数名
       subprojects: projSubs,
-      // 选中的文件单独绑定一个参数（空 flag = 不单独传路径，只把内容读进文本框）
-      file: {
-        flag: str(projFileRaw.flag).trim(),
-        // 分隔符风格：win → `a\b`，linux → `a/b`
-        pathStyle: str(projFileRaw.pathStyle, 'win').trim().toLowerCase() === 'linux' ? 'linux' : 'win',
-        // 相对（相对 cli.cwd）/ 绝对
-        pathMode: str(projFileRaw.pathMode, 'relative').trim().toLowerCase() === 'absolute' ? 'absolute' : 'relative',
-      },
+      // 选中的文件单独绑定一个参数（空 flag = 不单独传，只把内容读进文本框）
+      file: projFileCfg(projRaw.file),
     },
     meta: {
       name: { flag: str(obj(metaRaw.name).flag, '--task-name').trim() || '--task-name', joining: joinOf(metaRaw.name), maxLength: posInt(obj(metaRaw.name).maxLength, 120) },
@@ -281,6 +310,16 @@ export function normalizeTaskConfig(raw) {
     };
   }).filter(function (w) { return !!w.text; });
 
+  // 顶层错误：同 warnings，可用 when 圈定任务类型；界面永远排在 warnings 前面
+  const errors = arr(r.errors).map(function (w, i) {
+    const x = obj(w);
+    return {
+      id: str(x.id).trim() || ('err' + (i + 1)),
+      text: str(x.text).trim(),
+      when: arr(x.when).map(String),
+    };
+  }).filter(function (w) { return !!w.text; });
+
   const limitsRaw = obj(r.limits);
   // 结果页的几颗按钮做成了配置项：某些环境（如 prod）不希望用户把输出带走，
   // 直接把按钮藏掉（不写 = 显示，只有显式 false 才隐藏）。
@@ -292,6 +331,7 @@ export function normalizeTaskConfig(raw) {
     steps: steps,
     extraOptions: extraOptions,
     warnings: warnings,
+    errors: errors,
     ui: {
       copyOutput: uiRaw.copyOutput !== false,
       downloadOutput: uiRaw.downloadOutput !== false,
@@ -307,7 +347,7 @@ export function normalizeTaskConfig(raw) {
 function sanitizeOptionList(list) {
   return arr(list).map(function (o) {
     return {
-      id: o.id, label: o.label, type: o.type, flag: o.flag, joining: o.joining,
+      id: o.id, label: o.label, desc: o.desc || '', type: o.type, flag: o.flag, joining: o.joining,
       args: o.args.slice(),
       values: o.values.map(function (v) { return { value: v.value, label: v.label }; }),
       separator: o.separator, pathStyle: o.pathStyle, pathMode: o.pathMode,
@@ -329,16 +369,17 @@ export function sanitizeTaskConfig(cfg) {
     taskTypes: c.taskTypes.map(function (t) {
       return {
         id: t.id, label: t.label, steps: t.steps.slice(), subcommand: t.subcommand.slice(),
-        desc: t.desc || '', recommended: t.recommended === true,
+        desc: t.desc || '', recommended: t.recommended === true ? true : (t.recommended === false ? false : null),
         // 跑完是否给「重新扫描批次」（纯展示开关，不下发任何服务器细节）
         rescanAfterRun: t.rescanAfterRun === true,
         warnings: t.warnings.map(function (w) { return { id: w.id, level: w.level, text: w.text }; }),
+        errors: t.errors.map(function (w) { return { id: w.id, text: w.text }; }),
         // 类型专属的额外参数（前端自己与全局项合并，与 warnings 同一种用法）
         extraOptions: sanitizeOptionList(t.extraOptions),
       };
     }),
     steps: {
-      date: { flag: c.steps.date.flag, joining: c.steps.date.joining, defaultOffsetDays: c.steps.date.defaultOffsetDays },
+      date: { flag: c.steps.date.flag, joining: c.steps.date.joining, defaultOffsetDays: c.steps.date.defaultOffsetDays, timeZone: c.steps.date.timeZone || 'Asia/Hong_Kong' },
       env: { flag: c.steps.env.flag, joining: c.steps.env.joining, required: c.steps.env.required, default: c.steps.env.default, values: c.steps.env.values.map(function (v) { return { id: v.id, label: v.label, desc: v.desc || '' }; }) },
       projects: {
         flag: c.steps.projects.flag,
@@ -347,9 +388,15 @@ export function sanitizeTaskConfig(cfg) {
         maxItems: c.steps.projects.maxItems,
         // 选项卡：label + 各自的参数名（前端只用来画 UI，参数名仍由服务端按配置拼）
         label: c.steps.projects.label,
-        subprojects: c.steps.projects.subprojects.map(function (x) { return { flag: x.flag, label: x.label, desc: x.desc }; }),
+        // 选项卡：label + 各自的参数名，以及各自的「文件单独绑参数」配置（null = 用父级）
+        subprojects: c.steps.projects.subprojects.map(function (x) {
+          return {
+            flag: x.flag, label: x.label, desc: x.desc,
+            file: x.file ? { flag: x.file.flag, pathStyle: x.file.pathStyle, pathMode: x.file.pathMode, expandContent: x.file.expandContent !== false } : null,
+          };
+        }),
         // 选中文件单独绑定的参数（flag 为空 = 不单独传路径）
-        file: { flag: c.steps.projects.file.flag, pathStyle: c.steps.projects.file.pathStyle, pathMode: c.steps.projects.file.pathMode },
+        file: { flag: c.steps.projects.file.flag, pathStyle: c.steps.projects.file.pathStyle, pathMode: c.steps.projects.file.pathMode, expandContent: c.steps.projects.file.expandContent !== false },
       },
       meta: {
         name: { flag: c.steps.meta.name.flag, joining: c.steps.meta.name.joining, maxLength: c.steps.meta.name.maxLength },
@@ -359,6 +406,7 @@ export function sanitizeTaskConfig(cfg) {
     },
     extraOptions: sanitizeOptionList(c.extraOptions),
     warnings: c.warnings.map(function (w) { return { id: w.id, level: w.level, text: w.text, when: w.when.slice() }; }),
+    errors: c.errors.map(function (w) { return { id: w.id, text: w.text, when: w.when.slice() }; }),
     // 结果页按钮开关（纯展示开关）
     ui: { copyOutput: c.ui.copyOutput !== false, downloadOutput: c.ui.downloadOutput !== false },
     limits: { maxOutputBytes: c.limits.maxOutputBytes, allowConcurrent: c.limits.allowConcurrent },
@@ -730,14 +778,24 @@ export function buildTaskArgv(cfg, sel, opts) {
       // 选项卡：命中额外选项卡就用它的参数名，否则用父项 flag（默认值）
       const wantFlag = str(s.projectsFlag).trim();
       const tab = c.steps.projects.subprojects.find(function (x) { return x.flag === wantFlag; });
-      if (ids.length) pushFlag(tail, tab ? tab.flag : c.steps.projects.flag, ids.join(c.steps.projects.separator), c.steps.projects.joining);
+      const idsFlag = tab ? tab.flag : c.steps.projects.flag;
       // 选中的文件：单独绑定的参数（没配 file.flag 就只把内容读进文本框，不影响命令行）
-      const fileCfg = c.steps.projects.file;
+      // 当前选项卡（subproject）自己有 file 配置就用它的，没配才回落到父级 projects.file
+      const fileCfg = (tab && tab.file) || c.steps.projects.file;
       const fileRaw = str(s.projectsFile).trim();
-      if (fileCfg.flag && fileRaw) {
-        const formatted = formatTaskPath(fileRaw, fileCfg, { baseDir: cli.cwd || (opts && opts.cwd) });
-        if (formatted) pushFlag(tail, fileCfg.flag, formatted, c.steps.projects.joining);
-      }
+      // 选了文件、且这一层配了 file.flag → 用 file.flag **顶掉** projects.flag / subprojects.flag：
+      // 两个参数只出一个（CLI 从文件里读 id，再来一份 id 列表反而会打架）。
+      // 值默认是「文件内容」（= 输入框里的 ids：同样拆好、去重后用 separator 连接）；
+      // expandContent: false 时才传文件名 / 路径（按 pathStyle / pathMode 整理）。
+      // file.flag 没配（或两者都拿不到值）→ 回落成原来的 id 列表参数。
+      const joined = ids.join(c.steps.projects.separator);
+      const fileArg = (function () {
+        if (!fileCfg.flag || !fileRaw) return '';
+        if (fileCfg.expandContent !== false) return joined;   // 默认：传内容
+        return formatTaskPath(fileRaw, fileCfg, { baseDir: cli.cwd || (opts && opts.cwd) });
+      })();
+      if (fileArg) pushFlag(tail, fileCfg.flag, fileArg, c.steps.projects.joining);
+      else if (joined) pushFlag(tail, idsFlag, joined, c.steps.projects.joining);
       return;
     }
     if (step === 'meta') {
@@ -789,6 +847,9 @@ export function buildTaskArgv(cfg, sel, opts) {
     type: type,
     warnings: c.warnings.filter(function (w) { return !w.when.length || w.when.indexOf(type.id) !== -1; })
       .concat(type.warnings || []),
+    // 错误：与 warnings 同一套合并规则（全局按 when 圈定 + 类型自带的）
+    errors: c.errors.filter(function (w) { return !w.when.length || w.when.indexOf(type.id) !== -1; })
+      .concat(type.errors || []),
     projectCount: ids.length,
     duplicateProjects: parsed.duplicates,
     problems: problems,
@@ -799,7 +860,18 @@ export function buildTaskArgv(cfg, sel, opts) {
 export function quoteArgv(argv) {
   return arr(argv).map(function (a) {
     const s = String(a);
-    return (/[\s"'`$\\]/.test(s)) ? '"' + s.replace(/"/g, '\\"') + '"' : s;
+    if (!/[\s"'`$\\]/.test(s)) return s;   // 没空格 / 引号 / 反斜杠，不用加引号
+    // `--key=value with space` → `--key="value with space"`：只给值加引号。
+    // 整个参数包成 `"--key=value"` 虽然也能跑，但和真实手敲的命令行长得不一样，复制出来容易看错。
+    const eq = s.indexOf('=');
+    if (eq > 0 && eq < s.length - 1) {
+      const key = s.slice(0, eq + 1);
+      // key 本身干净（不含空白 / 引号等）才这么拆，否则整串加引号
+      if (!/[\s"'`$\\]/.test(key)) {
+        return key + '"' + s.slice(eq + 1).replace(/"/g, '\\"') + '"';
+      }
+    }
+    return '"' + s.replace(/"/g, '\\"') + '"';
   }).join(' ');
 }
 

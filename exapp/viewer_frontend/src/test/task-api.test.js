@@ -107,6 +107,7 @@ test('验证任务接口：配置不下发命令 / 预览等于执行 / SSE 流�
       { id: 'note', label: '备注', type: 'input', flag: '--note' },
     ],
     warnings: [{ id: 'w', level: 'warn', text: '注意：这是提醒' }],
+    errors: [{ id: 'e', text: '注意：这是错误消息' }],
   };
   const cfgFile = path.join(root, 'task-config.json');
   fs.writeFileSync(cfgFile, JSON.stringify(taskCfg, null, 2));
@@ -128,6 +129,7 @@ test('验证任务接口：配置不下发命令 / 预览等于执行 / SSE 流�
     assert.equal(JSON.stringify(cfg).indexOf('fake-cli.cjs'), -1, '不泄露命令入口');
     assert.deepEqual(cfg.taskTypes.map((t) => t.id), ['download', 'validate']);
     assert.equal(cfg.warnings.length, 1);
+    assert.deepEqual(cfg.errors, [{ id: 'e', text: '注意：这是错误消息', when: [] }], 'errors 也要下发给浏览器');
 
     // 2) 预览：UI 看到的命令以别名开头，真正执行的参数仍是 command
     const pv = await (await post('/api/task/preview', selection())).json();
@@ -137,6 +139,7 @@ test('验证任务接口：配置不下发命令 / 预览等于执行 / SSE 流�
     assert.equal(pv.display.indexOf('cli'), -1, '展示串不暴露真实命令与脚本路径');
     assert.equal(pv.argv[0], process.execPath, '执行 argv 仍是真实命令');
     assert.equal(pv.projectCount, 2);
+    assert.deepEqual(pv.errors.map((e) => e.text), ['注意：这是错误消息'], '预览顺带返回 errors（与 warnings 并列）');
 
     // 2b) 「已经走到第几步」：没走到的步骤不拼进预览，并且算「待补全」
     const pvStep2 = await (await post('/api/task/preview', selection({ reached: 1, projects: '' }))).json();
@@ -156,14 +159,15 @@ test('验证任务接口：配置不下发命令 / 预览等于执行 / SSE 流�
     assert.match(pvTab.display, /--subprojects=P-1,P-2/, '切到子项目选项卡 → 参数名跟着换');
     assert.equal(pvTab.display.indexOf('--projects='), -1, '不同时带父项参数');
     const pvFile = await (await post('/api/task/preview', selection({ projectsFile: 'data/ids.txt' }))).json();
-    assert.match(pvFile.display, /--projects-file=data\\ids\.txt/, 'win 风格 + 相对路径');
+    assert.match(pvFile.display, /--projects-file=P-1,P-2/, '默认 expandContent：传文件内容（= 输入框里的 id，去重后用分隔符连）');
+    assert.equal(pvFile.display.indexOf('--projects='), -1, '选了文件 → file.flag 顶掉 projects.flag，不再带 id 列表');
     assert.equal(pvFile.complete, true, '文件路径不是必填，不影响完整度');
 
     // 2d) 额外参数：id → 值 的对象（bool true / list 数组 / file 路径）
     const pvOpt = await (await post('/api/task/preview', selection({ options: { force: true, plats: ['OTC', 'HKTR'], ign: 'data/ids.txt' } }))).json();
     assert.match(pvOpt.display, /--force/, 'bool：勾选即加参数');
     assert.match(pvOpt.display, /--platforms=OTC,HKTR/, 'list：选中值用 separator 连接');
-    assert.ok(pvOpt.display.indexOf('--ignore-file=data\\ids.txt') !== -1, 'file：路径按 pathStyle 整理');
+    assert.ok(pvOpt.display.indexOf('--ignore-file="data\\ids.txt"') !== -1, 'file：路径按 pathStyle 整理（引号只包住值）');
     const pvOptNone = await (await post('/api/task/preview', selection({ options: { plats: [], ign: '' } }))).json();
     assert.equal(pvOptNone.display.indexOf('--platforms'), -1, 'list 没选值 → 不带参数');
     assert.equal(pvOptNone.display.indexOf('--ignore-file'), -1, 'file 空路径 → 不带参数');
