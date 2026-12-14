@@ -547,6 +547,10 @@
           }
         } finally {
           ENSURE_ALL = null;
+          // 批量加载结束后重画一次侧栏：加载成功的 item 已换成完整数据，卡片应按真实内容统计。
+          // 清单里的 `summary` 只是加载前的占位缓存（没有它的多文件批次一样合法），
+          // 不重画的话卡片会一直停在「0 字段 / 0% 通过」（健康总览加载完所有 item 后也会看到这一现象）。
+          try { renderSidebar(); } catch (e) {}
         }
       })();
       return st.promise;
@@ -7740,17 +7744,12 @@ export function parseHash(raw) {
       });
       return out;
     }
-    // 多文件清单里 summary 缺失 / 非法的 item 数：这些 item 未加载时侧栏只能显示 0（`normalizeItemSummary` 补 0），
-    // 看起来像「全部通过」。健康总览本身按加载后的 item 统计，不受影响，但要单独告知清单坏了。
-    function healthBadSummaryCount() {
-      let n = 0;
-      if (!isMultiMode()) return 0;
-      healthScopeItems().forEach(function (it) {
-        const s = it && it.summary;
-        if (!(s && typeof s === 'object' && !Array.isArray(s) && typeof s.total === 'number' && isFinite(s.total))) n++;
-      });
-      return n;
-    }
+    // 注意：这里**不再**检查「清单 summary 缺失 / 非法」。
+    //   - 多文件模式的 summary 只是清单里的**预计算缓存**，仅供侧栏在 item 文件未加载前显示数字；
+    //     没有 summary 的多文件批次依然是合法有效的批次（查看器会加载 item 文件按真实内容统计）。
+    //   - 健康总览在统计前就会 `ensureAllLoaded()` 把 item 文件拉全，加载后的 item 没有 `summary` 字段、
+    //     统计走真实数据，按旧口径会把**整批** item 都误报成「summary 缺失」。
+    //   - item 文件真没加载上时，另有「未加载」提示条（`healthUnloadedWarn`，来自 core 的 `unloaded`）解释。
 
     // 提示条的"临时关闭"状态：只在本轮打开期间有效（关掉健康总览再打开会重新提示）。
     // 不落盘是刻意的：这类提示是"这批数据不完整"的事实，永久隐藏等于让用户永远看不见它。
@@ -7881,8 +7880,6 @@ export function parseHash(raw) {
       if (dimMiss && dimMiss.category && healthChartOn('productCat')) dimParts.push(t('healthDimMissingCategory').replace('{n}', String(dimMiss.category)));
       if (dimMiss && dimMiss.product && healthChartOn('product')) dimParts.push(t('healthDimMissingProduct').replace('{n}', String(dimMiss.product)));
       const dimMissText = dimParts.join(' ');
-      // 多文件清单的 summary 缺失 / 非法（影响侧栏卡片的 0/0 与状态筛选）
-      const badSummaryN = healthBadSummaryCount();
       // Item 列表的过滤结果只算一次：页签上的数字与表格里的「共 N 个」必须完全一致。
       const perItemEntries = healthPerItemEntries(h);
       // 按平台 Trade ID 合并的明细（「Item 详细列表 2」），关掉时不算
@@ -7955,8 +7952,6 @@ export function parseHash(raw) {
         // 顶部提示条（顺序：数据没加载全 → 未比较 → 平台 Trade ID 属性冲突）。
         // 前两条只是说明，可以临时关掉；冲突条关掉之后只剩空数据/错口径，所以不给 ✕。
         (unloadedN ? healthNoticeHTML('miss', t('healthUnloadedWarn').replace('{n}', String(unloadedN)), 'miss') : '') +
-        // 清单 summary 缺失：侧栏那张卡片会显示 0/0（看起来像全部通过），源数据（清单）需要重生成
-        (badSummaryN ? healthNoticeHTML('miss', t('healthBadSummary').replace('{n}', String(badSummaryN)), 'summary') : '') +
         // 缺报告日期：选具体日期时它们会被排除，必须在「全部日期」下也能看出这个差
         (noDateN ? healthNoticeHTML('skip', t('healthNoReportDate').replace('{n}', String(noDateN)), 'nodate') : '') +
         // 维度缺失：图表会跳过空维度值的 item（卡片总数 ≠ 图表之和）

@@ -165,10 +165,10 @@
     - 启用渠道 / 来源渠道**名称为空**（`id` 在顶层声明表里查不到，`hydrateItem` 只能补 `''`）：字段**仍然计入“字段总数”**（`enabledChannelsOf` 不看名称），但图表的维度键为空会被 `healthGroupStats` 跳过 —— 于是“卡片总数 ≠ 各渠道图之和”。
     现在由 `core.js` 的 `healthDataConflicts()` 统一检出，顶部红色提示条列出前 3 个（缺 id 的用 `#下标`，有平台 Item Id 时一并带出；空名的列出具体渠道 / 来源渠道 id）并**中止统计**。禁用渠道不校验（本就不参统计），未加载的 item 不校验（另有提示条）。
   - **预校验自身的异常不再吞掉**：统计前的预校验（过滤 + 三项校验）抛异常时，以前是 `catch` 里直接清空冲突清单继续统计（真正的数据错误会被静静放过）；现在先记下错误，再以「统计出错 + 原始信息」呈现并中止。
-  - **提示条（不中止，只解释）：缺报告日期 / 维度缺失 / 清单 summary 损坏**：
+  - **提示条（不中止，只解释）：缺报告日期 / 维度缺失**：
     - 缺报告日期：批次级计数（这些 item 只在「全部日期」下参与统计），且日期下拉**不再出现 `undefined（N）` 选项**。
     - 维度缺失：当前作用域内缺 `platform` / `productCategory` / `product` 的 item 数（对应图表开着时才提示）——图表的空维度值会被跳过，不提示就解释不了“卡片总数 ≠ 维度图之和”。
-    - 清单 summary 损坏（仅多文件模式）：`summary` 缺失 / 非法的 item 未加载时侧栏卡片只能按 0 显示（`normalizeItemSummary` 补 0，看起来像全部通过）。
+    - （已移除）**清单 summary 缺失 / 非法**的提示条：多文件模式下的 `summary` 只是清单里的**预计算缓存**（仅供侧栏在 item 文件未加载前显示数字），没有它的多文件批次依然是**合法有效**的批次；而健康总览统计前就会 `ensureAllLoaded()` 把 item 文件拉全，加载后的 item 本就没有 `summary` 字段，旧口径会把**整批** item 误报成“summary 缺失 / 非法、建议重新生成清单”。item 文件真没加载上时仍有「未加载」提示条（`unloaded` 计数）负责说明。
   - **口径不变量不再兜底**：`paintHealthBody` 里 `h.counted` / `h.unloaded` 缺失时**只告警并归 0**（`console.warn`），不再退回“筛选前的 item 总数”——那个兜底正是「卡片 18、分母 12」那个 bug 的形状。“未加载”也不再算进“被筛选排除”的差额（`scopeOutN = 总数 - 参与数 - 未加载`），避免两条提示条重复解释同一个 item。
   - **小修**：聚合 key `type|channel` 里两侧值自带的 `|` 先换成 `\u0001`（否则类型里带一个 `|` 就把“类型 / 渠道”切错位），展示时复原；空维度的图表回落「无记录」空态，而不是一片空白。
   - **结果布局**：摘要卡片、6 张图表可**逐张**勾选（整体通过率 / 渠道 / 失败分布 / 产品分类 / 产品 / 平台），以及「错误·警告分布」（警告开关关闭时该项显示为「错误分布」）与两个明细列表（「Item 详细列表」/「Item 详细列表（平台）」）。关掉两个明细列表时，下层页签与拖动分隔条一并消失；全部关掉时总体概览页签给出提示而不是白屏。
@@ -188,7 +188,7 @@
   - **差额提示只在能算出参与数时渲染**：只开「分布」页签的布局（配置可达）里 `counted=0`、`perItem=[]`，再算差额会把全部 item 误报成「没有参与统计」；现在用 `healthComputePlan()` 判断 `fields | perItem` 都没开就不提示。
   回归测试：`test/health-filter-consistency.test.js`。
 - **多批次累计统计的准备（2026-12，暂未开放功能）**：目标是「把多个批次的数据放进同一份健康总览里统计」。评估结论：统计内核（`computeHealthPure` / `healthGroupsPure` / `mergeHealthResults`）本来就是**纯函数 + 可精确合并**的，具备累计能力；真正的障碍在「数据层只装了一个批次」以及「身份 / 忽略配置是单批次假设」。这一轮只做**接入点**，单批次行为逐字段不变（有回归测试 `test/health-multibatch-prep.test.js`）：
-  - **app 侧「统计作用域」三个函数**：`healthScopeItems()` / `healthScopeSkipped()` / `healthScopeSig()`。健康总览里所有对 `DATA.items` / `DATA.skippedItems` 的直读都收敛到这里（含筛选值域、日期下拉计数、未比较计数、缺日期计数、清单 summary 检查、Worker 下发的 items 与「输入是否变化」判定）。接入多批次时只改这三个函数。
+  - **app 侧「统计作用域」三个函数**：`healthScopeItems()` / `healthScopeSkipped()` / `healthScopeSig()`。健康总览里所有对 `DATA.items` / `DATA.skippedItems` 的直读都收敛到这里（含筛选值域、日期下拉计数、未比较计数、缺日期计数、Worker 下发的 items 与「输入是否变化」判定）。接入多批次时只改这三个函数。
   - **缓存 / Worker 作用域**：缓存键 `healthCacheKey` 与 `HEALTH_SENT` 的输入判定都带上了 `healthScopeSig()`（单批次时是当前批次 id，默认数据为空串）——批次集合一变就不会复用上一批结果。
   - **core 侧的批次身份**：`healthItemKey()` / `healthGroupKey()` 把「批次 + id」拼成唯一键（分隔符 `\u0001`）。已用于重复 id 校验、明细列表 2 的分组、平台属性一致性校验。**单批次时没有 `__batchId`，键与以前逐字节相同**；多批次时同一 `tradeId` 不再被判重复，同一 `platformOriTradeId` 也不会跨批次误判属性冲突（同批次内仍然判）。
   - **批次级忽略配置**：忽略配置本来就是**批次级文件**，而统计此前只吃一份全局配置。`ignoreConfigFor()` 现在同时接受单份配置（现状）与 `{ byBatch: { <batchId>: cfg }, fallback: cfg }`（累计时用 `item.__batchId` 取），`computeHealthPure` / `itemStatsPure` 都按 item 取配置。

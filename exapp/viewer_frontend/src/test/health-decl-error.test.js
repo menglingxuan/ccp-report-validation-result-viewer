@@ -141,7 +141,7 @@ test('文案：三语带 {n} / {detail}；提示条文案齐备', () => {
     });
   });
   ['healthDimMissingPlatform', 'healthDimMissingCategory', 'healthDimMissingProduct',
-    'healthNoReportDate', 'healthBadSummary'].forEach((k) => {
+    'healthNoReportDate'].forEach((k) => {
     LANGS.forEach((lang) => {
       assert.equal(typeof I18N[lang][k], 'string', lang + ' 缺 ' + k);
       assert.match(I18N[lang][k], /\{n\}/, lang + '.' + k + ' 需要 {n}');
@@ -149,7 +149,7 @@ test('文案：三语带 {n} / {detail}；提示条文案齐备', () => {
   });
 });
 
-test('提示条：缺报告日期 / 维度缺失 / 清单 summary 损坏都有说明，且不影响卡片口径', () => {
+test('提示条：缺报告日期 / 维度缺失都有说明，且不影响卡片口径；多文件批次不再误报 summary', () => {
   // 日期下拉不再出现 undefined 选项
   const rd = APP.slice(APP.indexOf('function reportDates()'), APP.indexOf('function updateReportDateHint()'));
   assert.match(rd, /if \(!it\.reportDate\) return;/, '缺日期的 item 不进日期下拉');
@@ -160,10 +160,14 @@ test('提示条：缺报告日期 / 维度缺失 / 清单 summary 损坏都有�
   assert.match(APP, /if \(dimMiss && dimMiss\.category && healthChartOn\('productCat'\)\) dimParts\.push\(t\('healthDimMissingCategory'\)/, '产品类维度缺失提示');
   assert.match(APP, /if \(dimMiss && dimMiss\.product && healthChartOn\('product'\)\) dimParts\.push\(t\('healthDimMissingProduct'\)/, '产品维度缺失提示');
   assert.match(APP, /\(dimMissText \? healthNoticeHTML\('skip', dimMissText, 'dim'\) : ''\)/, '渲染维度缺失提示条');
-  // 多文件清单 summary 损坏
-  assert.match(APP, /function healthBadSummaryCount\(\)/, '清单 summary 有专门计数');
-  assert.match(APP, /if \(!isMultiMode\(\)\) return 0;/, '单文件模式没有清单 summary，不该误报');
-  assert.match(APP, /\(badSummaryN \? healthNoticeHTML\('miss', t\('healthBadSummary'\)/, '渲染清单 summary 提示条');
+  // 多文件清单 summary：**不再**报警——summary 只是侧栏的预计算缓存，没有它的多文件批次一样合法；
+  // 健康总览统计前已把所有 item 文件拉全（加载后的 item 本就没有 summary），按旧口径会把整批误报。
+  assert.ok(!/healthBadSummary/.test(APP), '不再引用已移除的 healthBadSummary 文案键');
+  assert.ok(!/healthBadSummaryCount/.test(APP), '不再按清单 summary 计数');
+  assert.ok(!/badSummaryN/.test(APP), '不再渲染清单 summary 提示条');
+  LANGS.forEach((lang) => {
+    assert.equal(I18N[lang].healthBadSummary, undefined, lang + ' 不应保留 healthBadSummary 死键');
+  });
 });
 
 test('聚合 key：类型 / 渠道名里的 `|` 不打断切分（core 转义 + 展示复原）', () => {

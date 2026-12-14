@@ -80,7 +80,7 @@ test('B5：重复 item id 判为数据错误（否则按 Item Id 统计会少算
 });
 
 test('B3：缺维度提示只统计参与统计的 item（被渠道 / 来源排除的不算）', () => {
-  const fn = APP.slice(APP.indexOf('function healthDimMissingCounts(h)'), APP.indexOf('function healthBadSummaryCount()'));
+  const fn = APP.slice(APP.indexOf('function healthDimMissingCounts(h)'), APP.indexOf('let HEALTH_NOTICE_OFF'));
   assert.match(fn, /if \(!h \|\| !h\.items \|\| !h\.perItem \|\| !h\.perItem\.length\) return null;/, '没算 perItem 就不提示（宁可不提示也不给错数）');
   assert.match(fn, /h\.perItem\.forEach\(function \(p\) \{ if \(p\.total > 0\) live\.add\(p\.id\); \}\);/, '只收参与统计的 id');
   assert.match(fn, /if \(!live\.has\(it\.tradeId\)\) return;/, '0 字段的 item 不计入缺维度');
