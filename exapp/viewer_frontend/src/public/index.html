@@ -106,6 +106,11 @@
       background: var(--surface-2);
       color: var(--muted);
     }
+    /* 【健康总览】【数据导出】两个入口按钮：只改边框配色（主题色），边框不加粗；文字与底色保持原样 */
+    .toolbar .tool-btn#healthBtn,
+    .toolbar .tool-btn#exportBtn {
+      border-color: var(--accent);
+    }
     .toolbar select {
       padding: 8px 10px;
       border: 1px solid var(--border);
@@ -1449,6 +1454,12 @@
     .ho-opt-sub:first-of-type { border-top: none; padding-top: 0; }
     .ho-opt-sh { font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 6px; }
     .ho-opt { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text); cursor: pointer; }
+    /* 「按 Item Id(平台) 统计」旁的 ⚠️ 提醒：hover / 点击（.on）/ 键盘聚焦都展开同一段说明 */
+    .ho-warn { position: relative; flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 50%; color: var(--warn); font-size: 12px; line-height: 1; cursor: help; }
+    .ho-warn:hover, .ho-warn:focus-visible, .ho-warn.on { background: var(--warn-bg); outline: none; }
+    /* 图标靠对话框右侧 → 提示浮层以图标右缘对齐、向左展开，避免被弹窗边界裁掉 */
+    .ho-warn-tip { display: none; position: absolute; right: 0; top: calc(100% + 6px); width: 320px; max-width: 62vw; padding: 8px 10px; border: 1px solid var(--warn); border-radius: 8px; background: var(--surface); color: var(--text); font-size: 12px; font-weight: 400; line-height: 1.6; white-space: normal; text-align: left; box-shadow: 0 6px 20px rgba(0, 0, 0, .16); z-index: 70; }
+    .ho-warn:hover .ho-warn-tip, .ho-warn:focus-visible .ho-warn-tip, .ho-warn.on .ho-warn-tip { display: block; }
     .ho-opt input { accent-color: var(--accent); }
     .ho-opt-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 6px 14px; }
     /* 上层（汇总）容器：默认跟着内容长；用户拖过分隔条后固定高度、层内滚动 */
@@ -2455,6 +2466,80 @@
       background: var(--accent-bg); color: var(--accent); border: 1px solid var(--accent);
       box-shadow: 0 6px 20px rgba(0, 0, 0, .16);
     }
+
+    /* ---------- 多批次（合并统计 / 合并导出） ---------- */
+    /* 入口按钮：主题色强调，与旁边的单批次工具按钮一眼区分 */
+    .bd-btn.is-multi, .bp-cal.is-multi { color: var(--accent); border-color: var(--accent); background: var(--accent-bg); }
+    .bd-btn.is-multi:hover, .bp-cal.is-multi:hover { background: var(--accent); color: #fff; }
+    .mb-ico { display: inline-block; vertical-align: middle; }
+    .modal-multi { width: min(1040px, calc(100vw - 40px)); max-height: 88vh; }
+    .modal-multi .modal-body { overflow: auto; display: flex; flex-direction: column; gap: 12px; }
+    .mb-grid { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 12px; align-items: start; }
+    .mb-card { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; background: var(--surface); min-width: 0; }
+    .mb-card-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 13px; }
+    .mb-card-head b { font-size: 13px; }
+    .mb-dim { color: var(--muted); font-size: 12px; }
+    .mb-count { margin-left: auto; color: var(--muted); font-size: 12px; }
+    .mb-filters { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+    .mb-filters input[type="search"], .mb-filters select { padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font-size: 12px; min-width: 0; flex: 1 1 130px; }
+    /* 日期范围：起 – 止（可选相同日期；只填一侧即开区间） */
+    .mb-daterange { display: inline-flex; align-items: center; gap: 4px; flex: 1 1 200px; min-width: 0; }
+    .mb-daterange input { flex: 1 1 0; min-width: 0; padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); font-size: 12px; }
+    .mb-daterange .mb-dash { color: var(--muted); flex: 0 0 auto; }
+    .mb-tagbtn { flex: 0 0 auto; }
+    /* 跨环境开关：贴在筛选行右侧（与输入框 / 下拉 / 标签同一行） */
+    .mb-crossenv { flex: 0 0 auto; margin-left: auto; white-space: nowrap; font-size: 12px; }
+    .mb-tagpanel { border: 1px dashed var(--border); border-radius: 8px; padding: 8px; margin-bottom: 8px; }
+    .mb-tagmode { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+    .mb-tagmode-btn { padding: 2px 12px; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--text); font-size: 12px; cursor: pointer; }
+    .mb-tagmode-btn.active { background: var(--accent-bg); color: var(--accent); border-color: var(--accent); }
+    .mb-tagclear { margin-left: auto; padding: 2px 10px; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--muted); font-size: 12px; cursor: pointer; }
+    .mb-tagclear:hover:not(:disabled) { color: var(--bad); border-color: var(--bad); }
+    .mb-tagclear:disabled { opacity: .45; cursor: not-allowed; }
+    .mb-taglist { display: flex; flex-wrap: wrap; gap: 6px; max-height: 120px; overflow: auto; }
+    .mb-tag { padding: 2px 8px; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--text); font-size: 12px; cursor: pointer; }
+    .mb-tag.on { background: var(--accent-bg); color: var(--accent); border-color: var(--accent); }
+    .mb-tag span { color: var(--muted); font-size: 11px; }
+    /* 左右两个列表：直接复用主界面批次卡片（.batch-item / .bi-*），容器只管滚动与边框 */
+    .mb-list, .mb-sel-list { max-height: 300px; overflow: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+    .mb-card-item:last-child { border-bottom: none; }
+    .mb-card-check { flex: 0 0 auto; margin: 0 4px 0 0; }
+    .mb-card-rm { opacity: 1; }
+    .mb-clear { margin-left: auto; padding: 2px 8px; font-size: 12px; }
+    .mb-set-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 4px 0; font-size: 13px; }
+    /* 设置区：两张等宽设置卡（标题在上、选项在下），比原先的敲流行更工整 */
+    .mb-set-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; align-items: stretch; }
+    .mb-set-field { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); min-width: 0; }
+    .mb-set-title { font-size: 12px; font-weight: 600; color: var(--muted); }
+    .mb-set-opts { display: flex; flex-direction: column; gap: 4px; }
+    .mb-set-label { color: var(--muted); font-size: 12px; }
+    .mb-check { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+    /* 选项卡（统计 / 导出）：每个选项卡自带预检结果 + 预检按钮 + 开始按钮 */
+    .mb-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); }
+    .mb-tab { padding: 6px 18px; border: 1px solid transparent; border-bottom: none; border-radius: 8px 8px 0 0; background: transparent; color: var(--muted); font-size: 13px; cursor: pointer; }
+    .mb-tab:hover { background: var(--surface-2); color: var(--text); }
+    .mb-tab.active { background: var(--accent-bg); color: var(--accent); border-color: var(--accent); font-weight: 600; }
+    .mb-pane { display: flex; flex-direction: column; gap: 10px; }
+    .mb-pane[hidden] { display: none; }
+    .mb-pane-opts { display: flex; align-items: center; gap: 10px; font-size: 13px; }
+    .mb-dim-value { font-weight: 600; }
+    .mb-pane-foot { display: flex; justify-content: flex-end; gap: 8px; }
+    /* 底部按钮配色：选项（统计选项 / 导出选项）与「开始」同一套主题色（.primary）；
+       预检用另一套配色（靖蓝）区分，含禁用态与悬停反色 */
+    .mb-pane-foot .tool-btn.mb-pre-btn { background: var(--indigo-bg); border-color: var(--indigo-fg); color: var(--indigo-fg); }
+    .mb-pane-foot .tool-btn.mb-pre-btn:hover:not(:disabled) { background: var(--indigo-fg); border-color: var(--indigo-fg); color: #fff; }
+    .mb-pane-foot .tool-btn.mb-pre-btn:disabled { opacity: .45; cursor: not-allowed; }
+    .mb-note { min-height: 18px; }
+    .mb-precheck-card #mbPreStats, .mb-precheck-card #mbPreExport { display: flex; flex-direction: column; gap: 4px; max-height: 180px; overflow: auto; }
+    .mb-finding { display: flex; align-items: flex-start; gap: 6px; font-size: 12px; line-height: 1.5; padding: 4px 6px; border-radius: 6px; }
+    .mb-f-ico { flex: 0 0 auto; width: 14px; text-align: center; font-weight: 700; }
+    .mb-finding.mb-block { color: var(--bad); background: color-mix(in srgb, var(--bad) 10%, transparent); }
+    .mb-finding.mb-warn { color: var(--warn); background: color-mix(in srgb, var(--warn) 12%, transparent); }
+    .mb-finding.mb-info { color: var(--muted); background: var(--surface-2); }
+    .mb-finding.mb-ok { color: var(--ok); background: color-mix(in srgb, var(--ok) 10%, transparent); }
+    /* 多批次导出的字段明细：不做自定义字段选择，只给一行说明（样式与导岀向例的提示条一致） */
+    .exp-fields-all { display: flex; align-items: flex-start; gap: 6px; margin-top: 8px; padding: 8px 10px; border: 1px dashed var(--border); border-radius: 8px; background: var(--surface-2); color: var(--muted); font-size: 12px; line-height: 1.5; }
+    .exp-fields-all-ico { flex: 0 0 auto; }
   </style>
 </head>
 <body>

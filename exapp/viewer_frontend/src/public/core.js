@@ -2286,3 +2286,411 @@ export function localizeTaskConfig(cfg, lookup) {
   };
   return walk(cfg);
 }
+
+/* ---------- 多批次合并统计（纯函数：批次排序 / 合并去重 / 预检） ----------
+ * 目标：把多个批次的数据合并成一份可统计的数据集，并在统计 / 导出前做逐项预检。
+ * 本段全部是纯函数（不碰 DOM / fetch / localStorage），由 app.js 调用，由 node --test 覆盖。
+ *
+ * 维度（dimension）——重复判定键随之变化：
+ *   'items'     → 按 Item Id 统计：判定键 = `tradeId`；
+ *   'platforms' → 按 Item Id(平台) 统计：判定键 = `platformOriTradeId`
+ *                 （缺失时回退自己的 `tradeId`，与现有「没有平台 Trade Id 的 item 自成一组」口径一致）。
+ * 批次顺序（canonical）：`executedAt` 升序（缺失回退 `date`）→ 同值按 `batchId` 升序。
+ *   合并 items 的顺序与「早 / 晚优先」去重都以它为准，保证结果确定。
+ * ------------------------------------------------------------------ */
+
+export const MULTI_BATCH_DIMENSIONS = ['items', 'platforms'];
+export const MULTI_BATCH_DUP_STRATEGIES = ['none', 'newest', 'oldest'];
+export const MULTI_BATCH_LIMIT_DEFAULTS = { maxBatches: 20, maxItems: 5000 };
+// 预检里「摘要」展示的样本条数（完整数组不往下发，避免把上千条塞进 findings）
+export const MULTI_BATCH_PREVIEW = 3;
+
+function mbTrim(v) { return v == null ? '' : String(v).trim(); }
+function mbLimit(v, fallback) {
+  const n = Number(v);
+  return (Number.isFinite(n) && n > 0) ? Math.floor(n) : fallback;
+}
+
+/** 批次排序（不改入参）：`executedAt` → `date` → `batchId`，升序。 */
+export function sortBatchesForMultiBatch(batches) {
+  const keyOf = function (b) {
+    const x = b || {};
+    return [mbTrim(x.executedAt) || mbTrim(x.date), mbTrim(x.batchId)];
+  };
+  return (Array.isArray(batches) ? batches.slice() : []).sort(function (a, b) {
+    const ka = keyOf(a), kb = keyOf(b);
+    if (ka[0] !== kb[0]) return ka[0] < kb[0] ? -1 : 1;
+    return ka[1] < kb[1] ? -1 : (ka[1] > kb[1] ? 1 : 0);
+  });
+}
+
+/**
+ * 重复 Item 判定键（按统计维度）。
+ * 没有可用键（缺 `tradeId`）时返回 `''`：这类 item 属于数据错误（由预检的 `dataErrors` 报），不参与去重。
+ */
+export function multiBatchDupKey(item, dimension) {
+  const it = item || {};
+  const tid = mbTrim(it.tradeId);
+  if (dimension === 'platforms') {
+    const pid = mbTrim(it.platformOriTradeId);
+    return pid || tid;
+  }
+  return tid;
+}
+
+/**
+ * 合并多个批次的数据集（不修改入参；给每个 item / skippedItem 浅拷贝后打 `__batchId`）。
+ *
+ * - `datasets` 必须已按 canonical 顺序传入（见 {@link sortBatchesForMultiBatch}）；
+ * - 只有「同一判定键出现在 **≥2 个批次**」才算重复 Item；**同批次内**的同键重复不在这里处理
+ *   （那是批次内数据错误，由预检的 `dataErrors` 阻断）；
+ * - `dupStrategy: 'newest'` 保留 canonical 顺序里**最后**一个批次的条目，`'oldest'` 保留**最前**一个的；
+ *   `'none'` 不去重（但重复组仍会统计出来，供预检提示「必须勾选其一」）；
+ * - 去重是整条 item 丢弃（不是字段级合并）。
+ *
+ * @param {Array<{batchId:string, items:Array, skippedItems?:Array}>} datasets
+ * @param {{dimension?:string, dupStrategy?:string}} [opts]
+ * @returns {{dimension:string, strategy:string, items:Array, skippedItems:Array,
+ *   duplicates:Array<{key:string, items:number, batchIds:string[], keptBatchId:string, dropped:number}>,
+ *   duplicateCount:number, byBatch:Array<{batchId:string, total:number, kept:number, dropped:number}>}}
+ */
+export function mergeBatchDatasets(datasets, opts) {
+  const o = opts || {};
+  const dimension = MULTI_BATCH_DIMENSIONS.indexOf(o.dimension) !== -1 ? o.dimension : 'items';
+  const strategy = MULTI_BATCH_DUP_STRATEGIES.indexOf(o.dupStrategy) !== -1 ? o.dupStrategy : 'none';
+  const list = (Array.isArray(datasets) ? datasets : []).filter(Boolean);
+
+  const tagged = [];   // 全部 item（已打 __batchId，按 datasets 顺序）
+  const skipped = [];
+  const byBatch = [];
+  list.forEach(function (ds) {
+    const bid = mbTrim(ds.batchId);
+    const items = Array.isArray(ds.items) ? ds.items : [];
+    items.forEach(function (it) {
+      if (!it || typeof it !== 'object') return;
+      const copy = Object.assign({}, it);
+      copy.__batchId = bid;
+      tagged.push(copy);
+    });
+    (Array.isArray(ds.skippedItems) ? ds.skippedItems : []).forEach(function (s) {
+      if (!s || typeof s !== 'object') return;
+      const copy = Object.assign({}, s);
+      copy.__batchId = bid;
+      skipped.push(copy);
+    });
+    byBatch.push({ batchId: bid, total: items.length, kept: 0, dropped: 0 });
+  });
+
+  // 按判定键分组：只要组内出现 ≥2 个批次就是「重复 Item」
+  const groups = new Map();
+  tagged.forEach(function (it, idx) {
+    const key = multiBatchDupKey(it, dimension);
+    if (!key) return;
+    const bid = it.__batchId || '';
+    let g = groups.get(key);
+    if (!g) { g = { key: key, idxs: [], batchIds: [], total: 0 }; groups.set(key, g); }
+    g.idxs.push(idx);
+    g.total++;
+    if (g.batchIds.indexOf(bid) === -1) g.batchIds.push(bid);
+  });
+
+  const dropSet = new Set();
+  const duplicates = [];
+  groups.forEach(function (g) {
+    if (g.batchIds.length < 2) return;
+    // batchIds 按 datasets（canonical）顺序收集：oldest = 第一个批次，newest = 最后一个
+    const keepBatch = strategy === 'oldest' ? g.batchIds[0]
+      : (strategy === 'newest' ? g.batchIds[g.batchIds.length - 1] : '');
+    let dropped = 0;
+    if (strategy !== 'none') {
+      g.idxs.forEach(function (idx) {
+        if ((tagged[idx].__batchId || '') !== keepBatch) { dropSet.add(idx); dropped++; }
+      });
+    }
+    duplicates.push({ key: g.key, items: g.total, batchIds: g.batchIds.slice(), keptBatchId: keepBatch, dropped: dropped });
+  });
+  duplicates.sort(function (a, b) { return a.key < b.key ? -1 : (a.key > b.key ? 1 : 0); });
+
+  const kept = [];
+  tagged.forEach(function (it, idx) { if (!dropSet.has(idx)) kept.push(it); });
+  const stat = new Map();
+  byBatch.forEach(function (b) { stat.set(b.batchId, b); });
+  tagged.forEach(function (it, idx) {
+    const b = stat.get(it.__batchId || '');
+    if (!b) return;
+    if (dropSet.has(idx)) b.dropped++; else b.kept++;
+  });
+
+  let duplicateCount = 0;
+  duplicates.forEach(function (d) { duplicateCount += d.dropped; });
+
+  return {
+    dimension: dimension,
+    strategy: strategy,
+    items: kept,
+    skippedItems: skipped,
+    duplicates: duplicates,
+    duplicateCount: duplicateCount,
+    byBatch: byBatch,
+  };
+}
+
+/**
+ * 多批次**预检**（统计 / 导出的唯一门槛）：返回逐项结论，`ok` 为 `true` 才允许开始统计 / 导出。
+ *
+ * 级别：`block`（红，阻断）、`warn`（黄，提示但可继续）、`info`（蓝，说明）。
+ * 输出按级别（block → warn → info）稳定排序，同级保持规则顺序。
+ *
+ * 已确认规则（2026-12）：
+ *   - 多兼容版本共存（`mixedVersions`）→ warn，不阻断；
+ *   - 多文件批次 item 文件未加载（`itemFilesUnloaded`）→ **block**；
+ *   - 忽略配置加载失败（`ignoreConfigMissing`）→ warn，不阻断；
+ *   - 批次缺少 `reportEnv`（`batchNoEnv`）→ 视为一种错误，**block**；
+ *   - 重复 Item 判定键随统计维度变化（见 {@link multiBatchDupKey}）。
+ *
+ * @param {object} input
+ *   selectedIds: string[]            已选批次 id（**必须按 canonical 顺序**，见 sortBatchesForMultiBatch）
+ *   indexById: object                batchId → 批次索引条目（缺失 = 批次已不存在）
+ *   compatibleApiVersions: number[]  兼容的 formatVersion 列表
+ *   options: { allowCrossEnv, dupStrategy, dimension }
+ *   datasets: { [batchId]: { items, skippedItems } }   已加载的数据集
+ *   loadErrors: { [batchId]: string }                  批次数据加载失败的原因
+ *   ignoreMissing: { [batchId]: true }                 该批次的忽略配置加载失败
+ *   limits: { maxBatches, maxItems }
+ * @returns {{ok:boolean, findings:Array, blockers:Array, warnings:Array, infos:Array,
+ *   merged:object|null, dimension:string, dupStrategy:string, limits:object}}
+ */
+export function multiBatchPrecheck(input) {
+  const I = input || {};
+  const selectedIds = [];
+  (Array.isArray(I.selectedIds) ? I.selectedIds : []).forEach(function (id) {
+    const s = mbTrim(id);
+    if (s && selectedIds.indexOf(s) === -1) selectedIds.push(s);
+  });
+  const indexById = (I.indexById && typeof I.indexById === 'object') ? I.indexById : {};
+  const opts = (I.options && typeof I.options === 'object') ? I.options : {};
+  const allowCrossEnv = opts.allowCrossEnv === true;
+  const dupStrategy = MULTI_BATCH_DUP_STRATEGIES.indexOf(opts.dupStrategy) !== -1 ? opts.dupStrategy : 'none';
+  const dimension = MULTI_BATCH_DIMENSIONS.indexOf(opts.dimension) !== -1 ? opts.dimension : 'items';
+  const compat = (Array.isArray(I.compatibleApiVersions) && I.compatibleApiVersions.length)
+    ? I.compatibleApiVersions
+    : DEFAULT_COMPATIBLE_API_VERSIONS;
+  const limitsRaw = (I.limits && typeof I.limits === 'object') ? I.limits : {};
+  const limits = {
+    maxBatches: mbLimit(limitsRaw.maxBatches, MULTI_BATCH_LIMIT_DEFAULTS.maxBatches),
+    maxItems: mbLimit(limitsRaw.maxItems, MULTI_BATCH_LIMIT_DEFAULTS.maxItems),
+  };
+  const datasets = (I.datasets && typeof I.datasets === 'object') ? I.datasets : {};
+  const loadErrors = (I.loadErrors && typeof I.loadErrors === 'object') ? I.loadErrors : {};
+  const ignoreMissing = (I.ignoreMissing && typeof I.ignoreMissing === 'object') ? I.ignoreMissing : {};
+
+  const findings = [];
+  const add = function (code, level, params, batchIds) {
+    findings.push({ code: code, level: level, params: params || {}, batchIds: Array.isArray(batchIds) ? batchIds.slice() : [] });
+  };
+  const uniqPush = function (arr, v) { if (v !== '' && arr.indexOf(v) === -1) arr.push(v); };
+
+  // ① 选择数量
+  if (selectedIds.length < 2) add('noSelection', 'block', { n: selectedIds.length });
+  if (selectedIds.length > limits.maxBatches) add('tooManyBatches', 'block', { n: selectedIds.length, max: limits.maxBatches });
+
+  // ② 批次存在 / 未删除 / 版本兼容 / 环境已标注
+  const missing = [];
+  const deleted = [];
+  const incompat = [];
+  const noEnv = [];
+  const present = [];   // [{ id, batch }]（存在索引里的）
+  selectedIds.forEach(function (id) {
+    const b = indexById[id];
+    if (!b || typeof b !== 'object') { missing.push(id); return; }
+    present.push({ id: id, batch: b });
+    if (b.deleted === true) { deleted.push(id); return; }
+    if (!apiVersionSupported(b.formatVersion, compat)) {
+      const v = (b.formatVersion === undefined || b.formatVersion === null || b.formatVersion === '')
+        ? DEFAULT_API_VERSION : Number(b.formatVersion);
+      incompat.push({ batchId: id, version: v });
+    }
+    if (mbTrim(b.reportEnv) === '') noEnv.push(id);
+  });
+  if (missing.length) add('batchMissing', 'block', { count: missing.length }, missing);
+  if (deleted.length) add('batchDeleted', 'block', { count: deleted.length }, deleted);
+  if (incompat.length) add('batchIncompat', 'block', { count: incompat.length, detail: incompat }, incompat.map(function (x) { return x.batchId; }));
+  if (noEnv.length) add('batchNoEnv', 'block', { count: noEnv.length }, noEnv);
+
+  // ③ 多个兼容版本共存 → 警告（不阻断）
+  const versionGroups = [];
+  present.forEach(function (e) {
+    if (e.batch.deleted === true) return;
+    const raw = e.batch.formatVersion;
+    const v = (raw === undefined || raw === null || raw === '') ? DEFAULT_API_VERSION : Number(raw);
+    let g = versionGroups.find(function (x) { return x.version === v; });
+    if (!g) { g = { version: v, count: 0, batchIds: [] }; versionGroups.push(g); }
+    g.count++;
+    g.batchIds.push(e.id);
+  });
+  if (versionGroups.length > 1) {
+    add('mixedVersions', 'warn', {
+      count: versionGroups.length,
+      versions: versionGroups.map(function (g) { return g.version; }).sort(function (a, b) { return a - b; }),
+      detail: versionGroups.map(function (g) { return { version: g.version, count: g.count, batchIds: g.batchIds.slice() }; }),
+    }, versionGroups.reduce(function (acc, g) { g.batchIds.forEach(function (id) { uniqPush(acc, id); }); return acc; }, []));
+  }
+
+  // ④ 跨环境（未允许 → 阻断；已允许 → 说明）
+  const envGroups = [];
+  present.forEach(function (e) {
+    if (e.batch.deleted === true) return;
+    const env = mbTrim(e.batch.reportEnv);
+    if (!env) return;
+    let g = envGroups.find(function (x) { return x.env === env; });
+    if (!g) { g = { env: env, count: 0, batchIds: [] }; envGroups.push(g); }
+    g.count++;
+    g.batchIds.push(e.id);
+  });
+  if (envGroups.length > 1) {
+    const allIds = envGroups.reduce(function (acc, g) { g.batchIds.forEach(function (id) { uniqPush(acc, id); }); return acc; }, []);
+    if (!allowCrossEnv) {
+      add('crossEnv', 'block', {
+        count: envGroups.length,
+        envs: envGroups.map(function (g) { return g.env; }),
+        detail: envGroups.map(function (g) { return { env: g.env, count: g.count, batchIds: g.batchIds.slice() }; }),
+      }, allIds);
+    } else {
+      add('crossEnvAllowed', 'info', { count: envGroups.length, envs: envGroups.map(function (g) { return g.env; }) }, allIds);
+    }
+  }
+
+  // ⑤ 加载情况：加载失败 / 尚未加载
+  // 已删除 / 版本不兼容的批次已经单独阻断（且不会被加载），这里不再重复报「未加载」。
+  const failed = [];
+  const notLoaded = [];
+  const loadedList = [];
+  present.forEach(function (e) {
+    if (e.batch.deleted === true) return;
+    if (!apiVersionSupported(e.batch.formatVersion, compat)) return;
+    if (loadErrors[e.id]) { failed.push({ batchId: e.id, error: String(loadErrors[e.id]) }); return; }
+    const ds = datasets[e.id];
+    if (!ds || typeof ds !== 'object') { notLoaded.push(e.id); return; }
+    loadedList.push({
+      batchId: e.id,
+      items: Array.isArray(ds.items) ? ds.items : [],
+      skippedItems: Array.isArray(ds.skippedItems) ? ds.skippedItems : [],
+    });
+  });
+  if (failed.length) add('batchLoadFailed', 'block', { count: failed.length, detail: failed }, failed.map(function (x) { return x.batchId; }));
+  if (notLoaded.length) add('batchNotLoaded', 'block', { count: notLoaded.length }, notLoaded);
+
+  // ⑥ 多文件批次 item 文件未加载（channels 不是数组）→ 阻断（统计会少算）
+  const unloadedByBatch = [];
+  let unloadedTotal = 0;
+  loadedList.forEach(function (ds) {
+    let n = 0;
+    ds.items.forEach(function (it) { if (it && !Array.isArray(it.channels)) n++; });
+    if (n) { unloadedByBatch.push({ batchId: ds.batchId, n: n }); unloadedTotal += n; }
+  });
+  if (unloadedTotal) {
+    add('itemFilesUnloaded', 'block', { count: unloadedTotal, detail: unloadedByBatch }, unloadedByBatch.map(function (x) { return x.batchId; }));
+  }
+
+  // ⑦ 忽略配置加载失败 → 警告（不阻断）
+  const ignoreBad = present.filter(function (e) { return e.batch.deleted !== true && !!ignoreMissing[e.id]; }).map(function (e) { return e.id; });
+  if (ignoreBad.length) add('ignoreConfigMissing', 'warn', { count: ignoreBad.length }, ignoreBad);
+
+  // ⑧ 合并 + 去重
+  const merged = mergeBatchDatasets(loadedList, { dimension: dimension, dupStrategy: dupStrategy });
+
+  if (merged.items.length > limits.maxItems) {
+    add('tooManyItems', 'block', { n: merged.items.length, max: limits.maxItems });
+  }
+
+  // ⑨ 重复 Item：未选策略 → 阻断；已选策略且去重了 → 说明；没重复但选了策略 → 说明
+  const dupGroups = merged.duplicates;
+  const dupItems = dupGroups.reduce(function (s, g) { return s + g.items; }, 0);
+  const dupBatchIds = dupGroups.reduce(function (acc, g) { g.batchIds.forEach(function (id) { uniqPush(acc, id); }); return acc; }, []);
+  const dupSamples = dupGroups.slice(0, MULTI_BATCH_PREVIEW).map(function (g) { return g.key; });
+  if (dupGroups.length) {
+    if (dupStrategy === 'none') {
+      add('dupItems', 'block', { count: dupGroups.length, items: dupItems, samples: dupSamples }, dupBatchIds);
+    } else {
+      add('dupResolved', 'info', {
+        count: merged.duplicateCount, groups: dupGroups.length, items: dupItems,
+        strategy: dupStrategy, samples: dupSamples,
+      }, dupBatchIds);
+    }
+  } else if (dupStrategy !== 'none') {
+    add('dupStrategyIdle', 'info', { strategy: dupStrategy });
+  }
+
+  // ⑩ 数据错误（沿用现有预校验；已按批次身份，跨批次同 id 不算重复）
+  const decl = healthDataConflicts(merged.items);
+  if (decl.badIds.length || decl.badNames.length || decl.dupIds.length) {
+    const ids = [];
+    decl.dupIds.forEach(function (d) { uniqPush(ids, mbTrim(d.bid)); });
+    const samples = {
+      badIds: decl.badIds.slice(0, MULTI_BATCH_PREVIEW),
+      badNames: decl.badNames.slice(0, MULTI_BATCH_PREVIEW),
+      dupIds: decl.dupIds.slice(0, MULTI_BATCH_PREVIEW),
+    };
+    add('dataErrors', 'block', {
+      badIds: decl.badIds.length, badNames: decl.badNames.length, dupIds: decl.dupIds.length, samples: samples,
+    }, ids);
+  }
+  const msgRefs = messageChannelConflicts(merged.items);
+  if (msgRefs.length) {
+    add('msgRefErrors', 'block', { count: msgRefs.length, samples: msgRefs.slice(0, MULTI_BATCH_PREVIEW) });
+  }
+  const pidConf = platformGroupConflicts(merged.items);
+  if (pidConf.length) {
+    // 与单批次一致：平台属性冲突只在「按 Item Id(平台) 统计」时阻断，其它维度仅警告
+    add('platformConflicts', dimension === 'platforms' ? 'block' : 'warn', {
+      count: pidConf.length, samples: pidConf.slice(0, MULTI_BATCH_PREVIEW),
+    });
+  }
+
+  // ⑪ 跨批次相同平台 Trade Id（`items` 维度下说明「不合并分组」）
+  if (dimension === 'items') {
+    const pidMap = new Map();
+    merged.items.forEach(function (it) {
+      const pid = mbTrim(it.platformOriTradeId);
+      if (!pid) return;
+      const bid = mbTrim(it.__batchId);
+      let g = pidMap.get(pid);
+      if (!g) { g = { pid: pid, batchIds: [] }; pidMap.set(pid, g); }
+      if (g.batchIds.indexOf(bid) === -1) g.batchIds.push(bid);
+    });
+    const cross = Array.from(pidMap.values()).filter(function (g) { return g.batchIds.length > 1; });
+    if (cross.length) {
+      add('platformPidAcrossBatches', 'info', {
+        count: cross.length,
+        samples: cross.slice(0, MULTI_BATCH_PREVIEW).map(function (g) { return g.pid; }),
+      });
+    }
+  }
+
+  // ⑫ 未比较 Item（说明）
+  if (merged.skippedItems.length) add('skippedItems', 'info', { count: merged.skippedItems.length });
+
+  // ⑬ 合并后没有任何 item
+  if (loadedList.length && merged.items.length === 0) add('noItems', 'block', {});
+
+  const rank = { block: 0, warn: 1, info: 2 };
+  const ordered = findings
+    .map(function (f, i) { return { f: f, i: i }; })
+    .sort(function (a, b) { return (rank[a.f.level] - rank[b.f.level]) || (a.i - b.i); })
+    .map(function (x) { return x.f; });
+  const blockers = ordered.filter(function (f) { return f.level === 'block'; });
+  const warnings = ordered.filter(function (f) { return f.level === 'warn'; });
+  const infos = ordered.filter(function (f) { return f.level === 'info'; });
+
+  return {
+    ok: blockers.length === 0,
+    findings: ordered,
+    blockers: blockers,
+    warnings: warnings,
+    infos: infos,
+    merged: merged,
+    dimension: dimension,
+    dupStrategy: dupStrategy,
+    limits: limits,
+  };
+}

@@ -194,7 +194,7 @@ test('列表 2：组级两列可排序，默认仍按失败字段数降序', () 
 test('提示条：未比较与文件未加载可临时关闭，冲突/错误条不给 ✕', () => {
   const paint = bodyOf('function paintHealthBody(h)');
   assert.match(paint, /healthNoticeHTML\('miss', t\('healthUnloadedWarn'\)\.replace\('\{n\}', String\(unloadedN\)\), 'miss'\)/, '文件未加载可关闭');
-  assert.match(paint, /healthNoticeHTML\('skip', t\('healthSkippedAlert'\)\.replace\('\{n\}', String\(skippedN\)\), 'skip'\)/, '未比较可关闭');
+  assert.match(paint, /healthNoticeHTML\('skip', t\(MULTI_SCOPE \? 'mbSkippedItems' : 'healthSkippedAlert'\)\.replace\('\{n\}', String\(skippedN\)\), 'skip'\)/, '未比较可关闭');
   assert.match(paint, /HEALTH_CONFLICTS\.length \? healthNoticeHTML\('err', healthConflictText\(HEALTH_CONFLICTS\)\) : ''/, '冲突条不可关闭');
 
   const notice = bodyOf('function healthNoticeHTML(kind, text, dismissKey)');

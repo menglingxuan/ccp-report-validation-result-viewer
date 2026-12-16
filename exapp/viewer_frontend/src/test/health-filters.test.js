@@ -128,9 +128,9 @@ test('界面侧：筛选默认全部，多选取并集，改值后重新统计�
   // 缓存键与 Worker 请求都带上筛选
   assert.match(APP, /function healthCacheKey\(date, channel\) \{ return String\(date\) \+ '\|' \+ String\(channel\) \+ '\|' \+ healthPlanSig\(\) \+ '\|' \+ healthFilterSig\(\) \+ '\|' \+ healthScopeSig\(\); \}/,
     '缓存键含筛选签名 + 作用域签名');
-  assert.match(APP, /const payload = \{ date: date, channel: channel, ignoreConfig: IGNORE_CONFIG, plan: plan, filters: healthFilters\(\) \};/,
+  assert.match(APP, /const payload = \{ date: date, channel: channel, ignoreConfig: healthScopeIgnore\(\), plan: plan, filters: healthFilters\(\) \};/,
     '筛选随 Worker 请求下发');
-  assert.match(APP, /computeHealthPure\(items, date, channel, IGNORE_CONFIG, plan, filters\)/, '主线程回退路径也带筛选');
+  assert.match(APP, /computeHealthPure\(items, date, channel, healthScopeIgnore\(\), plan, filters\)/, '主线程回退路径也带筛选（忽略配置走作用域）');
   // 筛空了要明说，而不是满屏 0 与「无记录」
   assert.match(APP, /\(!h\.items\.length \? '<div class="health-nomatch">' \+ esc\(t\('healthNoMatch'\)\) \+ '<\/div>' : ''\)/, '无匹配 item 时给出提示条');
   // worker 透传给分块计算

@@ -307,6 +307,14 @@
         "taskWizard": {
           "type": "boolean",
           "description": "是否在顶栏显示「New Validation」主操作入口（验证任务向导：下载报告 / 新的验证）。dev/test/config.json 默认 true，prod 默认 false（目前不对 prod 开放）。即使开启，仍需 task-config.json 的 enabled 与 cli.command 均已配置才会显示按钮。"
+        },
+        "multiBatchStats": {
+          "type": "boolean",
+          "description": "是否开启「多批次统计」入口（批次面板工具栏 + dock 栏；与单批次健康总览相互独立）。四份配置默认 true。"
+        },
+        "multiBatchExport": {
+          "type": "boolean",
+          "description": "是否开启「多批次导出」入口（与单批次数据导出相互独立，使用同一套多批次选择器）。四份配置默认 true。"
         }
       }
     },
@@ -507,6 +515,48 @@
           "additionalProperties": false
         }
       }
+    },
+    "multiBatch": {
+      "type": "object",
+      "description": "多批次（合并统计 / 合并导出）的默认值与上限：选择器、设置项默认值、预检限制。省略时用默认值。",
+      "properties": {
+        "allowCrossEnvDefault": {
+          "type": "boolean",
+          "description": "「允许跨环境批次」的默认勾选状态（默认 false：跨环境批次必须在界面上勾选后才能继续）。"
+        },
+        "duplicateStrategyDefault": {
+          "type": "string",
+          "enum": [
+            "none",
+            "newest",
+            "oldest"
+          ],
+          "description": "重复 Item 处理策略的默认值：none（都不勾，默认）/ newest（批次生成时间晚优先）/ oldest（早优先）。"
+        },
+        "limits": {
+          "type": "object",
+          "description": "预检限制：超过后直接阻断。",
+          "properties": {
+            "maxBatches": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "最多可选批次数（默认 20）。"
+            },
+            "maxItems": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "合并（去重）后最多可统计 / 导出的 item 数（默认 5000）。"
+            }
+          },
+          "additionalProperties": false
+        },
+        "cacheBatches": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "多批次数据集缓存上限（未选中的批次会在下次预检时丢弃，默认 3）。"
+        }
+      },
+      "additionalProperties": false
     },
     "dataExport": {
       "type": "object",

@@ -202,3 +202,25 @@ test('布局生效：摘要卡 / 图表 / 分布页签 / Item 明细都受控', 
     assert.equal(I18N[lang].healthOptCatFailure, undefined, lang + '.healthOptCatFailure 应已移除');
   });
 });
+
+test('按 Item Id(平台) 统计：选项右侧有 ⚠️ 提醒，hover / 点击 / 键盘聚焦都显示同一段说明', () => {
+  const warn = bodyOf('function healthPlatformWarnHTML()');
+  assert.match(warn, /data-ho-warn="platforms"/, '提醒图标带标记');
+  assert.match(warn, /role="button" tabindex="0"/, '可点击 / 可键盘聚焦');
+  assert.match(warn, /class="ho-warn-tip" role="tooltip"/, '提示浮层');
+  assert.match(warn, /t\('healthModePlatformsWarn'\)/, '文案 key');
+  // 挂在「按 Item Id(平台) 统计」这个单选项的标签里（文字右侧）
+  const form = bodyOf('function healthOptsFormHTML(opts)');
+  assert.match(form, /name="healthStatMode" value="platforms"' \+ \(o\.mode === 'platforms' \? ' checked' : ''\) \+ '> ' \+ esc\(t\('healthModePlatforms'\)\) \+ healthPlatformWarnHTML\(\) \+ '<\/label>'/, '提醒在平台单选项文字右侧');
+  // 点击只开关提示，不连带选中单选项
+  const fn = bodyOf('function openHealthOptions()');
+  assert.match(fn, /const warnIco = e\.target\.closest\('\[data-ho-warn\]'\);\s*\r?\n\s*if \(warnIco\) \{ e\.preventDefault\(\); e\.stopPropagation\(\); warnIco\.classList\.toggle\('on'\); return; \}/, '点击开关提示');
+  // 样式：默认隐藏，hover / 聚焦 / .on 时显示
+  assert.match(HTML, /\.ho-warn \{ position: relative;[^}]*color: var\(--warn\);[^}]*cursor: help; \}/, '图标样式');
+  assert.match(HTML, /\.ho-warn-tip \{ display: none; position: absolute;/, '浮层默认隐藏');
+  assert.match(HTML, /\.ho-warn:hover \.ho-warn-tip, \.ho-warn:focus-visible \.ho-warn-tip, \.ho-warn\.on \.ho-warn-tip \{ display: block; \}/, 'hover / 聚焦 / 点击展开');
+  // 文案（三语齐备，中文版与需求逐字一致）
+  LANGS.forEach((lang) => { assert.ok(I18N[lang].healthModePlatformsWarn, lang + '.healthModePlatformsWarn 缺失'); });
+  assert.equal(I18N['zh-CN'].healthModePlatformsWarn,
+    '注意：并非所有产品均包含有效的 Item Id(平台)，而且即便存在但实际含义可能不同，为确保统计结果的合理性，建议仅限同类产品时应用该选项！');
+});

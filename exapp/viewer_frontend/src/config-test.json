@@ -59,7 +59,9 @@
     "descriptionEx": true,
     "clearLocalCache": true,
     "homeButton": true,
-    "taskWizard": true
+    "taskWizard": true,
+    "multiBatchStats": true,
+    "multiBatchExport": true
   },
   "healthOptions": {
     "mode": "fields",
@@ -83,6 +85,15 @@
       "category": false,
       "product": false
     }
+  },
+  "multiBatch": {
+    "allowCrossEnvDefault": false,
+    "duplicateStrategyDefault": "none",
+    "limits": {
+      "maxBatches": 20,
+      "maxItems": 5000
+    },
+    "cacheBatches": 3
   },
   "dataExport": {
     "defaultFormat": "xlsx",

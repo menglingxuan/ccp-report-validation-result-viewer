@@ -123,6 +123,13 @@ test('开关：顶栏按钮由 features.dataExport 控制显隐，点击打开�
   assert.match(APP, /const expBtn = el\('exportBtn'\);\s*\n\s*if \(expBtn\) expBtn\.style\.display = APP_FEATURES\.dataExport \? '' : 'none';/);
   assert.match(APP, /document\.getElementById\('exportBtn'\)\.addEventListener\('click', function \(\) \{ openExportWizard\(\); \}\);/);
   assert.match(APP, /exportBtnEl\.textContent = t\('exportBtn'\);/, '按钮文案应走 i18n');
+  // 【健康总览】【数据导出】两个入口按钮：边框用主题色（不加粗，只改边框）
+  assert.match(HTML, /\.toolbar \.tool-btn#healthBtn,\s*\n\s*\.toolbar \.tool-btn#exportBtn \{[\s\S]{0,120}?border-color: var\(--accent\);/, '两个入口按钮：主题色边框');
+  const btnCss = (HTML.match(/\.toolbar \.tool-btn#healthBtn,\s*\n\s*\.toolbar \.tool-btn#exportBtn \{[^}]*\}/) || [''])[0];
+  assert.ok(btnCss.length > 0, '找到两个入口按钮的样式块');
+  assert.equal(/border-width|padding/.test(btnCss), false, '边框不加粗（不改宽度 / 不改 padding）');
+  assert.equal(/background|font-weight/.test(btnCss), false, '只改边框，不动底色 / 字重');
+  assert.equal(/^\s*color:/m.test(btnCss), false, '只改边框，不动文字色');
 });
 
 test('向导：三步结构 + 上一步/下一步/取消/重试都能点到（结果面板不再有按钮行）', () => {

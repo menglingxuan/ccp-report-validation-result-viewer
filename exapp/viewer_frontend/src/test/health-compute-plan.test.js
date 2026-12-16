@@ -117,10 +117,11 @@ test('界面侧：计划由「结果布局 + 统计方式 + 特性开关」推�
   assert.match(plan, /agg: aggOn/, '聚合只为分布页签而算');
   // 传参链路：worker payload → worker.js → computeHealthChunked
   assert.match(APP, /const plan = healthComputePlan\(\);\s*\r?\n\s*const planSig = healthPlanSig\(plan\);/, '计算前取计划');
-  assert.match(APP, /const payload = \{ date: date, channel: channel, ignoreConfig: IGNORE_CONFIG, plan: plan, filters: healthFilters\(\) \};/, '计划与筛选随请求下发');
+  // 忽略配置走「统计作用域」（单批次 = IGNORE_CONFIG，多批次 = 按批次的 ignoreConfig）
+  assert.match(APP, /const payload = \{ date: date, channel: channel, ignoreConfig: healthScopeIgnore\(\), plan: plan, filters: healthFilters\(\) \};/, '计划与筛选随请求下发');
   assert.match(APP, /&& HEALTH_SENT\.plan === planSig/, '计划变化视为输入变化（会重算）');
   assert.match(WORKER, /p\.chunkSize,[\s\S]{0,240}p\.plan,[\s\S]{0,240}p\.filters[\s\S]{0,40}\);/, 'worker 把计划与筛选传给分块计算');
   // 缓存键含计划：关掉再打开图表不能拿旧的半成品结果
   assert.match(APP, /function healthCacheKey\(date, channel\) \{ return String\(date\) \+ '\|' \+ String\(channel\) \+ '\|' \+ healthPlanSig\(\) \+ '\|' \+ healthFilterSig\(\) \+ '\|' \+ healthScopeSig\(\); \}/);
-  assert.match(APP, /const plan = healthComputePlan\(\);\s*\r?\n\s*const filters = healthFilters\(\);\s*\r?\n\s*if \(!items\.length\) return computeHealthPure\(items, date, channel, IGNORE_CONFIG, plan, filters\);/, '主线程回退路径也带计划与筛选');
+  assert.match(APP, /const plan = healthComputePlan\(\);\s*\r?\n\s*const filters = healthFilters\(\);\s*\r?\n\s*if \(!items\.length\) return computeHealthPure\(items, date, channel, healthScopeIgnore\(\), plan, filters\);/, '主线程回退路径也带计划与筛选（忽略配置同样走作用域）');
 });

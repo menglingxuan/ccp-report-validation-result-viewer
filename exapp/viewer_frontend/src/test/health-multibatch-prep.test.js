@@ -130,9 +130,11 @@ test('跨批次累计 = 逐批次算再合并（mergeHealthResults 与前缀结�
 });
 
 test('app：统计作用域接入点（三个函数）+ 缓存键 / Worker 输入判定含作用域签名', () => {
-  assert.match(APP, /function healthScopeItems\(\) \{ return \(DATA && DATA\.items\) \|\| \[\]; \}/, 'items 作用域');
-  assert.match(APP, /function healthScopeSkipped\(\) \{ return \(DATA && DATA\.skippedItems\) \|\| \[\]; \}/, 'skippedItems 作用域');
-  assert.match(APP, /function healthScopeSig\(\) \{ return \(DATA && DATA\.batchId\) \? String\(DATA\.batchId\) : ''; \}/, '批次签名');
+  // 作用域钩子现在读 MULTI_SCOPE（多批次合并统计时为合并后的 item 集合），单批次仍读 DATA；
+  // typeof 守门保证它们能单独求值（health-accuracy 里用 new Function 抽出来算）。
+  assert.match(APP, /function healthScopeItems\(\) \{ return \(typeof MULTI_SCOPE !== 'undefined' && MULTI_SCOPE\) \? MULTI_SCOPE\.items : \(\(DATA && DATA\.items\) \|\| \[\]\); \}/, 'items 作用域');
+  assert.match(APP, /function healthScopeSkipped\(\) \{ return \(typeof MULTI_SCOPE !== 'undefined' && MULTI_SCOPE\) \? \(MULTI_SCOPE\.skippedItems \|\| \[\]\) : \(\(DATA && DATA\.skippedItems\) \|\| \[\]\); \}/, 'skippedItems 作用域');
+  assert.match(APP, /function healthScopeSig\(\) \{ return \(typeof MULTI_SCOPE !== 'undefined' && MULTI_SCOPE\) \? MULTI_SCOPE\.sig : \(\(DATA && DATA\.batchId\) \? String\(DATA\.batchId\) : ''\); \}/, '批次签名');
   // 健康相关读取全部走作用域：区域内只允许出现【作用域三个函数内部】的那几次直读
   const healthRegion = APP.slice(APP.indexOf('健康总览（跨全部 item'), APP.indexOf('async function openHealthOverview()'));
   assert.equal((healthRegion.match(/DATA\.items/g) || []).length, 1, 'DATA.items 只在 healthScopeItems 里出现');

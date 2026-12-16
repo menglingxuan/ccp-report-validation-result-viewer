@@ -24,6 +24,9 @@
       listIgnoreEntries, countIgnoredByKey, removeIgnoreKeys,
       // 健康总览：整批计算 + 分块合并（大数据时按块回报进度 / 主线程分块让步）。
       computeHealthPure, mergeHealthResults, HEALTH_CHUNK_SIZE, globalSearchPure, rateLabel, ratePct, rateText2,
+      // 多批次（合并统计 / 合并导出）：批次排序、合并去重、预检（纯函数）。
+      sortBatchesForMultiBatch, mergeBatchDatasets, multiBatchPrecheck,
+      MULTI_BATCH_LIMIT_DEFAULTS, MULTI_BATCH_DUP_STRATEGIES,
       // 「Item 详细列表 2」：按平台 Trade ID 合并同一组 items 的统计
       healthGroupsPure,
       // 「按平台 TradeId 统计」的前置校验：同一平台 Trade ID 下 platform / 产品分类 / 产品必须一致
@@ -146,6 +149,9 @@
       // 顶栏「New Validation」主操作入口（验证任务向导；默认 dev/test 开、prod 关）。
       // 仅这个开关还不够：还需 task-config.json 的 enabled + cli.command 均已配置，按钮才会出现。
       taskWizard: true,
+      // 多批次（合并统计 / 合并导出）两个独立入口（入口在批次面板与 dock 栏）。
+      multiBatchStats: true,
+      multiBatchExport: true,
     };
     let SIDEBAR_MODE = 'combined';
     const SIDEBAR_ROW_H = 112;
@@ -255,6 +261,8 @@
           clearLocalCache: flag('clearLocalCache'),
           homeButton: flag('homeButton'),
           taskWizard: flag('taskWizard'),
+          multiBatchStats: flag('multiBatchStats'),
+          multiBatchExport: flag('multiBatchExport'),
         };
 
         // 配置自检：非 dev/test（含 runType 缺失）时，features 里**未显式配置**的项一律按关闭处理。
@@ -289,6 +297,12 @@
         if (cfg.dataExport !== undefined) {
           if (cfg.dataExport && typeof cfg.dataExport === 'object') EXPORT_CFG = cfg.dataExport;
           else warn('config.dataExport 应为对象，已忽略（使用内置默认值）');
+        }
+
+        // 多批次（合并统计 / 合并导出）的默认值与上限（config.multiBatch）：可选块。
+        if (cfg.multiBatch !== undefined) {
+          if (cfg.multiBatch && typeof cfg.multiBatch === 'object') MULTI_CFG = cfg.multiBatch;
+          else warn('config.multiBatch 应为对象，已忽略（使用内置默认值）');
         }
 
         if (cfg.urls && typeof cfg.urls === 'object') {
@@ -1253,6 +1267,13 @@
       });
     }
 
+    // 多批次（合并统计 / 合并导出）入口图标：三层叠放的卡片（一眼看出是「多个批次叠在一起」），
+    // 不再是像复制按钮的 ⧉；内联 SVG 用 currentColor 跟随按钮配色（入口按钮带主题色强调）。
+    const MULTI_ICON_SVG = '<svg class="mb-ico" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" focusable="false">' +
+      '<path d="M12 2.6 3 7.1l9 4.5 9-4.5-9-4.5Z" fill="currentColor"/>' +
+      '<path d="M3 12.1 12 16.6l9-4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>' +
+      '<path d="M3 16.6 12 21.1l9-4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>' +
+      '</svg>';
     function renderBatchDock() {
       const dock = document.getElementById('batchDock');
       if (!dock) return;
@@ -1296,6 +1317,8 @@
         '<div class="bd-sep"></div>' +
         '<button class="bd-btn" id="batchRefreshDock" title="' + t('batchRefresh') + '" aria-label="' + t('batchRefresh') + '">' + (BATCH_STATE.scanning ? '<span class="spin">⟳</span>' : '⟳') + '</button>' +
         '<button class="bd-btn' + (BATCH_STATE.favoritesOpen ? ' on' : '') + '" id="favToggle" title="' + t('favoritesTitle') + '" aria-label="' + t('favoritesTitle') + '">★</button>' +
+        // 多批次（合并统计 / 合并导出）入口：放在收藏夹按钮下方（与单批次功能互不影响）
+        (multiFeatureOn('all') ? '<button class="bd-btn is-multi" id="multiDockBtn" title="' + t('multiBatchEntry') + '" aria-label="' + t('multiBatchEntry') + '">' + MULTI_ICON_SVG + '</button>' : '') +
         (APP_FEATURES.batchHelp ? '<button class="bd-btn" id="batchHelpBtn" title="' + t('batchHelp') + '" aria-label="' + t('batchHelp') + '">?</button>' : '');
     }
     function renderBatchPanel() {
@@ -1328,6 +1351,8 @@
         '<span class="bp-toggle-spacer"></span>' +
         '<button class="bp-cal" id="batchSort" title="' + t('batchSortLabel') + '：' + (BATCH_STATE.sortDir === 1 ? t('batchSortAsc') : t('batchSortDesc')) + '" aria-label="' + t('batchSortLabel') + '">' + (BATCH_STATE.sortDir === 1 ? '↑' : '↓') + '</button>' +
         '<button class="bp-cal" id="batchRefresh" title="' + t('batchRefresh') + '" aria-label="' + t('batchRefresh') + '">' + (BATCH_STATE.scanning ? '<span class="spin">⟳</span>' : '⟳') + '</button>' +
+        // 多批次入口：与「重新扫描」同一行（与单批次健康总览/导出一模一样，是一个独立入口）
+        (multiFeatureOn('all') ? '<button class="bp-cal is-multi" id="batchMultiBtn" title="' + t('multiBatchEntry') + '" aria-label="' + t('multiBatchEntry') + '">' + MULTI_ICON_SVG + '</button>' : '') +
         '</div>' +
         (BATCH_STATE.searchCollapsed ? '' :
           '<div class="bp-search"><input type="search" id="batchSearch" placeholder="' + t('batchSearch') + '" value="' + esc(BATCH_STATE.search) + '"><button class="bp-clear" id="batchSearchClear" title="' + t('batchNone') + '">✕</button></div>' +
@@ -5664,6 +5689,7 @@
     function closeModal() {
       const b = document.querySelector('.modal-backdrop');
       if (b) b.remove();
+      multiExitHealthScope(); // Esc 关掉健康总览时也要退出多批次统计作用域
       closeCtxDefPopup();
       closeRulePopup();
       closeValPanel();
@@ -6480,19 +6506,62 @@ export function parseHash(raw) {
      *   接入多批次累计时**只改这三个函数**（返回合并后的 items、各批次 skippedItems 之和、
      *   以及由批次集合算出的签名），上层的过滤 / 统计 / 缓存 / Worker 都不用动。
      *   单批次时签名就是当前批次 id（默认数据为空串），不影响任何统计数字。 */
-    function healthScopeItems() { return (DATA && DATA.items) || []; }
-    function healthScopeSkipped() { return (DATA && DATA.skippedItems) || []; }
-    function healthScopeSig() { return (DATA && DATA.batchId) ? String(DATA.batchId) : ''; }
+    // 多批次统计作用域（null = 单批次健康总览）：{ items, skippedItems, ignoreConfig, sig, batchCount, batchLabelOf }
+    // 仅「多批次 → 开始统计」打开健康总览时非空；弹窗关闭时清空（单批次行为逐字不变）。
+    let MULTI_SCOPE = null;
+    // 多批次下的「有效统计选项」：多批次只支持 items / platforms 口径，且不渲染 Item 明细列表，
+    // 所以进入作用域时把一份「有效选项」临时装进 HEALTH_OPTS（统计项显隐的现有逻辑一条不改），
+    // 单批次选项另存一份，退出作用域时恢复。
+    let HEALTH_OPTS_MULTI = false;
+    let HEALTH_OPTS_SOLO = null;
+    // 从多批次面板打开「统计选项」窗口时为 true（尚未进入多批次统计作用域，但表单同样没有
+    // 「按字段统计」与两个 Item 明细列表选项）：仅影响表单与布局下限的渲染。
+    let MULTI_OPTS_FORM = false;
+    function healthFormMulti() { return HEALTH_OPTS_MULTI || MULTI_OPTS_FORM; }
+    function healthScopeItems() { return (typeof MULTI_SCOPE !== 'undefined' && MULTI_SCOPE) ? MULTI_SCOPE.items : ((DATA && DATA.items) || []); }
+    function healthScopeSkipped() { return (typeof MULTI_SCOPE !== 'undefined' && MULTI_SCOPE) ? (MULTI_SCOPE.skippedItems || []) : ((DATA && DATA.skippedItems) || []); }
+    function healthScopeSig() { return (typeof MULTI_SCOPE !== 'undefined' && MULTI_SCOPE) ? MULTI_SCOPE.sig : ((DATA && DATA.batchId) ? String(DATA.batchId) : ''); }
+    // 忽略配置：多批次下是按批次的 { byBatch, fallback }（core 按 item.__batchId 取）
+    function healthScopeIgnore() { return (typeof MULTI_SCOPE !== 'undefined' && MULTI_SCOPE) ? MULTI_SCOPE.ignoreConfig : IGNORE_CONFIG; }
+    function multiEnterHealthScope(scope) {
+      MULTI_SCOPE = scope;
+      if (HEALTH_OPTS_MULTI) return;
+      HEALTH_OPTS_SOLO = HEALTH_OPTS;
+      HEALTH_OPTS_MULTI = true;
+      HEALTH_OPTS = Object.assign({}, HEALTH_OPTS_SOLO, {
+        mode: HEALTH_OPTS_SOLO.mode === 'platforms' ? 'platforms' : 'items',
+        items: false,
+        itemsPlatform: false,
+      });
+    }
+    // 退出作用域：恢复单批次选项（多批次里改过的摘要卡 / 图表 / 分布 / 筛选开关保留，
+    // 明细列表开关与 fields 口径归单批次自己那份）。
+    function multiSoloMode(soloMode, curMode) {
+      if (curMode === 'platforms') return 'platforms';
+      if (soloMode === 'fields' && curMode === 'items') return 'fields';
+      return curMode === 'items' ? 'items' : soloMode;
+    }
+    function multiExitHealthScope() {
+      MULTI_SCOPE = null;
+      if (!HEALTH_OPTS_MULTI) return;
+      const solo = HEALTH_OPTS_SOLO || HEALTH_OPTS;
+      HEALTH_OPTS = Object.assign({}, solo, {
+        mode: multiSoloMode(solo.mode, HEALTH_OPTS.mode),
+        cards: HEALTH_OPTS.cards, charts: HEALTH_OPTS.charts, dist: HEALTH_OPTS.dist, filters: HEALTH_OPTS.filters,
+      });
+      HEALTH_OPTS_MULTI = false;
+      HEALTH_OPTS_SOLO = null;
+    }
     // 同步回退（Worker 不可用 / 超时）：主线程分块算，**每块让出一帧**。
     // 否则长任务占满主线程，进度条会和整个界面一起卡在 0%（看起来就像死掉）。
     async function computeHealthSync(date, channel, onProgress) {
       const items = healthScopeItems();
       const plan = healthComputePlan();
       const filters = healthFilters();
-      if (!items.length) return computeHealthPure(items, date, channel, IGNORE_CONFIG, plan, filters);
+      if (!items.length) return computeHealthPure(items, date, channel, healthScopeIgnore(), plan, filters);
       let acc = null;
       for (let i = 0; i < items.length; i += HEALTH_CHUNK_SIZE) {
-        const part = computeHealthPure(items.slice(i, i + HEALTH_CHUNK_SIZE), date, channel, IGNORE_CONFIG, plan, filters);
+        const part = computeHealthPure(items.slice(i, i + HEALTH_CHUNK_SIZE), date, channel, healthScopeIgnore(), plan, filters);
         acc = acc ? mergeHealthResults(acc, part) : part;
         if (onProgress) {
           try { onProgress({ phase: 'calc', done: Math.min(items.length, i + HEALTH_CHUNK_SIZE), total: items.length }); } catch (e) {}
@@ -6572,7 +6641,8 @@ export function parseHash(raw) {
     async function computeHealthWorker(date, channel, onProgress) {
       const notify = function (p) { if (onProgress) { try { onProgress(p); } catch (e) {} } };
       // 多文件模式：先把 item 文件拉全（分块上报进度），再交给 Worker 分块统计。
-      if (isMultiMode()) await ensureAllLoaded(function (pg) { notify({ phase: 'load', done: pg.done, total: pg.total }); });
+      // 多批次统计作用域下不跑：合并的 item 已由多批次加载器全量拉过。
+      if (isMultiMode() && !MULTI_SCOPE) await ensureAllLoaded(function (pg) { notify({ phase: 'load', done: pg.done, total: pg.total }); });
       const loaded = loadedItemCount();
       const etag = IGNORE_ETAG || '';
       // 统计计划（按统计选项决定算哪些）：plan 变化也要重算，所以纳入「输入是否相同」的判定。
@@ -6584,7 +6654,7 @@ export function parseHash(raw) {
         && HEALTH_SENT.plan === planSig
         && HEALTH_SENT.scope === healthScopeSig()
         && HEALTH_SENT.instance === WORKER_INSTANCE;
-      const payload = { date: date, channel: channel, ignoreConfig: IGNORE_CONFIG, plan: plan, filters: healthFilters() };
+      const payload = { date: date, channel: channel, ignoreConfig: healthScopeIgnore(), plan: plan, filters: healthFilters() };
       if (!sameInput) payload.items = healthScopeItems();
       try {
         const result = await workerCall('health', payload, 8000, notify);
@@ -6689,6 +6759,8 @@ export function parseHash(raw) {
         .map(function (e) { return { value: e[0], count: e[1] }; });
     }
     // 报告渠道的值域来自数据里的渠道表（CHANNELS），计数 = 启用该渠道的 item 数。
+    // 多批次作用域下各批次可能有各自的渠道表：先按顶层声明表顺序（单批次与原来逐字一致），
+    // 数据里多出来的渠道追在后面（否则合并统计的渠道下拉会漏渠道）。
     function healthChannelFacets() {
       const counts = new Map();
       healthScopeItems().forEach(function (it) {
@@ -6697,7 +6769,19 @@ export function parseHash(raw) {
           if (n) counts.set(n, (counts.get(n) || 0) + 1);
         });
       });
-      return CHANNELS.map(function (c) { return { value: c.name, count: counts.get(c.name) || 0 }; });
+      const out = [];
+      const seen = {};
+      CHANNELS.forEach(function (c) {
+        if (!c || !c.name || seen[c.name]) return;
+        seen[c.name] = true;
+        out.push({ value: c.name, count: counts.get(c.name) || 0 });
+      });
+      counts.forEach(function (n, name) {
+        if (seen[name]) return;
+        seen[name] = true;
+        out.push({ value: name, count: n });
+      });
+      return out;
     }
     /* ---------- 多选筛选（报告渠道 / 来源渠道 / 平台 / 产品类 / 产品） ----------
      * 交互与侧栏「平台 / 产品 ▾」同一范式（openPopover + 复选列表）：按钮上显示当前值，
@@ -7210,9 +7294,21 @@ export function parseHash(raw) {
     function healthOptsConfigDefault() { return normalizeHealthOpts(HEALTH_CFG_OPTS, healthOptsDefault()); }
     let HEALTH_OPTS = loadHealthOpts();
     function saveHealthOpts() {
-      try { localStorage.setItem(storageKey(HEALTH_OPT_KEY), JSON.stringify(HEALTH_OPTS)); } catch (e) {}
+      try {
+        localStorage.setItem(storageKey(HEALTH_OPT_KEY), JSON.stringify(HEALTH_OPTS));
+        // 多批次作用域里落盘的是「有效选项」（明细列表被强制关掉）：改存单批次口径，
+        // 否则单批次健康总览下次打开会发现自己的明细列表被莫名关上了。
+        if (HEALTH_OPTS_MULTI && HEALTH_OPTS_SOLO) {
+          const solo = Object.assign({}, HEALTH_OPTS_SOLO, {
+            mode: multiSoloMode(HEALTH_OPTS_SOLO.mode, HEALTH_OPTS.mode),
+            cards: HEALTH_OPTS.cards, charts: HEALTH_OPTS.charts, dist: HEALTH_OPTS.dist, filters: HEALTH_OPTS.filters,
+          });
+          localStorage.setItem(storageKey(HEALTH_OPT_KEY), JSON.stringify(solo));
+        }
+      } catch (e) {}
     }
     // 当前统计口径：fields = 字段级，items = item 级，platforms = 平台 Trade ID 组级
+    // （多批次作用域下 HEALTH_OPTS 已被换成「有效选项」：只有 items / platforms）
     function healthItemMode() { return HEALTH_OPTS.mode === 'items'; }
     function healthPlatformMode() { return HEALTH_OPTS.mode === 'platforms'; }
     // 需要 perItem（逐 item 的 failed/total）的口径：item 级与平台组级都靠它汇总
@@ -7250,11 +7346,12 @@ export function parseHash(raw) {
     const HEALTH_LAYOUT_MIN = 2;
     function healthLayoutCount(opts) {
       const o = opts || HEALTH_OPTS;
+      // 多批次（作用域内或从多批次面板打开）：两个 Item 明细列表选项不渲染 → 不计数
+      const multiForm = healthFormMulti();
       let n = o.cards ? 1 : 0;
       HEALTH_CHARTS.forEach(function (k) { if (o.charts[k]) n++; });
       if (o.dist) n++;
-      if (o.items) n++;
-      if (o.itemsPlatform) n++;
+      if (!multiForm) { if (o.items) n++; if (o.itemsPlatform) n++; }
       return n;
     }
 
@@ -7298,9 +7395,20 @@ export function parseHash(raw) {
       if (healthOptsShowSummary(o)) visible++;
       HEALTH_CHARTS.forEach(function (k) { if (healthChartShown(o, k)) visible++; });
       if (healthOptShown(o, 'dist')) visible++;
-      if (healthOptShown(o, 'items')) visible++;
-      if (healthOptShown(o, 'itemsPlatform')) visible++;
+      // 多批次（作用域内或从多批次面板打开）不提供两个 Item 明细列表（表单里也不渲染）→ 不计入下限
+      if (!healthFormMulti()) {
+        if (healthOptShown(o, 'items')) visible++;
+        if (healthOptShown(o, 'itemsPlatform')) visible++;
+      }
       return Math.min(HEALTH_LAYOUT_MIN, visible);
+    }
+
+    // 「按 Item Id(平台) 统计」旁的提醒图标：hover / 点击 / 键盘聚焦都能看到同一段说明
+    // （文案在 healthModePlatformsWarn；图标本身不选单选项，点击只开关提示）
+    function healthPlatformWarnHTML() {
+      const msg = t('healthModePlatformsWarn');
+      return '<span class="ho-warn" data-ho-warn="platforms" role="button" tabindex="0" aria-label="' + esc(msg) + '">⚠' +
+        '<span class="ho-warn-tip" role="tooltip">' + esc(msg) + '</span></span>';
     }
 
     // 「统计选项」表单（独立设置窗口的内容）：按类别组织 ——
@@ -7308,6 +7416,9 @@ export function parseHash(raw) {
     // 勾选状态全部从传入的 opts（草稿）渲染：窗口里改的只是草稿，点「应用」才写回并重算。
     function healthOptsFormHTML(opts) {
       const o = opts || HEALTH_OPTS;
+      // 多批次口径：没有「按字段统计」单选，也没有两个 Item 明细列表勾选（多批次不提供明细列表）；
+      // 单批次的 fields 口径在多批次看来就是 items（单选因此勾在 items 上，不动 o.mode）。
+      const multiForm = healthFormMulti();
       const chartOpt = function (key, label) {
         if (!healthChartShown(o, key)) return '';
         return '<label class="ho-opt"><input type="checkbox" data-hochart="' + key + '"' + (o.charts[key] ? ' checked' : '') + '> ' + esc(label) + '</label>';
@@ -7334,9 +7445,9 @@ export function parseHash(raw) {
         html += '<section class="ho-opt-sec">' +
             '<h4>' + esc(t('healthStatMode')) + '</h4>' +
             '<div class="ho-opt-grid">' +
-              '<label class="ho-opt"><input type="radio" name="healthStatMode" value="fields"' + (o.mode === 'fields' ? ' checked' : '') + '> ' + esc(t('healthModeFields')) + '</label>' +
-              '<label class="ho-opt"><input type="radio" name="healthStatMode" value="items"' + (o.mode === 'items' ? ' checked' : '') + '> ' + esc(t('healthModeItems')) + '</label>' +
-              '<label class="ho-opt"><input type="radio" name="healthStatMode" value="platforms"' + (o.mode === 'platforms' ? ' checked' : '') + '> ' + esc(t('healthModePlatforms')) + '</label>' +
+              (multiForm ? '' : '<label class="ho-opt"><input type="radio" name="healthStatMode" value="fields"' + (o.mode === 'fields' ? ' checked' : '') + '> ' + esc(t('healthModeFields')) + '</label>') +
+              '<label class="ho-opt"><input type="radio" name="healthStatMode" value="items"' + ((o.mode === 'items' || (multiForm && o.mode === 'fields')) ? ' checked' : '') + '> ' + esc(t('healthModeItems')) + '</label>' +
+              '<label class="ho-opt"><input type="radio" name="healthStatMode" value="platforms"' + (o.mode === 'platforms' ? ' checked' : '') + '> ' + esc(t('healthModePlatforms')) + healthPlatformWarnHTML() + '</label>' +
             '</div>' +
           '</section>';
       }
@@ -7367,8 +7478,7 @@ export function parseHash(raw) {
               chartOpt('platform', t('chartPlatformRate'))) +
             // 明细：Item 列表在最前（最常用），再是失败分布（图）与错误·警告分布（表）
             sub(t('healthOptCatDetail'),
-              boxOpt('items', t('healthPerItem')) +
-              boxOpt('itemsPlatform', t('healthPerItem2')) +
+              (multiForm ? '' : boxOpt('items', t('healthPerItem')) + boxOpt('itemsPlatform', t('healthPerItem2'))) +
               chartOpt('failDist', t('chartFailDist')) +
               boxOpt('dist', warningsEnabled() ? t('healthLayoutDist') : t('healthTabErrors'))) +
           '</section>';
@@ -7379,6 +7489,9 @@ export function parseHash(raw) {
     // 统计选项：独立设置窗口（模态）。窗口里的勾选只改**草稿**，
     // 点「应用」才写回 HEALTH_OPTS + 存盘 + 重算；用 ✕ / 遮罩关闭等于放弃改动。
     function openHealthOptions() {
+      // 从多批次面板打开（arguments[0] === 'multi'）：表单按多批次口径渲染（无「按字段统计」、
+      // 无 Item 明细列表）；在健康总览里打开时由 HEALTH_OPTS_MULTI 接管。
+      MULTI_OPTS_FORM = HEALTH_OPTS_MULTI || arguments[0] === 'multi';
       const draft = JSON.parse(JSON.stringify(HEALTH_OPTS));
       const backdrop = document.createElement('div');
       backdrop.className = 'modal-backdrop ho-opts-backdrop';
@@ -7393,7 +7506,7 @@ export function parseHash(raw) {
             '<button class="tool-btn primary" data-opts-apply>' + esc(t('healthOptsApply')) + '</button>' +
           '</div>' +
         '</div>';
-      const close = function () { backdrop.remove(); };
+      const close = function () { backdrop.remove(); MULTI_OPTS_FORM = false; };
       // 少于两项布局时：应用按钮置灰 + 就地提示（改一次勾选就刷新，不用等提交）。
       // 下限随「可见项」收缩：管理员把可选项缩到 1 个时，用户仍能应用。
       const syncApplyState = function () {
@@ -7411,6 +7524,9 @@ export function parseHash(raw) {
       backdrop.addEventListener('click', function (e) {
         // ✕ / 点遮罩 = 放弃改动（不应用）
         if (e.target === backdrop || e.target.closest('.modal-close')) { close(); return; }
+        // ⚠️ 提醒图标：只开关提示（不连带选中那个单选项）
+        const warnIco = e.target.closest('[data-ho-warn]');
+        if (warnIco) { e.preventDefault(); e.stopPropagation(); warnIco.classList.toggle('on'); return; }
         if (e.target.closest('[data-opts-reset]')) {
           // 恢复默认也只改草稿，仍需点「应用」才生效；默认值来自 config.json 的 healthOptions。
           Object.assign(draft, healthOptsConfigDefault());
@@ -7428,7 +7544,9 @@ export function parseHash(raw) {
           refreshHealthFiltersBar();
           // 选项决定「算哪些统计项」（healthComputePlan）与「用哪些筛选」，所以一律重新统计：
           // 关掉又打开图表时，旧缓存里没有那部分数据，不能只重绘。
-          renderHealthBody(HEALTH_DATE, HEALTH_CHANNEL);
+          // 从多批次面板打开（健康总览并未打开）时不能跑健康统计，只刷新多批次面板。
+          if (document.getElementById('healthBody')) renderHealthBody(HEALTH_DATE, HEALTH_CHANNEL);
+          else if (typeof MULTI_OPTS_AFTER === 'function') { const fn = MULTI_OPTS_AFTER; MULTI_OPTS_AFTER = null; fn(); }
         }
       });
       backdrop.addEventListener('change', function (e) {
@@ -7957,7 +8075,8 @@ export function parseHash(raw) {
         // 维度缺失：图表会跳过空维度值的 item（卡片总数 ≠ 图表之和）
         (dimMissText ? healthNoticeHTML('skip', dimMissText, 'dim') : '') +
         // 未比较的 item 一个字段都不进统计：在「总体概览」上方明确说出来（计数为 0 时整条不渲染）
-        (skippedN ? healthNoticeHTML('skip', t('healthSkippedAlert').replace('{n}', String(skippedN)), 'skip') : '') +
+        // 多批次统计作用域下换成「选中批次」措辞（单批次仍用原文案）。
+        (skippedN ? healthNoticeHTML('skip', t(MULTI_SCOPE ? 'mbSkippedItems' : 'healthSkippedAlert').replace('{n}', String(skippedN)), 'skip') : '') +
         // 筛选把一部分 item 排除在统计之外（不含所选渠道 / 来源渠道，或渠道禁用）：
         // 摘要卡的 Item 数、通过率分母、明细列表都只含参与统计的部分，差额在这里交代清楚。
         (scopeOutN
@@ -8018,7 +8137,7 @@ export function parseHash(raw) {
       // ①②③ 命中即报错并**不进行统计**；预校验自己抛异常也**不吞**（否则真正的数据错误会被静默放过）。
       let preErr = null;
       try {
-        const scopeItems = computeHealthPure(healthScopeItems(), HEALTH_DATE, HEALTH_CHANNEL, IGNORE_CONFIG,
+        const scopeItems = computeHealthPure(healthScopeItems(), HEALTH_DATE, HEALTH_CHANNEL, healthScopeIgnore(),
           { fields: false, perItem: false, counts: false, agg: false }, healthFilters()).items || [];
         HEALTH_DECL_ERRORS = healthDataConflicts(scopeItems);
         HEALTH_CONFLICTS = platformGroupConflicts(scopeItems);
@@ -8084,7 +8203,7 @@ export function parseHash(raw) {
       const backdrop = document.createElement('div');
       backdrop.className = 'modal-backdrop';
       backdrop.innerHTML =
-        '<div class="modal modal-health"><div class="modal-head"><h3>' + t('healthTitle') + '</h3><button class="modal-close" aria-label="' + t('closeLabel') + '">✕</button></div><div class="modal-body">' +
+        '<div class="modal modal-health"><div class="modal-head"><h3>' + t('healthTitle') + (MULTI_SCOPE ? ' · ' + t('multiBatchStatsTitle') : '') + '</h3><button class="modal-close" aria-label="' + t('closeLabel') + '">✕</button></div><div class="modal-body">' +
         '<div class="health-datebar">' +
         // 过滤器用一层可刷新的容器包住：在「统计选项」里换了启用项后只需重建这一块
         // （display:contents 让它不介入 flex 排版，按钮的 margin-left:auto 照旧生效）
@@ -8115,6 +8234,7 @@ export function parseHash(raw) {
         if (e.target === backdrop || e.target.closest('.modal-close')) {
           if (backdrop.hasAttribute('data-ho-busy')) return;
           closePopover(); // 多选浮层挂在 body 上，不跟着弹窗一起消失
+          multiExitHealthScope(); // 多批次统计：关窗就退出多批次作用域（单批次本来就不动）
           backdrop.remove(); return;
         }
         // 多选筛选（报告渠道 / 来源渠道 / 平台 / 产品类 / 产品）→ 复选浮层
@@ -8168,6 +8288,7 @@ export function parseHash(raw) {
         const openItem = e.target.closest('[data-health-open]');
         if (openItem) {
           const id = openItem.getAttribute('data-health-open');
+          multiExitHealthScope();
           backdrop.remove();
           closePopover();
           selectItem(id);
@@ -8259,6 +8380,8 @@ export function parseHash(raw) {
      *   - 默认值与显隐由 config.dataExport 决定，用户选择存 localStorage（只记格式与列）。 */
     let EXPORT_CFG = null;
     const EXPORT_PREF_KEY = 'reportValidationExportPrefs.v2';
+    // 多批次导出的数据作用域（null = 单批次：行为与以前完全相同）：
+    //   { multi:true, items, ignoreConfig:{byBatch,fallback}, batchCount, batchLabelOf(bid), fieldNames }
     // item 级列（顺序 = 导出列顺序）。cfgItemFields[key] === false 时不提供该列。
     // 注意：用户标签（fieldDef.userTag）是**字段级**属性，只在字段明细里导，不在这里聚合。
     const EXPORT_ITEM_FIELDS = [
@@ -8299,9 +8422,23 @@ export function parseHash(raw) {
       const allowed = EXPORT_FIELD_COLUMNS.filter(function (c) { return !c[2]; }).map(function (c) { return c[0]; });
       return list.filter(function (k) { return allowed.indexOf(k) !== -1; });
     }
+    // 多批次导出：item 级 / 字段级各多一列「批次」（单批次不出现，保持原有 14 / 10 列不变）。
+    const EXPORT_BATCH_ITEM_FIELD = ['batch', 'exportColBatch'];
+    const EXPORT_BATCH_FIELD_COL = ['batch', 'exportColBatch', true];
+    let EXPORT_SCOPE = null;
+    // 打开导出向导时的起始步骤：1 = 「导出选项」（默认 / 多批次面板的「导出选项」），
+    // 2 = 「导出预览」（多批次面板的「开始导出」已把选项提前设好，不再进选项步骤；
+    // 预览里仍可点「上一步」回去改）。openExportWizard 读完即复位为 1。
+    let EXPORT_START_STEP = 1;
+    function exportScopeItems() { return EXPORT_SCOPE ? EXPORT_SCOPE.items : ((DATA && DATA.items) || []); }
+    function exportScopeIgnore() { return EXPORT_SCOPE ? EXPORT_SCOPE.ignoreConfig : IGNORE_CONFIG; }
+    function exportItemFields() { return EXPORT_SCOPE ? [EXPORT_BATCH_ITEM_FIELD].concat(EXPORT_ITEM_FIELDS) : EXPORT_ITEM_FIELDS; }
+    function exportFieldColumns() { return EXPORT_SCOPE ? [EXPORT_BATCH_FIELD_COL].concat(EXPORT_FIELD_COLUMNS) : EXPORT_FIELD_COLUMNS; }
     // 数据里出现过的字段名（取自顶层 reportChannelDefs[].fieldDefs，按首次出现排序；
     // 同名字段跨渠道只记一次）。
     function exportFieldNameList() {
+      // 多批次：字段名取各批次声明表的并集（调用方已算好并随作用域下发）
+      if (EXPORT_SCOPE && Array.isArray(EXPORT_SCOPE.fieldNames)) return EXPORT_SCOPE.fieldNames.slice();
       const regs = (DATA_REGISTRIES && DATA_REGISTRIES.channels) || {};
       const out = [];
       Object.keys(regs).forEach(function (id) {
@@ -8336,13 +8473,16 @@ export function parseHash(raw) {
     function exportItemFieldOn(cfg, key) { return cfg.itemFields[key] !== false; }
     // 「固定勾选、不可取消」的 Item 级列（配置 requiredItemColumns，默认 TradeId / 报告渠道 / 结果）
     function exportRequiredItemCols() {
-      const allowed = EXPORT_ITEM_FIELDS.map(function (f) { return f[0]; });
-      return exportCfg().requiredItemColumns.filter(function (k) { return allowed.indexOf(k) !== -1; });
+      const allowed = exportItemFields().map(function (f) { return f[0]; });
+      const out = exportCfg().requiredItemColumns.filter(function (k) { return allowed.indexOf(k) !== -1; });
+      // 多批次：来源批次不可区分就无法对账 → 「批次」列固定勾选、取消不掉
+      if (EXPORT_SCOPE && out.indexOf('batch') === -1) out.unshift('batch');
+      return out;
     }
     // Item 级列的默认勾选（requiredItemColumns 一定在内，其余取配置 defaultItemColumns）
     function exportDefaultItemCols() {
       const cfg = exportCfg();
-      const allowed = EXPORT_ITEM_FIELDS.filter(function (f) { return exportItemFieldOn(cfg, f[0]); })
+      const allowed = exportItemFields().filter(function (f) { return exportItemFieldOn(cfg, f[0]); })
         .map(function (f) { return f[0]; });
       const out = exportRequiredItemCols().filter(function (k) { return allowed.indexOf(k) !== -1; });
       cfg.defaultItemColumns.forEach(function (k) {
@@ -8381,7 +8521,7 @@ export function parseHash(raw) {
     // Item 级列 / 明细列的「面板顺序 + 导出顺序」（都已过配置门禁）
     function exportItemOrder(st) {
       const cfg = exportCfg();
-      const allowed = EXPORT_ITEM_FIELDS.filter(function (f) { return exportItemFieldOn(cfg, f[0]); });
+      const allowed = exportItemFields().filter(function (f) { return exportItemFieldOn(cfg, f[0]); });
       const byKey = {};
       allowed.forEach(function (f) { byKey[f[0]] = f; });
       return exportOrderKeys(allowed.map(function (f) { return f[0]; }), st && st.itemOrder)
@@ -8389,7 +8529,7 @@ export function parseHash(raw) {
     }
     function exportFieldColOrder(st) {
       const cfg = exportCfg();
-      const allowed = EXPORT_FIELD_COLUMNS.filter(function (c) { return c[2] || exportFieldColOn(cfg, c[0]); });
+      const allowed = exportFieldColumns().filter(function (c) { return c[2] || exportFieldColOn(cfg, c[0]); });
       const byKey = {};
       allowed.forEach(function (c) { byKey[c[0]] = c; });
       return exportOrderKeys(allowed.map(function (c) { return c[0]; }), st && st.fieldColOrder)
@@ -8419,7 +8559,7 @@ export function parseHash(raw) {
       const itemFields = {};
       const itemRequired = exportRequiredItemCols();
       const itemDefaults = exportDefaultItemCols();
-      EXPORT_ITEM_FIELDS.forEach(function (f) {
+      exportItemFields().forEach(function (f) {
         if (!exportItemFieldOn(cfg, f[0])) return;
         if (itemRequired.indexOf(f[0]) !== -1) { itemFields[f[0]] = true; return; }
         itemFields[f[0]] = prefs.itemFields && typeof prefs.itemFields[f[0]] === 'boolean'
@@ -8428,7 +8568,7 @@ export function parseHash(raw) {
       // 明细列：恒携带三列直接开；requiredColumns 里的列固定勾选；其余按用户上次勾选（默认关）
       const requiredCols = exportRequiredCols();
       const fieldCols = {};
-      EXPORT_FIELD_COLUMNS.forEach(function (c) {
+      exportFieldColumns().forEach(function (c) {
         if (c[2]) { fieldCols[c[0]] = true; return; }
         if (!exportFieldColOn(cfg, c[0])) return;
         if (requiredCols.indexOf(c[0]) !== -1) { fieldCols[c[0]] = true; return; }
@@ -8445,7 +8585,8 @@ export function parseHash(raw) {
       return {
         step: 1,
         format: prefs.format === 'csv' ? 'csv' : cfg.defaultFormat,
-        range: cfg.defaultRange,
+        // 多批次没有「侧栏筛选结果」这个范围（侧栏是单批次上下文）→ 回退到「全部选中批次」
+        range: (EXPORT_SCOPE && cfg.defaultRange === 'filtered') ? 'batch' : cfg.defaultRange,
         matchBy: prefs.matchBy === 'platformItemId' ? 'platformItemId' : cfg.defaultMatchBy,
         text: '',
         // 自定义导出目录（相对导出根的子目录或绝对路径，空 = 用配置 / 默认 exports）；只在本次向导内有效
@@ -8460,8 +8601,8 @@ export function parseHash(raw) {
           : cfg.fieldLevel.defaultOn !== false),
         fieldCols: fieldCols,
         // 列顺序（拖拽可调；导出按此顺序输出）
-        itemOrder: exportOrderKeys(EXPORT_ITEM_FIELDS.filter(function (f) { return exportItemFieldOn(cfg, f[0]); }).map(function (f) { return f[0]; }), prefs.itemOrder),
-        fieldColOrder: exportOrderKeys(EXPORT_FIELD_COLUMNS.filter(function (c) { return c[2] || exportFieldColOn(cfg, c[0]); }).map(function (c) { return c[0]; }), prefs.fieldColOrder),
+        itemOrder: exportOrderKeys(exportItemFields().filter(function (f) { return exportItemFieldOn(cfg, f[0]); }).map(function (f) { return f[0]; }), prefs.itemOrder),
+        fieldColOrder: exportOrderKeys(exportFieldColumns().filter(function (c) { return c[2] || exportFieldColOn(cfg, c[0]); }).map(function (c) { return c[0]; }), prefs.fieldColOrder),
         // 字段列表高度（拖动下边框调整过就记住）
         pickH: exportPickHeight({ pickH: prefs.pickH }),
         // 切换导出范围时自动追加的补高（让右栏字段级卡片底部对齐左栏），不持久化
@@ -8486,8 +8627,9 @@ export function parseHash(raw) {
 
     // 按范围取 item 列表；返回未命中的 id（供预览提示）
     function exportTargets(st) {
-      const all = DATA.items || [];
-      if (st.range === 'filtered') return { list: filteredItems().slice(), ids: [], unmatched: [] };
+      const all = exportScopeItems();
+      // 多批次没有「侧栏筛选结果」（侧栏是单批次上下文）→ 退化成全部选中批次的 item
+      if (st.range === 'filtered') return { list: EXPORT_SCOPE ? all.slice() : filteredItems().slice(), ids: [], unmatched: [] };
       if (st.range === 'batch') return { list: all.slice(), ids: [], unmatched: [] };
       const ids = parseExportIds(st.text);
       const byPid = st.matchBy === 'platformItemId';
@@ -8509,7 +8651,7 @@ export function parseHash(raw) {
 
     // 单条 item 的导出行（与界面统计完全同口径：itemStatsPure + 启用渠道）
     function exportItemValues(it, st) {
-      const stats = itemStatsPure(it, IGNORE_CONFIG);
+      const stats = itemStatsPure(it, exportScopeIgnore());
       const tagLabels = searchTagLabels();
       const chNames = [];
       const srcNames = [];
@@ -8523,6 +8665,8 @@ export function parseHash(raw) {
       const result = stats.failed > 0 ? t('exportResultFail') : (stats.total > 0 ? t('exportResultPass') : t('exportResultNone'));
       const rate = stats.total ? (stats.passed / stats.total * 100).toFixed(2) : '';
       const map = {
+        // 多批次：这条 item 来自哪个批次（单批次为空串，不影响原有 14 列）
+        batch: EXPORT_SCOPE ? (EXPORT_SCOPE.batchLabelOf(it.__batchId) || '') : '',
         tradeId: it.tradeId || '',
         counterpartyTradeId: it.counterpartyItemId || '',
         platformOriTradeId: it.platformOriTradeId || '',
@@ -8542,8 +8686,11 @@ export function parseHash(raw) {
     }
 
     function exportFieldValues(r, tagLabels, tradeId) {
+      // 第 4 个参数（批次名）用 arguments 取：函数签名保持不变（单批次调用方无需改动）
+      const batch = arguments.length > 3 ? arguments[3] : '';
       const lab = r.userTag ? (tagLabels && tagLabels[r.userTag] != null ? String(tagLabels[r.userTag]) : r.userTag) : '';
       return {
+        batch: batch || '',
         tradeId: tradeId || '',
         reportChannel: r.channel || '',
         sourceChannel: r.source || '',
@@ -8577,6 +8724,9 @@ export function parseHash(raw) {
 
     // 当前勾选的字段名（空集 = 不筛选，全部字段都导）
     function exportChosenFieldNames(st) {
+      // 多批次：不同批次的报告字段可能完全不同（如不同产品的批量）→ 不做字段名筛选，
+      // 每个 item 按自己的实际字段导出（flatFields）。
+      if (EXPORT_SCOPE) return [];
       const list = exportFieldNameList();
       return list.filter(function (n) { return st.fieldNames && st.fieldNames[n] !== false; });
     }
@@ -8683,6 +8833,18 @@ export function parseHash(raw) {
       return n + (cells.length > 1 ? cells.length - 1 : 0) + 2;
     }
 
+    // 多批次：这条 item 的批次名（单批次为空串）
+    function batchLabelOfItem(it) {
+      return EXPORT_SCOPE ? (EXPORT_SCOPE.batchLabelOf(it && it.__batchId) || '') : '';
+    }
+    // 字段明细的 sheet / 文件名：单批次 = tradeId；多批次 = <批次名>_<tradeId>
+    function exportFieldSheetName(it, i) {
+      const base = (it && it.tradeId) ? String(it.tradeId) : ('item-' + (i + 1));
+      if (!EXPORT_SCOPE) return base;
+      const bl = EXPORT_SCOPE.batchLabelOf(it && it.__batchId) || 'batch';
+      return bl + '_' + base;
+    }
+
     // 生成要发给服务端的数据（同时用于预览统计）
     function buildExportPayload(st, onProgress) {
       const cfg = exportCfg();
@@ -8708,13 +8870,13 @@ export function parseHash(raw) {
           const frows = built.rows
             .filter(function (r) { return !nameSet.length || nameSet.indexOf(r.field) !== -1; })
             .map(function (r) {
-              const v = exportFieldValues(r, tagLabels, it.tradeId);
+              const v = exportFieldValues(r, tagLabels, it.tradeId, batchLabelOfItem(it));
               return fieldCols.map(function (c) { return v[c[0]] == null ? '' : String(v[c[0]]); });
             });
           fieldRowCount += frows.length;
           textBytes += fieldFileBase;
           for (let k = 0; k < frows.length; k++) textBytes += exportCsvRowBytes(frows[k]);
-          fields.push({ sheet: it.tradeId || ('item-' + (i + 1)), header: fieldHeader, rows: frows });
+          fields.push({ sheet: exportFieldSheetName(it, i), header: fieldHeader, rows: frows });
         }
         if (onProgress) onProgress(i + 1, targets.list.length);
       });
@@ -8729,7 +8891,9 @@ export function parseHash(raw) {
       const sheetNames = fields.map(function (f) { return exportSheetName(f.sheet, nameUsed); });
       return {
         format: st.format,
-        baseName: ('validation_export_' + String(src).replace(/[\\/:*?"<>|\s]+/g, '_') + '_' + stamp).slice(0, 120),
+        baseName: (EXPORT_SCOPE
+          ? ('validation_export_multi' + (EXPORT_SCOPE.batchCount || 1) + '_' + stamp)
+          : ('validation_export_' + String(src).replace(/[\\/:*?"<>|\s]+/g, '_') + '_' + stamp)).slice(0, 120),
         itemsSheetName: itemsSheetName,
         items: { header: header, rows: rows },
         fields: fields,
@@ -8877,7 +9041,17 @@ export function parseHash(raw) {
     function expFieldPickerHTML(st) {
       if (!st.fieldLevel) return '';
       // 上面：明细列（复选框）；下面：导出字段（双栏选择）
+      // 多批次：不同批次的报告字段可能完全不同 → 不做自定义字段选择（待选 / 已选双栏去掉），
+      // 字段明细固定导出全部字段，导出时按每个 item / 批次实际拥有的字段读。
+      if (EXPORT_SCOPE) return expColChecksHTML(st) + expFieldsAllNoteHTML();
       return expColChecksHTML(st) + expFieldsPickHTML(st);
+    }
+    // 多批次字段明细的说明（取代原来的待选 / 已选双栏选择器）
+    function expFieldsAllNoteHTML() {
+      return '<div class="exp-fields-all">' +
+        '<span class="exp-fields-all-ico" aria-hidden="true">ⓘ</span>' +
+        '<span>' + esc(t('exportFieldsAllMulti')) + '</span>' +
+      '</div>';
     }
 
     // 导出格式卡片的图标（内联 SVG，离线可用）
@@ -8909,7 +9083,7 @@ export function parseHash(raw) {
       const matchOpt = function (v, label, note) {
         return expOptHTML('expMatchBy', v, label, note, st.matchBy === v);
       };
-      const itemList = EXPORT_ITEM_FIELDS.filter(function (f) { return exportItemFieldOn(cfg, f[0]); });
+      const itemList = exportItemFields().filter(function (f) { return exportItemFieldOn(cfg, f[0]); });
       const itemRequired = exportRequiredItemCols();
       const isOn = function (k) { return itemRequired.indexOf(k) !== -1 || st.itemFields[k] !== false; };
       const picked = itemList.filter(function (f) { return isOn(f[0]); });
@@ -8939,7 +9113,9 @@ export function parseHash(raw) {
           '</div>' +
           '<div class="exp-card">' +
             '<div class="exp-card-head"><span class="exp-card-title">' + esc(t('exportRange')) + '</span></div>' +
-            '<div class="exp-opts">' + rngOpt('filtered', t('exportRangeFiltered')) + rngOpt('batch', t('exportRangeBatch')) +
+            '<div class="exp-opts">' +
+              (EXPORT_SCOPE ? '' : rngOpt('filtered', t('exportRangeFiltered'))) +
+              rngOpt('batch', EXPORT_SCOPE ? t('exportRangeAllBatches') : t('exportRangeBatch')) +
               rngOpt('include', t('exportRangeInclude')) + rngOpt('exclude', t('exportRangeExclude')) + '</div>' +
             (needIds
               ? '<div class="exp-ids">' +
@@ -8982,7 +9158,8 @@ export function parseHash(raw) {
       const m = p.meta;
       const isXlsx = st.format === 'xlsx';
       const fileCount = m.fieldColCount ? m.itemCount + 1 : 1;
-      const rangeKey = { batch: 'exportRangeBatch', include: 'exportRangeInclude', exclude: 'exportRangeExclude', filtered: 'exportRangeFiltered' }[m.range] || 'exportRangeBatch';
+      const rangeKey = (m.range === 'batch' && EXPORT_SCOPE) ? 'exportRangeAllBatches'
+        : ({ batch: 'exportRangeBatch', include: 'exportRangeInclude', exclude: 'exportRangeExclude', filtered: 'exportRangeFiltered' }[m.range] || 'exportRangeBatch');
       const needIds = m.range === 'include' || m.range === 'exclude';
       const warns = [];
       if (m.unmatched.length) {
@@ -9026,7 +9203,8 @@ export function parseHash(raw) {
               '<div class="exp-prev-tags">' + tags(m.fieldColTitles) + '</div>' +
               '<div class="exp-prev-sub">' + esc(t('exportPreviewColsInline').replace('{n}', String(m.fieldColCount))) +
                 (st.fieldLevel
-                  ? ' · ' + esc(t('exportPreviewFieldScope').replace('{n}', String(m.fieldNameCount)).replace('{m}', String(m.fieldNameTotal))) +
+                  // 多批次不做字段筛选（按各批次实际字段全量导）→ 不展示「已选 / 总数」占比，改用说明
+                  ? ' · ' + esc(t(EXPORT_SCOPE ? 'exportFieldsAllMulti' : 'exportPreviewFieldScope').replace('{n}', String(m.fieldNameCount)).replace('{m}', String(m.fieldNameTotal))) +
                     ' · ' + esc(t('exportPreviewFieldRowsInline').replace('{n}', String(m.fieldRowCount)))
                   : '') +
               '</div>' +
@@ -9185,9 +9363,14 @@ export function parseHash(raw) {
 
     function openExportWizard() {
       const st = exportDefaultState();
+      // 多批次面板的「开始导出」：选项已提前设好 → 跳过「导出选项」直接进「导出预览」
+      if (EXPORT_START_STEP === 2) st.step = 2;
+      EXPORT_START_STEP = 1; // 只对本次打开生效
       st.payload = null;
       st.progress = 0;
       st.stage = '';
+      // 直接从预览开始时也得先把预览需要的载荷（行数 / sheet 数）算好（同 goNext 的 1→2）
+      if (st.step === 2) st.payload = buildExportPayload(st, null);
       const backdrop = document.createElement('div');
       backdrop.className = 'modal-backdrop exp-backdrop';
       const paintPane = function () {
@@ -9282,7 +9465,7 @@ export function parseHash(raw) {
       const syncItemChips = function () {
         const cfg = exportCfg();
         const required = exportRequiredItemCols();
-        const list = EXPORT_ITEM_FIELDS.filter(function (f) { return exportItemFieldOn(cfg, f[0]); });
+        const list = exportItemFields().filter(function (f) { return exportItemFieldOn(cfg, f[0]); });
         list.forEach(function (f) {
           const on = required.indexOf(f[0]) !== -1 || st.itemFields[f[0]] !== false;
           const chip = backdrop.querySelector('[data-exp-chip="' + f[0] + '"]');
@@ -9390,6 +9573,7 @@ export function parseHash(raw) {
           return;
         }
         backdrop.remove();
+        EXPORT_SCOPE = null;
       };
       backdrop.innerHTML =
         '<div class="modal modal-export" role="dialog" aria-modal="true" aria-label="' + esc(t('exportTitle')) + '">' +
@@ -9401,7 +9585,9 @@ export function parseHash(raw) {
             '<button type="button" class="tool-btn primary" data-exp-next>' + esc(t('exportNext')) + '</button>' +
           '</div>' +
         '</div>';
-      renderAll();
+      // 第 2 步（多批次「开始导出」直接进预览）得等 syncDirUI / checkDirPolicy 这些 helper 定义完再画：
+      // 否则 paintPane → checkDirPolicy() 会踩到 const 的暂时性死区。
+      if (st.step !== 2) renderAll();
       // 两个列表的高度（base + 补高）直接写回 DOM，不重建面板
       const applyPickHeights = function () {
         const h = exportPickApplied(st) + 'px';
@@ -9665,10 +9851,10 @@ export function parseHash(raw) {
       };
       document.addEventListener('keydown', onExpBusyKey, true);
       backdrop.addEventListener('click', function (e) {
-        if (e.target === backdrop || e.target.closest('.modal-close')) { if (!st.busy) backdrop.remove(); return; }
+        if (e.target === backdrop || e.target.closest('.modal-close')) { if (!st.busy) { backdrop.remove(); EXPORT_SCOPE = null; } return; }
         const tgt = e.target.closest('button');
         if (!tgt) return;
-        if (tgt.hasAttribute('data-exp-cancel')) { backdrop.remove(); return; }
+        if (tgt.hasAttribute('data-exp-cancel')) { backdrop.remove(); EXPORT_SCOPE = null; return; }
         if (tgt.hasAttribute('data-exp-prev')) { if (st.step > 1 && !st.busy) { st.step -= 1; renderAll(); fitFieldCard(); } return; }
         if (tgt.hasAttribute('data-exp-next')) { if (!tgt.disabled) goNext(); return; }
         // 自定义导出目录：打开原生目录选择 / 恢复默认
@@ -9745,6 +9931,11 @@ export function parseHash(raw) {
         }
       });
       document.body.appendChild(backdrop);
+      // 直接进预览（多批次「开始导出」）：此时 helper 都已就绪，补上首次渲染 + 导出根路径重绘
+      if (st.step === 2) {
+        renderAll();
+        ensureExportRoot().then(function () { if (st.step === 2) renderAll(); });
+      }
     }
 
     function setExportNote(btn, msg) {
@@ -9753,6 +9944,675 @@ export function parseHash(raw) {
       // 第 3 步（结果面板）footer 整条隐藏，同一个提示必须同时写到结果面板里才看得见
       const done = document.getElementById('expDoneNote');
       if (done) done.textContent = msg;
+    }
+
+    /* ---------- 多批次（合并统计 / 合并导出） ----------
+     * 入口：批次面板工具行（与「重新扫描」同一行）+ 折叠 dock 栏（★ 收藏夹按钮下方）；
+     * 与单批次「健康总览」「数据导出」互不影响，但共用同一套「多批次选择器 + 设置 + 预检」。
+     * 纯计算在 core.js：sortBatchesForMultiBatch / mergeBatchDatasets / multiBatchPrecheck。 */
+    // 多批次状态**不做缓存**：每次打开工作台都是全新的一份 —— 已选批次为空，
+    // 允许跨环境 / 重复策略回到 config.multiBatch 的默认值；localStorage 不读也不写。
+    // （早期版本存过 reportValidationMultiBatchPrefs.v1，这里顺手抹掉，免得旧偏好残留）
+    const MULTI_PREF_KEY_LEGACY = 'reportValidationMultiBatchPrefs.v1';
+    let MULTI_CFG = null;                                  // config.multiBatch（可选）
+    let MULTI_OPTIONS = { allowCrossEnv: false, dupStrategy: 'none' };
+    let MULTI_SELECTED = [];                               // 已选 batchId
+    const MULTI_PICKER = { search: '', dateFrom: '', dateTo: '', env: '', tags: [], tagMode: 'any', tagsOpen: false };
+    const MULTI_DS = new Map();                            // batchId → 数据集缓存（含 item 文件加载结果）
+    // 面板分两个选项卡（统计 / 导出）：每个选项卡有自己的预检结果与「预检 + 开始」两个按钮
+    let MULTI_TAB = 'stats';
+    const MULTI_PRECHECK = { stats: null, export: null };
+    let MULTI_BUSY = false;
+    let MULTI_OPTS_AFTER = null;                           // 统计选项窗口「应用」后的回调（多批次面板）
+
+    function multiBatchCfg() {
+      const d = (MULTI_CFG && typeof MULTI_CFG === 'object') ? MULTI_CFG : {};
+      const lim = (d.limits && typeof d.limits === 'object') ? d.limits : {};
+      const pos = function (v, def) { const n = Number(v); return (Number.isFinite(n) && n > 0) ? Math.floor(n) : def; };
+      return {
+        maxBatches: pos(lim.maxBatches, MULTI_BATCH_LIMIT_DEFAULTS.maxBatches),
+        maxItems: pos(lim.maxItems, MULTI_BATCH_LIMIT_DEFAULTS.maxItems),
+        cacheBatches: pos(d.cacheBatches, 3),
+        allowCrossEnvDefault: d.allowCrossEnvDefault === true,
+        duplicateStrategyDefault: MULTI_BATCH_DUP_STRATEGIES.indexOf(d.duplicateStrategyDefault) !== -1 ? d.duplicateStrategyDefault : 'none',
+      };
+    }
+    // 入口 / 按钮显隐：多批次统计与多批次导出各自独立；两个都关时连入口也不出现
+    function multiFeatureOn(kind) {
+      if (!APP_FEATURES.recentBatches) return false;
+      if (kind === 'stats') return APP_FEATURES.multiBatchStats !== false;
+      if (kind === 'export') return APP_FEATURES.multiBatchExport !== false;
+      return APP_FEATURES.multiBatchStats !== false || APP_FEATURES.multiBatchExport !== false;
+    }
+    // 多批次统计维度：直接读「统计选项」的统计方式（fields 在多批次看来就是 items）
+    function multiStatsDimension() { return HEALTH_OPTS.mode === 'platforms' ? 'platforms' : 'items'; }
+    // 每次打开多批次工作台都回默认：已选批次清空 + 选项取 config.multiBatch 的默认值（不缓存）
+    function resetMultiState() {
+      const cfg = multiBatchCfg();
+      MULTI_SELECTED = [];
+      MULTI_OPTIONS = { allowCrossEnv: cfg.allowCrossEnvDefault, dupStrategy: cfg.duplicateStrategyDefault };
+      try { localStorage.removeItem(storageKey(MULTI_PREF_KEY_LEGACY)); } catch (e) {}
+    }
+    function multiIndexById() {
+      const m = {};
+      (BATCHES_INDEX.batches || []).forEach(function (b) { if (b && b.batchId) m[String(b.batchId)] = b; });
+      return m;
+    }
+    // 已选批次的 canonical 顺序（executedAt → date → batchId 升序）；索引里已不存在的追加在末尾
+    function multiCanonicalIds() {
+      const idx = multiIndexById();
+      const present = [];
+      const extra = [];
+      MULTI_SELECTED.forEach(function (id) {
+        const b = idx[id];
+        if (b) present.push(b);
+        else if (extra.indexOf(id) === -1) extra.push(id);
+      });
+      const sorted = sortBatchesForMultiBatch(present).map(function (b) { return String(b.batchId); });
+      extra.forEach(function (id) { if (sorted.indexOf(id) === -1) sorted.push(id); });
+      return sorted;
+    }
+    function multiBatchName(batchId) {
+      const b = multiIndexById()[batchId];
+      return b ? (b.batchName || b.batchId || batchId) : String(batchId);
+    }
+    // 选择器候选：只列「版本兼容且未删除」的批次（搜索 / 日期范围 / 环境 / 标签 复用批次列表面板的同一套匹配）
+    function multiPickCandidates() {
+      const q = MULTI_PICKER.search.trim().toLowerCase();
+      const dateOk = function (v) { return /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : ''; };
+      let from = dateOk(String(MULTI_PICKER.dateFrom || '').trim());
+      let to = dateOk(String(MULTI_PICKER.dateTo || '').trim());
+      // 起止填反了也能用：自动归一成 [min, max]；只填一边 = 开区间；两边相同 = 只要那一天
+      if (from && to && from > to) { const tmp = from; from = to; to = tmp; }
+      const list = (BATCHES_INDEX.batches || []).filter(function (b) {
+        if (!b || b.deleted === true) return false;
+        if (!batchCompatible(b)) return false;
+        if (q) {
+          const hay = ((b.batchName || '') + ' ' + (b.batchId || '') + ' ' + (b.description || '')).toLowerCase();
+          if (hay.indexOf(q) === -1) return false;
+        }
+        if (from || to) {
+          const bd = String(b.date || String(b.executedAt || '').slice(0, 10));
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(bd)) return false;
+          if (from && bd < from) return false;
+          if (to && bd > to) return false;
+        }
+        if (MULTI_PICKER.env && String(b.reportEnv || '') !== MULTI_PICKER.env) return false;
+        if (!batchTagMatch(b.tags, MULTI_PICKER.tags, MULTI_PICKER.tagMode)) return false;
+        return true;
+      });
+      return sortBatchesForMultiBatch(list).reverse(); // 新的在前
+    }
+    function multiPickEnvs() {
+      const out = [];
+      (BATCHES_INDEX.batches || []).forEach(function (b) {
+        if (!b || b.deleted === true || !batchCompatible(b)) return;
+        const e = String(b.reportEnv || '').trim();
+        if (e && out.indexOf(e) === -1) out.push(e);
+      });
+      return out.sort();
+    }
+    function multiPickTags() {
+      return batchTagFacets((BATCHES_INDEX.batches || []).filter(function (b) { return b && b.deleted !== true && batchCompatible(b); }));
+    }
+    // 加载一个批次的完整数据集（多文件模式：把每个 item 的独立文件也全量拉下来）；结果缓存到 MULTI_DS。
+    // 失败原因存进 ds.error（预检的 batchLoadFailed 逐条列出）；item 文件个别失败则保留 stub → itemFilesUnloaded 阻断。
+    async function multiEnsureBatchLoaded(batch, onStep) {
+      const id = String(batch.batchId);
+      const cached = MULTI_DS.get(id);
+      if (cached && cached.ok) {
+        // 命中缓存：刷新它在 Map 里的顺序（Map 插入顺序 = 最久未用→最近使用，缓存淘汰靠它）
+        MULTI_DS.delete(id); MULTI_DS.set(id, cached);
+        if (onStep) onStep(null);
+        return cached;
+      }
+      const ds = { ok: false, error: '', dataUrl: '', registries: null, ignoreConfig: {}, ignoreMissing: false, items: [], skippedItems: [] };
+      MULTI_DS.set(id, ds);
+      try {
+        const dataUrl = resolveUrl(indexBaseUrl(), batch.dataUrl || '');
+        ds.dataUrl = dataUrl;
+        const json = await fetchJSON(dataUrl);
+        if (!json || !Array.isArray(json.items)) throw new Error(t('multiBatchErrBadData'));
+        ds.registries = registriesOf(json);
+        // 多文件模式的 stub（没有 channels、带 file）**保持原样**：hydrateItem 会把 channels 补成 []，
+        // 那样「item 文件未加载」就看不出来了（预检的 itemFilesUnloaded 靠 channels 不是数组来判定）。
+        ds.items = json.items.map(function (it) {
+          if (!it || typeof it !== 'object') return it;
+          if (!Array.isArray(it.channels) && it.file) return it;
+          return hydrateItem(it, ds.registries);
+        });
+        // skippedItems 走 hydrateDataset（只传空 items，顺便把渠道 / 来源名称补回）
+        const hydSkip = hydrateDataset(Object.assign({}, json, { items: [] }));
+        ds.skippedItems = Array.isArray(hydSkip.skippedItems) ? hydSkip.skippedItems.slice() : [];
+        // 多文件模式：把 item 独立文件拉全（统计前必须全量加载）
+        const pending = [];
+        ds.items.forEach(function (it, i) { if (it && !Array.isArray(it.channels) && it.file) pending.push(i); });
+        if (pending.length) {
+          const SIZE = 8;
+          for (let k = 0; k < pending.length; k += SIZE) {
+            const chunk = pending.slice(k, k + SIZE);
+            await Promise.all(chunk.map(async function (i) {
+              try {
+                const full = await fetchJSON(resolveUrl(dataUrl, ds.items[i].file));
+                if (full && typeof full === 'object') ds.items[i] = hydrateItem(full, ds.registries);
+              } catch (e) { /* 保留 stub（无 channels）→ 预检 itemFilesUnloaded 阻断 */ }
+            }));
+            if (onStep) onStep({ done: Math.min(pending.length, k + SIZE), total: pending.length });
+          }
+        }
+        // 批次级忽略配置（失败只记 warn）
+        if (batch.ignoreUrl) {
+          try {
+            const r = await fetch(resolveUrl(indexBaseUrl(), batch.ignoreUrl), { cache: 'no-store' });
+            if (r.ok) {
+              const norm = normalizeIgnoreConfig(await r.json());
+              if (norm) ds.ignoreConfig = norm; else ds.ignoreMissing = true;
+            } else ds.ignoreMissing = true;
+          } catch (e) { ds.ignoreMissing = true; }
+        }
+        ds.ok = true;
+      } catch (e) {
+        ds.ok = false;
+        ds.error = String((e && e.message) || e || 'load failed');
+      }
+      return ds;
+    }
+    async function multiLoadSelected(onProgress) {
+      const idx = multiIndexById();
+      const ids = multiCanonicalIds().filter(function (id) {
+        const b = idx[id];
+        return b && b.deleted !== true && batchCompatible(b);
+      });
+      // 缓存裁剪：选中集合之外的旧数据集按「最久未用」淘汰；总上限 = max(选中数, config.multiBatch.cacheBatches)
+      const cap = Math.max(ids.length, multiBatchCfg().cacheBatches);
+      const keep = {};
+      ids.forEach(function (id) { keep[id] = true; });
+      Array.from(MULTI_DS.keys()).forEach(function (k) {
+        if (keep[k]) return;
+        if (MULTI_DS.size <= cap) return;
+        MULTI_DS.delete(k);
+      });
+      for (let k = 0; k < ids.length; k++) {
+        const b = idx[ids[k]];
+        const nm = b.batchName || b.batchId;
+        if (onProgress) onProgress(t('multiBatchNoteLoading').replace('{name}', String(nm)).replace('{done}', String(k)).replace('{total}', String(ids.length)));
+        await multiEnsureBatchLoaded(b, function (p) {
+          if (!p || !onProgress) return;
+          onProgress(t('multiBatchNoteLoadingItems').replace('{name}', String(nm)).replace('{done}', String(p.done)).replace('{total}', String(p.total)));
+        });
+      }
+    }
+    async function multiRunPrecheck(dimension, onProgress) {
+      await multiLoadSelected(onProgress);
+      const idx = multiIndexById();
+      const ids = multiCanonicalIds();
+      const datasets = {};
+      const loadErrors = {};
+      const ignoreMissing = {};
+      ids.forEach(function (id) {
+        const ds = MULTI_DS.get(id);
+        if (!ds) return;
+        if (ds.ok) {
+          datasets[id] = { items: ds.items, skippedItems: ds.skippedItems };
+          if (ds.ignoreMissing) ignoreMissing[id] = true;
+        } else loadErrors[id] = ds.error || 'load failed';
+      });
+      const cfg = multiBatchCfg();
+      return multiBatchPrecheck({
+        selectedIds: ids,
+        indexById: idx,
+        compatibleApiVersions: COMPATIBLE_API_VERSIONS,
+        options: { allowCrossEnv: MULTI_OPTIONS.allowCrossEnv, dupStrategy: MULTI_OPTIONS.dupStrategy, dimension: dimension === 'platforms' ? 'platforms' : 'items' },
+        datasets: datasets,
+        loadErrors: loadErrors,
+        ignoreMissing: ignoreMissing,
+        limits: { maxBatches: cfg.maxBatches, maxItems: cfg.maxItems },
+      });
+    }
+    function multiStrategyText(s) {
+      return s === 'newest' ? t('mbStrategyNewest') : (s === 'oldest' ? t('mbStrategyOldest') : t('mbStrategyNone'));
+    }
+    // 预检 finding 的文案（逐项）
+    function multiBatchFindingText(f) {
+      if (!f) return '';
+      const p = f.params || {};
+      const names = function (list) {
+        const l = (list || []).map(multiBatchName);
+        return l.slice(0, 3).join('、') + (l.length > 3 ? ' …' : '');
+      };
+      switch (f.code) {
+        case 'noSelection': return t('mbNoSelection').replace('{n}', String(p.n || 0));
+        case 'tooManyBatches': return t('mbTooManyBatches').replace('{n}', String(p.n || 0)).replace('{max}', String(p.max || 0));
+        case 'batchMissing': return t('mbBatchMissing').replace('{n}', String(p.count || 0)).replace('{list}', names(f.batchIds));
+        case 'batchDeleted': return t('mbBatchDeleted').replace('{n}', String(p.count || 0)).replace('{list}', names(f.batchIds));
+        case 'batchIncompat': return t('mbBatchIncompat').replace('{n}', String(p.count || 0)).replace('{list}', names(f.batchIds));
+        case 'batchNoEnv': return t('mbBatchNoEnv').replace('{n}', String(p.count || 0)).replace('{list}', names(f.batchIds));
+        case 'mixedVersions': return t('mbMixedVersions').replace('{list}', (p.detail || []).map(function (d) { return 'v' + d.version + ' ×' + d.count; }).join('、'));
+        case 'crossEnv': return t('mbCrossEnv').replace('{envs}', (p.envs || []).join(' / ')).replace('{list}', names(f.batchIds));
+        case 'crossEnvAllowed': return t('mbCrossEnvAllowed').replace('{envs}', (p.envs || []).join(' / '));
+        case 'batchLoadFailed': return t('mbBatchLoadFailed').replace('{n}', String(p.count || 0)).replace('{list}', names(f.batchIds));
+        case 'batchNotLoaded': return t('mbBatchNotLoaded').replace('{n}', String(p.count || 0)).replace('{list}', names(f.batchIds));
+        case 'itemFilesUnloaded': return t('mbItemFilesUnloaded').replace('{n}', String(p.count || 0)).replace('{list}', (p.detail || []).map(function (d) { return multiBatchName(d.batchId) + ' ×' + d.n; }).join('、'));
+        case 'ignoreConfigMissing': return t('mbIgnoreConfigMissing').replace('{n}', String(p.count || 0)).replace('{list}', names(f.batchIds));
+        case 'dupItems': return t('mbDupItems').replace('{count}', String(p.count || 0)).replace('{items}', String(p.items || 0)).replace('{list}', (p.samples || []).join('、'));
+        case 'dupResolved': return t('mbDupResolved').replace('{strategy}', multiStrategyText(p.strategy)).replace('{count}', String(p.count || 0)).replace('{groups}', String(p.groups || 0));
+        case 'dupStrategyIdle': return t('mbDupStrategyIdle').replace('{strategy}', multiStrategyText(p.strategy));
+        case 'dataErrors': return t('mbDataErrors').replace('{badIds}', String(p.badIds || 0)).replace('{badNames}', String(p.badNames || 0)).replace('{dupIds}', String(p.dupIds || 0));
+        case 'msgRefErrors': return t('mbMsgRefErrors').replace('{n}', String(p.count || 0));
+        case 'platformConflicts': return t('mbPlatformConflicts').replace('{n}', String(p.count || 0));
+        case 'platformPidAcrossBatches': return t('mbPidAcrossBatches').replace('{n}', String(p.count || 0));
+        case 'skippedItems': return t('mbSkippedItems').replace('{n}', String(p.count || 0));
+        case 'noItems': return t('mbNoItems');
+        case 'tooManyItems': return t('mbTooManyItems').replace('{n}', String(p.n || 0)).replace('{max}', String(p.max || 0));
+        default: return f.code || '';
+      }
+    }
+    // 批次卡片：与主界面批次列表同一套结构与样式（.batch-item + .bi-top/.bi-name/.bi-time/.bi-desc/.bi-badges），
+    // 两侧列表不再自己画一种紧凑行（需求 6）；勾选框 / 移除按钮作为卡片自己的动作区。
+    function multiCardHTML(b, opts) {
+      const o = opts || {};
+      const id = String(b.batchId);
+      const desc = (typeof b.description === 'string' && b.description.trim()) ? b.description.trim() : '';
+      const descLine = desc.split('\n')[0].trim();
+      return '<div class="batch-item mb-card-item' + (o.on ? ' active' : '') + '" data-mb-id="' + esc(id) + '" role="button" tabindex="0">' +
+        '<div class="bi-top">' +
+          (o.check ? '<input type="checkbox" class="mb-card-check"' + (o.on ? ' checked' : '') + ' data-mb-check="' + esc(id) + '" aria-label="' + esc(b.batchName || b.batchId) + '">' : '') +
+          '<span class="bi-name">' + esc(b.batchName || b.batchId) + '</span>' +
+          (o.actions || '') +
+        '</div>' +
+        '<div class="bi-time">' + esc(formatBatchTime(b.executedAt)) + (b.reportEnv ? ' · ' + esc(b.reportEnv) : '') + '</div>' +
+        (descLine ? '<div class="bi-desc" title="' + esc(desc) + '">' + esc(descLine) + '</div>' : '') +
+        '<div class="bi-badges">' + batchBadgesHTML(b, { withItems: true }) + '</div>' +
+      '</div>';
+    }
+    function multiListHTML() {
+      const cand = multiPickCandidates();
+      if (!cand.length) return '<div class="empty">' + esc(t('multiBatchEmptyList')) + '</div>';
+      return cand.map(function (b) {
+        const id = String(b.batchId);
+        return multiCardHTML(b, { on: MULTI_SELECTED.indexOf(id) !== -1, check: true });
+      }).join('');
+    }
+    function multiSelHTML() {
+      const ids = multiCanonicalIds();
+      if (!ids.length) return '<div class="empty">' + esc(t('multiBatchNoneSelected')) + '</div>';
+      const idx = multiIndexById();
+      const rm = function (id) {
+        return '<button type="button" class="bi-del mb-card-rm" data-mb-rm="' + esc(id) + '" title="' + esc(t('multiBatchRemove')) + '" aria-label="' + esc(t('multiBatchRemove')) + '">✕</button>';
+      };
+      return ids.map(function (id) {
+        const b = idx[id];
+        // 索引里已经没有的批次（已删除/被清掉）：只给名字与移除按钮，不去假设它的元数据
+        if (!b) return '<div class="batch-item mb-card-item active deleted" data-mb-id="' + esc(id) + '">' +
+          '<div class="bi-top"><span class="bi-name">' + esc(id) + '</span>' + rm(id) + '</div></div>';
+        return multiCardHTML(b, { on: true, actions: rm(id) });
+      }).join('');
+    }
+    // 「重复 Item 处理」：只在预检检测到重复（dupItems / dupResolved）或已选了策略时才显示；
+    // 默认（还没预检 / 没有重复）整张卡不出现。
+    function multiDupVisible() {
+      if (MULTI_OPTIONS.dupStrategy !== 'none') return true;
+      return ['stats', 'export'].some(function (k) {
+        const r = MULTI_PRECHECK[k];
+        return !!(r && Array.isArray(r.findings) && r.findings.some(function (f) {
+          return f.code === 'dupItems' || f.code === 'dupResolved';
+        }));
+      });
+    }
+    // 「选项」卡：只放重复 Item 处理（跨环境开关在选择器筛选行的右侧）；
+    // 无可见项时返回空串（调用方据此隐藏整张卡）。
+    function multiSettingsHTML() {
+      if (!multiDupVisible()) return '';
+      const o = MULTI_OPTIONS;
+      return '<div class="mb-card-head"><b>' + esc(t('multiBatchSettings')) + '</b></div>' +
+        '<div class="mb-set-grid">' +
+          '<div class="mb-set-field">' +
+            '<div class="mb-set-title">' + esc(t('multiBatchDupTitle')) + '</div>' +
+            '<div class="mb-set-opts">' +
+              '<label class="mb-check"><input type="checkbox" data-mb-dup="newest"' + (o.dupStrategy === 'newest' ? ' checked' : '') + '> ' + esc(t('multiBatchDupNewest')) + '</label>' +
+              '<label class="mb-check"><input type="checkbox" data-mb-dup="oldest"' + (o.dupStrategy === 'oldest' ? ' checked' : '') + '> ' + esc(t('multiBatchDupOldest')) + '</label>' +
+            '</div>' +
+          '</div>' +
+        '</div>';
+    }
+    // 「选项」卡的显隐：预检后可能才冒出重复项，所以预检完也要刷一次
+    function multiRefreshOptions(backdrop) {
+      const setEl = backdrop.querySelector('#mbSettingsBox');
+      if (!setEl) return;
+      const html = multiSettingsHTML();
+      setEl.innerHTML = html;
+      setEl.hidden = !html;
+    }
+    function multiTagPanelHTML() {
+      if (!MULTI_PICKER.tagsOpen) return '';
+      const tags = multiPickTags();
+      return '<div class="mb-tagpanel">' +
+        '<div class="mb-tagmode">' +
+          '<button type="button" class="mb-tagmode-btn' + (MULTI_PICKER.tagMode === 'any' ? ' active' : '') + '" data-mb-tagmode="any" title="' + esc(t('multiBatchTagAnyTip')) + '">' + esc(t('multiBatchTagAny')) + '</button>' +
+          '<button type="button" class="mb-tagmode-btn' + (MULTI_PICKER.tagMode === 'all' ? ' active' : '') + '" data-mb-tagmode="all" title="' + esc(t('multiBatchTagAllTip')) + '">' + esc(t('multiBatchTagAll')) + '</button>' +
+          '<button type="button" class="mb-tagclear" data-mb-tagclear' + (MULTI_PICKER.tags.length ? '' : ' disabled') + '>' + esc(t('multiBatchTagsClear')) + '</button>' +
+        '</div>' +
+        '<div class="mb-taglist">' + (tags.length ? tags.map(function (f) {
+          const on = MULTI_PICKER.tags.indexOf(f.tag) !== -1;
+          return '<button type="button" class="mb-tag' + (on ? ' on' : '') + '" data-mb-tag="' + esc(f.tag) + '">' + esc(f.tag) + ' <span>' + f.count + '</span></button>';
+        }).join('') : '<span class="mb-dim">' + esc(t('multiBatchNoTags')) + '</span>') + '</div>' +
+      '</div>';
+    }
+    // 预检结果（stats / export 两个选项卡各自一份）
+    function multiPrecheckHTML(kind) {
+      const r = MULTI_PRECHECK[kind === 'export' ? 'export' : 'stats'];
+      if (!r) return '<div class="mb-dim">' + esc(t('multiBatchPrecheckHint')) + '</div>';
+      if (!r.findings.length) return '<div class="mb-finding mb-ok"><span class="mb-f-ico">✓</span><span>' + esc(t('multiBatchPrecheckOk')) + '</span></div>';
+      return r.findings.map(function (f) {
+        const ico = f.level === 'block' ? '✕' : (f.level === 'warn' ? '!' : 'i');
+        return '<div class="mb-finding mb-' + f.level + '"><span class="mb-f-ico">' + ico + '</span><span>' + esc(multiBatchFindingText(f)) + '</span></div>';
+      }).join('');
+    }
+    // 两个选项卡（统计 / 导出）：功能开关关掉的那个选项卡不出现
+    function multiActiveTab() {
+      if (MULTI_TAB === 'stats' && multiFeatureOn('stats')) return 'stats';
+      if (MULTI_TAB === 'export' && multiFeatureOn('export')) return 'export';
+      return multiFeatureOn('stats') ? 'stats' : 'export';
+    }
+    function multiTabsHTML() {
+      const cur = multiActiveTab();
+      const tabs = [];
+      if (multiFeatureOn('stats')) tabs.push({ key: 'stats', label: t('multiBatchTabStats') });
+      if (multiFeatureOn('export')) tabs.push({ key: 'export', label: t('multiBatchTabExport') });
+      return '<div class="mb-tabs" role="tablist">' + tabs.map(function (x) {
+        return '<button type="button" class="mb-tab' + (x.key === cur ? ' active' : '') + '" role="tab" data-mb-tab="' + x.key + '" aria-selected="' + (x.key === cur ? 'true' : 'false') + '">' + esc(x.label) + '</button>';
+      }).join('') + '</div>';
+    }
+    // 每个选项卡 = 自己的预检结果 + 一个预检按钮 + 一个选项按钮 + 一个开始按钮（需求 2）；
+    // 「统计选项」/「导出选项」都摆在「开始」的左边（需求 1 / 2）。
+    function multiPanesHTML() {
+      const cur = multiActiveTab();
+      const panes = [];
+      if (multiFeatureOn('stats')) {
+        const dim = multiStatsDimension();
+        panes.push('<section class="mb-pane" data-mb-pane="stats"' + (cur === 'stats' ? '' : ' hidden') + '>' +
+          '<div class="mb-pane-opts">' +
+            '<span class="mb-set-label">' + esc(t('multiBatchDim')) + '</span>' +
+            '<span class="mb-dim-value" id="mbStatDim">' + esc(dim === 'platforms' ? t('multiBatchDimPlatforms') : t('multiBatchDimItems')) + '</span>' +
+            '<span class="mb-dim">' + esc(t('multiBatchDimFromOpts')) + '</span>' +
+          '</div>' +
+          '<div class="mb-card mb-precheck-card">' +
+            '<div class="mb-card-head"><b>' + esc(t('multiBatchPrecheckTitle')) + '</b></div>' +
+            '<div id="mbPreStats">' + multiPrecheckHTML('stats') + '</div>' +
+          '</div>' +
+          '<div class="mb-pane-foot">' +
+            '<button type="button" class="tool-btn mb-pre-btn" data-mb-precheck="stats">' + esc(t('multiBatchPrecheck')) + '</button>' +
+            (healthOptsAnyVisible(HEALTH_OPTS)
+              ? '<button type="button" class="tool-btn primary mb-opts-btn" data-mb-hosts>' + esc(t('healthOptionsTitle')) + ' <span aria-hidden="true">⚙</span></button>'
+              : '') +
+            '<button type="button" class="tool-btn primary" data-mb-stats>' + esc(t('multiBatchStartStats')) + '</button>' +
+          '</div>' +
+        '</section>');
+      }
+      if (multiFeatureOn('export')) {
+        panes.push('<section class="mb-pane" data-mb-pane="export"' + (cur === 'export' ? '' : ' hidden') + '>' +
+          '<div class="mb-card mb-precheck-card">' +
+            '<div class="mb-card-head"><b>' + esc(t('multiBatchPrecheckTitle')) + '</b></div>' +
+            '<div id="mbPreExport">' + multiPrecheckHTML('export') + '</div>' +
+          '</div>' +
+          '<div class="mb-pane-foot">' +
+            '<button type="button" class="tool-btn mb-pre-btn" data-mb-precheck="export">' + esc(t('multiBatchPrecheck')) + '</button>' +
+            '<button type="button" class="tool-btn primary mb-opts-btn" data-mb-expopts>' + esc(t('multiBatchExpOptions')) + ' <span aria-hidden="true">⚙</span></button>' +
+            '<button type="button" class="tool-btn primary" data-mb-export>' + esc(t('multiBatchStartExport')) + '</button>' +
+          '</div>' +
+        '</section>');
+      }
+      return panes.join('');
+    }
+    function multiSyncButtons(backdrop) {
+      const any = MULTI_SELECTED.length >= 1;
+      // 预检未完成 / 未通过（含改选择 / 改设置 / 改统计选项把它作废）时：
+      // 两个选项卡的「选项」与「开始」按钮全部置灰，只有「预检」可点（需求 3）。
+      const ready = function (k) { const r = MULTI_PRECHECK[k]; return !!(r && r.ok); };
+      const lock = function (sel, locked) {
+        const el = backdrop.querySelector(sel);
+        if (el) el.disabled = MULTI_BUSY || !any || locked;
+      };
+      backdrop.querySelectorAll('[data-mb-precheck]').forEach(function (b) { b.disabled = MULTI_BUSY || !any; });
+      lock('[data-mb-stats]', !ready('stats'));
+      lock('[data-mb-hosts]', !ready('stats'));
+      lock('[data-mb-export]', !ready('export'));
+      lock('[data-mb-expopts]', !ready('export'));
+    }
+    function multiRefresh(backdrop) {
+      const listEl = backdrop.querySelector('#mbList');
+      if (listEl) listEl.innerHTML = multiListHTML();
+      const cntEl = backdrop.querySelector('#mbPickCount');
+      if (cntEl) cntEl.textContent = String(multiPickCandidates().length);
+      const selEl = backdrop.querySelector('#mbSelList');
+      if (selEl) selEl.innerHTML = multiSelHTML();
+      const selCnt = backdrop.querySelector('#mbSelCount');
+      if (selCnt) selCnt.textContent = String(MULTI_SELECTED.length);
+      const setEl = backdrop.querySelector('#mbSettingsBox');
+      if (setEl) multiRefreshOptions(backdrop);
+      const tagEl = backdrop.querySelector('#mbTagPanel');
+      if (tagEl) tagEl.innerHTML = multiTagPanelHTML();
+      const tagBtn = backdrop.querySelector('#mbTagBtn');
+      if (tagBtn) {
+        tagBtn.classList.toggle('has-filter', MULTI_PICKER.tags.length > 0);
+        tagBtn.textContent = t('multiBatchTags') + (MULTI_PICKER.tags.length ? ' · ' + MULTI_PICKER.tags.length : '') + ' ▾';
+      }
+      const tabsEl = backdrop.querySelector('#mbTabs');
+      if (tabsEl) tabsEl.innerHTML = multiTabsHTML();
+      const panesEl = backdrop.querySelector('#mbPanes');
+      if (panesEl) panesEl.innerHTML = multiPanesHTML();
+      multiSyncButtons(backdrop);
+    }
+    function setMultiNote(text) {
+      const el = document.getElementById('mbNote');
+      if (el) el.textContent = text || '';
+    }
+    // 预检（选择 / 设置变更后两个选项卡的预检都作废 → 这里重新加载数据并预检当前选项卡）
+    async function multiEnsurePrecheck(backdrop, kind) {
+      const k = kind === 'export' ? 'export' : 'stats';
+      MULTI_BUSY = true;
+      multiSyncButtons(backdrop);
+      setMultiNote(t('multiBatchNotePrecheck'));
+      try {
+        MULTI_PRECHECK[k] = await multiRunPrecheck(k === 'stats' ? multiStatsDimension() : 'items', function (text) { setMultiNote(text); });
+      } finally {
+        MULTI_BUSY = false;
+        multiSyncButtons(backdrop);
+      }
+      const preEl = backdrop.querySelector(k === 'stats' ? '#mbPreStats' : '#mbPreExport');
+      if (preEl) preEl.innerHTML = multiPrecheckHTML(k);
+      multiRefreshOptions(backdrop); // 预检后才发现重复 → 「选项」卡可能刚冒出来
+      setMultiNote(MULTI_PRECHECK[k] && MULTI_PRECHECK[k].ok ? '' : t('multiBatchNoteBlocked'));
+      return MULTI_PRECHECK[k];
+    }
+    function multiChangeSelection(id, on) {
+      const i = MULTI_SELECTED.indexOf(id);
+      if (on && i === -1) MULTI_SELECTED.push(id);
+      if (!on && i !== -1) MULTI_SELECTED.splice(i, 1);
+      MULTI_PRECHECK.stats = null;
+      MULTI_PRECHECK.export = null;
+    }
+    function openMultiBatchModal() {
+      if (!multiFeatureOn('all')) return;
+      resetMultiState();
+      MULTI_PRECHECK.stats = null;
+      MULTI_PRECHECK.export = null;
+      MULTI_OPTS_AFTER = null;
+      MULTI_TAB = multiActiveTab();
+      const backdrop = document.createElement('div');
+      backdrop.className = 'modal-backdrop';
+      backdrop.innerHTML =
+        '<div class="modal modal-multi" role="dialog" aria-modal="true" aria-label="' + esc(t('multiBatchTitle')) + '">' +
+          '<div class="modal-head"><h3>' + esc(t('multiBatchTitle')) + '</h3><button class="modal-close" aria-label="' + esc(t('closeLabel')) + '">✕</button></div>' +
+          '<div class="modal-body">' +
+            '<div class="mb-grid">' +
+              '<section class="mb-card mb-pick">' +
+                '<div class="mb-card-head"><b>' + esc(t('multiBatchPickTitle')) + '</b><span class="mb-count" id="mbPickCount"></span></div>' +
+                '<div class="mb-filters">' +
+                  '<input type="search" id="mbSearch" placeholder="' + esc(t('multiBatchSearch')) + '" value="' + esc(MULTI_PICKER.search) + '">' +
+                  // 日期范围：两侧都可填/只填一侧/两边相同（只要那一天）
+                  '<span class="mb-daterange">' +
+                    '<input type="text" id="mbDateFrom" placeholder="' + esc(t('multiBatchDateFrom')) + '" maxlength="10" inputmode="numeric" value="' + esc(MULTI_PICKER.dateFrom) + '" aria-label="' + esc(t('multiBatchDateFrom')) + '">' +
+                    '<span class="mb-dash" aria-hidden="true">–</span>' +
+                    '<input type="text" id="mbDateTo" placeholder="' + esc(t('multiBatchDateTo')) + '" maxlength="10" inputmode="numeric" value="' + esc(MULTI_PICKER.dateTo) + '" aria-label="' + esc(t('multiBatchDateTo')) + '">' +
+                  '</span>' +
+                  '<select id="mbEnv"><option value="">' + esc(t('multiBatchEnvAll')) + '</option>' +
+                    multiPickEnvs().map(function (e) { return '<option value="' + esc(e) + '"' + (MULTI_PICKER.env === e ? ' selected' : '') + '>' + esc(e) + '</option>'; }).join('') +
+                  '</select>' +
+                  '<button type="button" class="side-multi mb-tagbtn' + (MULTI_PICKER.tags.length ? ' has-filter' : '') + '" id="mbTagBtn">' + esc(t('multiBatchTags')) + (MULTI_PICKER.tags.length ? ' · ' + MULTI_PICKER.tags.length : '') + ' ▾</button>' +
+                  // 跨环境开关：贴在筛选行右侧（原来在「选项」卡里的那项）
+                  '<label class="mb-check mb-crossenv" title="' + esc(t('multiBatchAllowCrossEnv')) + '"><input type="checkbox" data-mb-opt="allowCrossEnv"' + (MULTI_OPTIONS.allowCrossEnv ? ' checked' : '') + '> ' + esc(t('multiBatchAllowCrossEnv')) + '</label>' +
+                '</div>' +
+                '<div id="mbTagPanel"></div>' +
+                '<div class="mb-list" id="mbList"></div>' +
+              '</section>' +
+              '<section class="mb-card mb-sel">' +
+                '<div class="mb-card-head"><b>' + esc(t('multiBatchSelected')) + '（<span id="mbSelCount">0</span>）</b><button type="button" class="tool-btn mb-clear" id="mbClearSel">' + esc(t('multiBatchClear')) + '</button></div>' +
+                '<div class="mb-sel-list" id="mbSelList"></div>' +
+              '</section>' +
+            '</div>' +
+            '<section class="mb-card" id="mbSettingsBox"></section>' +
+            '<div id="mbTabs"></div>' +
+            '<div id="mbPanes"></div>' +
+            '<div class="exp-note mb-note" id="mbNote"></div>' +
+          '</div>' +
+        '</div>';
+      const close = function () { backdrop.remove(); MULTI_OPTS_AFTER = null; };
+      const runPrecheckAndThen = async function (kind) {
+        if (MULTI_BUSY) return;
+        setMultiNote('');
+        const r = await multiEnsurePrecheck(backdrop, kind);
+        if (!r || !r.ok) { setMultiNote(t('multiBatchNoteBlocked')); return; }
+        setMultiNote('');
+        close();
+        if (kind === 'stats') openMultiBatchStats(r);
+        else {
+          // 「开始导出」不再进「导出选项」步骤：选项已通过面板的「导出选项」提前设好 → 直接进预览（仍可点「上一步」回去改）
+          EXPORT_START_STEP = 2;
+          openMultiBatchExport(r);
+        }
+      };
+      const invalidate = function () { MULTI_PRECHECK.stats = null; MULTI_PRECHECK.export = null; };
+      backdrop.addEventListener('input', function (e) {
+        if (e.target.id === 'mbSearch') { MULTI_PICKER.search = e.target.value; multiRefresh(backdrop); return; }
+        if (e.target.id === 'mbDateFrom') { MULTI_PICKER.dateFrom = e.target.value; multiRefresh(backdrop); return; }
+        if (e.target.id === 'mbDateTo') { MULTI_PICKER.dateTo = e.target.value; multiRefresh(backdrop); return; }
+      });
+      backdrop.addEventListener('change', function (e) {
+        const el = e.target;
+        if (el.hasAttribute('data-mb-check')) {
+          multiChangeSelection(el.getAttribute('data-mb-check'), el.checked);
+          multiRefresh(backdrop);
+          return;
+        }
+        if (el.id === 'mbEnv') { MULTI_PICKER.env = el.value; multiRefresh(backdrop); return; }
+        if (el.getAttribute('data-mb-opt') === 'allowCrossEnv') { MULTI_OPTIONS.allowCrossEnv = !!el.checked; invalidate(); multiRefresh(backdrop); return; }
+        const dup = el.getAttribute('data-mb-dup');
+        if (dup) {
+          if (el.checked) MULTI_OPTIONS.dupStrategy = dup === 'oldest' ? 'oldest' : 'newest';
+          else if (MULTI_OPTIONS.dupStrategy === dup) MULTI_OPTIONS.dupStrategy = 'none';
+          invalidate(); multiRefresh(backdrop);
+          return;
+        }
+      });
+      backdrop.addEventListener('click', function (e) {
+        if (e.target === backdrop || e.target.closest('.modal-close')) { close(); return; }
+        const tgt = e.target;
+        // 选项卡切换（统计 / 导出）
+        const tab = tgt.closest('[data-mb-tab]');
+        if (tab) { MULTI_TAB = tab.getAttribute('data-mb-tab') === 'export' ? 'export' : 'stats'; setMultiNote(''); multiRefresh(backdrop); return; }
+        // 「统计选项」：与健康总览同一个设置窗口（多批次口径：无按字段统计、无 Item 明细列表）
+        if (tgt.closest('[data-mb-hosts]')) {
+          if (MULTI_BUSY) return;
+          MULTI_OPTS_AFTER = function () { invalidate(); multiRefresh(backdrop); };
+          openHealthOptions('multi');
+          return;
+        }
+        // 「导出选项」：把导出选项设置提前——直接打开导出向导的「导出选项」步骤
+        if (tgt.closest('[data-mb-expopts]')) {
+          if (MULTI_BUSY) return;
+          const r = MULTI_PRECHECK.export;
+          if (!r || !r.ok) return;
+          close();
+          EXPORT_START_STEP = 1;
+          openMultiBatchExport(r);
+          return;
+        }
+        const tagMode = tgt.closest('[data-mb-tagmode]');
+        if (tagMode) { MULTI_PICKER.tagMode = tagMode.getAttribute('data-mb-tagmode') === 'all' ? 'all' : 'any'; multiRefresh(backdrop); return; }
+        if (tgt.closest('[data-mb-tagclear]')) {
+          // 一键清除所有已选标签（模式也回到「或」）
+          MULTI_PICKER.tags = [];
+          MULTI_PICKER.tagMode = 'any';
+          multiRefresh(backdrop);
+          return;
+        }
+        const tagBtn = tgt.closest('[data-mb-tag]');
+        if (tagBtn) {
+          const tg = tagBtn.getAttribute('data-mb-tag');
+          const i = MULTI_PICKER.tags.indexOf(tg);
+          if (i === -1) MULTI_PICKER.tags.push(tg); else MULTI_PICKER.tags.splice(i, 1);
+          if (!MULTI_PICKER.tags.length) MULTI_PICKER.tagMode = 'any';
+          multiRefresh(backdrop);
+          return;
+        }
+        if (tgt.closest('#mbTagBtn')) { MULTI_PICKER.tagsOpen = !MULTI_PICKER.tagsOpen; multiRefresh(backdrop); return; }
+        const rm = tgt.closest('[data-mb-rm]');
+        if (rm) { multiChangeSelection(rm.getAttribute('data-mb-rm'), false); multiRefresh(backdrop); return; }
+        if (tgt.closest('#mbClearSel')) { MULTI_SELECTED = []; invalidate(); multiRefresh(backdrop); return; }
+        const pre = tgt.closest('[data-mb-precheck]');
+        if (pre) { if (!MULTI_BUSY) multiEnsurePrecheck(backdrop, pre.getAttribute('data-mb-precheck')); return; }
+        if (tgt.closest('[data-mb-stats]')) { runPrecheckAndThen('stats'); return; }
+        if (tgt.closest('[data-mb-export]')) { runPrecheckAndThen('export'); return; }
+        // 卡片整张可点（仅左侧候选列表；勾选框自己处理 change；右侧要移除请点 ✕）
+        const row = tgt.closest('.mb-card-item');
+        if (row && tgt.closest('#mbList') && !tgt.closest('input') && !tgt.closest('button')) {
+          const id = row.getAttribute('data-mb-id');
+          multiChangeSelection(id, MULTI_SELECTED.indexOf(id) === -1);
+          multiRefresh(backdrop);
+        }
+      });
+      document.body.appendChild(backdrop);
+      multiRefresh(backdrop);
+    }
+    // 多批次合并作用域（统计 / 导出共用同一份去重后的 item 集合与按批次的忽略配置）
+    function multiMergedScope(r) {
+      const dsIgnore = {};
+      const fieldNames = [];
+      MULTI_DS.forEach(function (ds, id) {
+        if (!ds || !ds.ok) return;
+        dsIgnore[id] = ds.ignoreConfig || {};
+        Object.keys((ds.registries && ds.registries.channels) || {}).forEach(function (cid) {
+          const ch = ds.registries.channels[cid];
+          ((ch && ch.fieldDefs) || []).forEach(function (d) {
+            const n = d && d.name ? String(d.name) : '';
+            if (n && fieldNames.indexOf(n) === -1) fieldNames.push(n);
+          });
+        });
+      });
+      const names = {};
+      multiCanonicalIds().forEach(function (id) { names[id] = multiBatchName(id); });
+      return {
+        multi: true,
+        items: r.merged.items,
+        skippedItems: r.merged.skippedItems,
+        ignoreConfig: { byBatch: dsIgnore, fallback: {} },
+        batchCount: multiCanonicalIds().length,
+        batchLabelOf: function (bid) { return names[bid] || String(bid || ''); },
+        fieldNames: fieldNames,
+        // 健康总览的统计缓存键：合并口径变了（批次集合 / 去重策略 / 维度）就不能用旧结果
+        sig: 'multi|' + multiCanonicalIds().join(',') + '|' + MULTI_OPTIONS.dupStrategy + '|' + multiStatsDimension(),
+      };
+    }
+    function openMultiBatchExport(r) {
+      EXPORT_SCOPE = multiMergedScope(r);
+      openExportWizard();
+    }
+    // 多批次统计：不另起一套统计界面 —— 直接复用「健康总览」（作用域换成合并去重后的 item 集合）。
+    // 维度读自「统计选项」（多批次口径下默认按 Item Id），且不渲染两个 Item 明细列表（需求 7）。
+    function openMultiBatchStats(r) {
+      multiEnterHealthScope(multiMergedScope(r));
+      openHealthOverview();
     }
 
     function openHelp() {
@@ -10011,6 +10871,7 @@ export function parseHash(raw) {
         if (toggle) { toggleBatchPanel(); return; }
         const refresh = e.target.closest('#batchRefreshDock');
         if (refresh) { reloadBatchesIndex(); return; }
+        if (e.target.closest('#multiDockBtn')) { openMultiBatchModal(); return; }
         const help = e.target.closest('#batchHelpBtn');
         if (help) { openBatchHelp(); return; }
         const favToggle = e.target.closest('#favToggle');
@@ -10077,6 +10938,7 @@ export function parseHash(raw) {
         if (close) { toggleBatchPanel(false); return; }
         const refresh = e.target.closest('#batchRefresh');
         if (refresh) { reloadBatchesIndex(); return; }
+        if (e.target.closest('#batchMultiBtn')) { openMultiBatchModal(); return; }
         const compatBtn = e.target.closest('#batchCompatFilter');
         if (compatBtn) {
           // 三态循环：≡ 全部批次 -> ✓ 仅看兼容 -> 🗑 全部批次(含已删除) -> ≡

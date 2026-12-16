@@ -35,12 +35,12 @@ test('默认值与配置读取：warnings 走 features 开关，prod 关、其�
   assert.equal(CONFIG_PROD.features.warnings, false, 'prod 默认关');
   assert.equal(SCHEMA.properties.features.properties.warnings.type, 'boolean', 'schema 应声明 warnings');
   const helpText = JSON.stringify(HELP);
-  assert.equal((helpText.match(/25 个功能开关|25 個功能開關|25 feature flags/g) || []).length, 3, '三语文案应为 25 个开关');
+  assert.equal((helpText.match(/27 个功能开关|27 個功能開關|27 feature flags/g) || []).length, 3, '三语文案应为 27 个开关');
   assert.equal((helpText.match(/warnings（警告統計|warnings（警告统计|warnings \(warning stats/g) || []).length, 3, '三语文案应列出 warnings');
-  assert.equal((helpText.match(/24 个功能开关|24 個功能開關|24 feature flags/g) || []).length, 0, '不应残留 24 个开关');
-  assert.match(DOCS_CONFIG, /## 6\. `features`（25 项，布尔）/, 'CONFIG.md 应更新为 25 项');
+  assert.equal((helpText.match(/25 个功能开关|25 個功能開關|25 feature flags/g) || []).length, 0, '不应残留 25 个开关');
+  assert.match(DOCS_CONFIG, /## 6\. `features`（27 项，布尔）/, 'CONFIG.md 应更新为 27 项');
   assert.match(DOCS_CONFIG, /`warnings`（\*\*警告相关整体开关\*\*/, 'CONFIG.md 应说明 warnings 开关');
-  assert.match(DOCS_CONFIG, /\| `features` \| 对象 \| 25 个功能开关 \|/, 'CONFIG.md 功能开关计数应为 25');
+  assert.match(DOCS_CONFIG, /\| `features` \| 对象 \| 27 个功能开关 \|/, 'CONFIG.md 功能开关计数应为 27');
 });
 
 test('门禁：页签 / 统计 / 筛选 / 圆点 / 健康总览 / 忽略配置都读 warningsEnabled()', () => {
