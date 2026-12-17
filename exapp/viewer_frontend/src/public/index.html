@@ -1491,6 +1491,39 @@
     }
     /* 健康总览窗口：比普通详情弹窗宽，容得下 5 张图表卡与 7 列表格 */
     .modal.modal-health { max-width: 1260px; max-height: 92vh; }
+    /* 窗口尺寸可拖动：右边缘抓手改宽、下边缘抓手改高（平时隐藏，hover 面板 / 拖拽中显形）。
+       拖宽 → .ho-wide：图表区由固定 3 列改成自适应列数，图表卡能同排完整显示；
+       拖高 → .ho-tall：图表区不再自己限高（.chart-bars 也不再限高），所有图表与条形一次摊开。
+       尺寸由 JS 写在 .modal 的 width / height 上（双击抓手复位 = 回到上面这条默认尺寸）。 */
+    .modal.modal-health { position: relative; }
+    .ho-winresize {
+      position: absolute; top: 0; right: -5px; bottom: 12px; width: 11px;
+      cursor: col-resize; border-radius: 0 12px 12px 0; touch-action: none;
+    }
+    .ho-winresize::after {
+      content: ''; position: absolute; top: 50%; right: 5px; transform: translateY(-50%);
+      width: 3px; height: 44px; border-radius: 2px; background: var(--ho-line);
+      opacity: 0; transition: opacity .15s, background .15s;
+    }
+    .modal.modal-health:hover .ho-winresize::after { opacity: 1; }
+    .ho-winresize:hover::after, body.ho-winresizing .ho-winresize::after { opacity: 1; background: var(--accent); }
+    body.ho-winresizing { cursor: col-resize; user-select: none; -webkit-user-select: none; }
+    .ho-winresize-h {
+      position: absolute; left: 0; right: 12px; bottom: -5px; height: 11px;
+      cursor: ns-resize; border-radius: 0 0 12px 12px; touch-action: none;
+    }
+    .ho-winresize-h::after {
+      content: ''; position: absolute; left: 50%; bottom: 5px; transform: translateX(-50%);
+      width: 44px; height: 3px; border-radius: 2px; background: var(--ho-line);
+      opacity: 0; transition: opacity .15s, background .15s;
+    }
+    .modal.modal-health:hover .ho-winresize-h::after { opacity: 1; }
+    .ho-winresize-h:hover::after, body.ho-winresizing-h .ho-winresize-h::after { opacity: 1; background: var(--accent); }
+    body.ho-winresizing-h { cursor: ns-resize; user-select: none; -webkit-user-select: none; }
+    .modal.modal-health.ho-wide .health-charts { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+    @media (max-width: 900px) { .modal.modal-health.ho-wide .health-charts { grid-template-columns: 1fr; } }
+    .modal.modal-health.ho-tall .health-charts { max-height: none; overflow-y: visible; }
+    .modal.modal-health.ho-tall .chart-bars { max-height: none; overflow-y: visible; }
     /* 头部/底部分隔线跟着同一套推导色，避免深色主题下突然出现一条硬灰线 */
     .modal-health .modal-head { border-bottom-color: var(--ho-line); }
     /* Item 详细列表的搜索行 */
@@ -2129,6 +2162,8 @@
     .health-charts .chart-ring-val { font-size: calc(var(--ho-ring, 124px) * 0.19); }
     /* 概览里的图表排得比侧栏统计图更紧凑：行距收紧一点，整行高度才不会虚高。 */
     .health-charts .chart-title { margin-bottom: 6px; }
+    /* 图表标题带 title（hover 说明这张图怎么数）：给个「可悬停」的提示光标 */
+    .health-charts .chart-title[title] { cursor: help; }
     /* 条目间距取中：3px 太挤、5px 偏松，回到 4px */
     .health-charts .chart-bar-row { margin: 4px 0; }
     .health-charts .chart-bar-label { margin-bottom: 4px; }

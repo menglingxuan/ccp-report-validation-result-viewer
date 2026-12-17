@@ -700,3 +700,27 @@ test('预览：左下角自定义导出目录（输入 + 目录选择 + 恢复�
   assert.match(HTML, /\.exp-kv > span \{[^}]*white-space: nowrap/, 'kv 左侧字段名固定单行');
   assert.match(HTML, /\.exp-kv > span \{[^}]*flex: 0 0 auto/, 'kv 左侧字段名不被挤压');
 });
+
+test('配置优先：配置关掉的格式 / 范围，本地偏好与默认值都选不中（单 / 多批次同源）', () => {
+  const exp = bodyOf('function exportDefaultState()');
+  assert.match(exp, /format: exportAllowedFormat\(cfg, prefs\.format === 'csv' \? 'csv' : cfg\.defaultFormat\)/,
+    '格式：偏好/默认值都要先过配置');
+  assert.match(exp, /range: exportAllowedRange\(cfg, \(EXPORT_SCOPE && cfg\.defaultRange === 'filtered'\) \? 'batch' : cfg\.defaultRange\)/,
+    '范围：多批次仅把 filtered 换成 batch，其余同源');
+  const factory = new Function([
+    bodyOf('function exportAllowedFormat(cfg, want)'),
+    bodyOf('function exportAllowedRange(cfg, want)'),
+    'return { f: exportAllowedFormat, r: exportAllowedRange };',
+  ].join('\n'));
+  const { f, r } = factory();
+  const cfg = {
+    formats: { csv: false, xlsx: true }, defaultFormat: 'csv',
+    ranges: { batch: false, include: true, exclude: false, filtered: false }, defaultRange: 'filtered',
+  };
+  assert.equal(f(cfg, 'csv'), 'xlsx', 'csv 被配置关掉 → 回退到可用的 xlsx');
+  assert.equal(f({ formats: {}, defaultFormat: 'xlsx' }, 'csv'), 'csv', '配置没关这项 → 用户偏好照旧生效');
+  assert.equal(f({ formats: { csv: false, xlsx: false }, defaultFormat: 'xlsx' }, 'csv'), 'xlsx', '全关时仍给默认格式（不崩）');
+  assert.equal(r(cfg, 'filtered'), 'include', '被关掉的范围回退到首个可用项');
+  assert.equal(r(cfg, 'batch'), 'include', '默认范围被关掉也一样回退');
+  assert.equal(r({ ranges: {}, defaultRange: 'batch' }, 'exclude'), 'exclude', '配置没关就按原样');
+});

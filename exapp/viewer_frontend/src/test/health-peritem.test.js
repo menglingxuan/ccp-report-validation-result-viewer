@@ -137,6 +137,69 @@ test('上下层之间可拖动调整高度（分隔条 + 高度保持）', () =>
   assert.match(HTML, /body\.ho-resizing \{ cursor: ns-resize;/, '拖动时全局光标');
 });
 
+test('窗口宽度可拖动（右边缘抓手 + 不缓存 + 拖宽后图表自适应列数）', () => {
+  assert.match(APP, /let HEALTH_WIN_W = 0;/, '应有窗口宽度状态（0 = 样式表默认宽度）');
+  assert.match(APP, /const HEALTH_WIN_MIN = 520;/, '最小宽度');
+  const open = bodyOf('async function openHealthOverview()');
+  assert.match(open, /class="ho-winresize" id="healthWinResize" role="separator" aria-orientation="vertical"/, '面板右边缘应有抓手');
+  assert.match(open, /t\('healthWinResize'\)/, '抓手带提示文案');
+  assert.match(open, /e\.target\.closest\('#healthWinResize'\)/, '应识别抓手');
+  assert.match(open, /const w = Math\.max\(HEALTH_WIN_MIN, Math\.min\(maxW, Math\.round\(startW \+ ev\.clientX - startX\)\)\);/, '宽度按拖动距离计算并夹紧');
+  assert.match(open, /HEALTH_WIN_W = w;/, '拖动结果写入状态');
+  assert.match(open, /modal\.style\.width = w \+ 'px';/, '面板宽度跟着拖动走');
+  assert.match(open, /modal\.style\.maxWidth = 'none';/, '拖宽后解除 1260px 上限');
+  assert.match(open, /modal\.classList\.toggle\('ho-wide', w > 1300\);/, '够宽时切到自适应列数');
+  assert.match(open, /document\.body\.classList\.remove\('ho-winresizing'\);/, '松手后恢复光标');
+  assert.match(open, /document\.body\.appendChild\(backdrop\);[\s\S]{0,80}applyHealthWinSize\(backdrop\);/, '开窗按当前状态应用尺寸');
+  assert.match(open, /else if \(e\.target\.closest\('#healthWinResize'\)\) HEALTH_WIN_W = 0;/, '双击右边缘抓手只复位宽度');
+  // 宽 / 高**不缓存**：不写 localStorage、也不读回；每次开窗都回默认尺寸
+  assert.equal(/healthWinW/.test(APP), false, '宽度不写进本地偏好');
+  assert.equal(/healthWinH/.test(APP), false, '高度不写进本地偏好');
+  assert.match(open, /HEALTH_SPLIT_H = 0;[\s\S]{0,160}HEALTH_WIN_W = 0;[\s\S]{0,80}HEALTH_WIN_H = 0;/, '每次开窗清除拖定的宽 / 高');
+  const winDrag = open.slice(open.indexOf("document.body.classList.remove('ho-winresizing');"), open.indexOf('const rzH ='));
+  assert.equal(/savePrefs\(\)/.test(winDrag), false, '拖动结束后不写偏好');
+  // 样式：抓手可拖 + 拖宽后图表列数自适应
+  assert.match(HTML, /\.ho-winresize \{[^}]*cursor: col-resize;/, '抓手显示左右拖动光标');
+  assert.match(HTML, /body\.ho-winresizing \{ cursor: col-resize;/, '拖动时全局光标');
+  assert.match(HTML, /\.modal\.modal-health\.ho-wide \.health-charts \{ grid-template-columns: repeat\(auto-fit, minmax\(190px, 1fr\)\); \}/, '拖宽后图表列数自适应');
+  // 文案三语齐全
+  const I18N = JSON.parse(read(path.join(PUBLIC_DIR, 'i18n.json')));
+  ['zh-CN', 'zh-HK', 'en'].forEach((l) => assert.ok(I18N[l].healthWinResize, l + ' 应有 healthWinResize'));
+});
+
+test('窗口高度可拖动（下边缘抓手 + 拖高后图表区解除限高 + 双击复位）', () => {
+  assert.match(APP, /let HEALTH_WIN_H = 0;/, '应有窗口高度状态（0 = 样式表默认高度）');
+  assert.match(APP, /const HEALTH_WIN_MIN_H = 320;/, '最小高度');
+  const open = bodyOf('async function openHealthOverview()');
+  assert.match(open, /class="ho-winresize-h" id="healthWinResizeH" role="separator" aria-orientation="horizontal"/, '面板下边缘应有抓手');
+  assert.match(open, /t\('healthWinResizeH'\)/, '抓手带提示文案');
+  assert.match(open, /e\.target\.closest\('#healthWinResizeH'\)/, '应识别下边缘抓手');
+  assert.match(open, /const h2 = Math\.max\(HEALTH_WIN_MIN_H, Math\.min\(maxH2, Math\.round\(startH \+ ev\.clientY - startY2\)\)\);/, '高度按拖动距离计算并夹紧');
+  assert.match(open, /HEALTH_WIN_H = h2;/, '拖动结果写入状态');
+  assert.match(open, /modal\.style\.height = h2 \+ 'px';/, '面板高度跟着拖动走');
+  assert.match(open, /modal\.classList\.add\('ho-tall'\);/, '拖高后给面板加 ho-tall');
+  assert.match(open, /document\.body\.classList\.remove\('ho-winresizing-h'\);/, '松手后恢复光标');
+  assert.match(open, /if \(e\.target\.closest\('#healthWinResizeH'\)\) HEALTH_WIN_H = 0;/, '双击下边缘抓手只复位高度');
+  // 高度也不缓存（点「松手后恢复光标」后的收尾不能写偏好）
+  const hDrag = open.slice(open.indexOf("document.body.classList.remove('ho-winresizing-h');"), open.indexOf('const sp ='));
+  assert.equal(/savePrefs\(\)/.test(hDrag), false, '拖动结束后不写偏好');
+  // 上限与宽度一套规则（遮罩可用尺寸 − 40）
+  assert.match(bodyOf('function healthWinMaxH(backdrop)'), /return Math\.max\(HEALTH_WIN_MIN_H, Math\.round\(base - 40\)\);/, '高度上限 = 遮罩可用高度 − 40');
+  const size = bodyOf('function applyHealthWinSize(backdrop)');
+  assert.match(size, /modal\.style\.height = h \+ 'px';/, '按状态应用高度');
+  assert.match(size, /modal\.style\.maxHeight = 'none';/, '拖高后解除 92vh 上限');
+  assert.match(size, /modal\.classList\.add\('ho-tall'\);/, '还原时加回 ho-tall');
+  // 样式：下边缘可拖 + 拖高后图表区 / 卡内条形不再限高 + 两个抓手不重叠
+  assert.match(HTML, /\.ho-winresize-h \{[^}]*cursor: ns-resize;/, '下边缘抓手显示上下拖动光标');
+  assert.match(HTML, /body\.ho-winresizing-h \{ cursor: ns-resize;/, '拖动时全局光标');
+  assert.match(HTML, /\.modal\.modal-health\.ho-tall \.health-charts \{ max-height: none; overflow-y: visible; \}/, '拖高后图表区不再自己限高');
+  assert.match(HTML, /\.modal\.modal-health\.ho-tall \.chart-bars \{ max-height: none; overflow-y: visible; \}/, '拖高后卡内条形列表也摊开');
+  assert.match(HTML, /\.ho-winresize \{[^}]*bottom: 12px;/, '右边缘抓手避开右下角');
+  assert.match(HTML, /\.ho-winresize-h \{[^}]*right: 12px;/, '下边缘抓手避开右下角');
+  const I18N = JSON.parse(read(path.join(PUBLIC_DIR, 'i18n.json')));
+  ['zh-CN', 'zh-HK', 'en'].forEach((l) => assert.ok(I18N[l].healthWinResizeH, l + ' 应有 healthWinResizeH'));
+});
+
 test('交互：详情按钮关总览并切到该 item', () => {
   const open = bodyOf('async function openHealthOverview()');
   assert.match(open, /const openItem = e\.target\.closest\('\[data-health-open\]'\);/, '应识别详情按钮');

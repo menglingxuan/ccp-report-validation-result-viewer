@@ -1,5 +1,5 @@
 // 多批次（合并统计 / 合并导出）UI 与接线回归测试：
-//   - 入口：批次面板工具行（与重新扫描同一行）+ dock 栏收藏夹按钮下方；叠放图层图标 + 主题色强调
+//   - 入口：批次面板工具行（与重新扫描同一行）+ dock 栏收藏夹按钮下方；统计/导出分半图标 + 主题色强调
 //   - 选择器：只列版本兼容且未删除的批次；搜索 / 日期范围 / 环境 / 标签（或 · 与，可一键清除）
 //   - 设置：允许跨环境（默认关）/ 重复策略（两个互斥、默认都不勾）；统计维度改读「统计选项」
 //   - 选项卡：一个面板两个选项卡（统计 / 导出），每个选项卡 = 预检按钮 + 开始按钮
@@ -39,7 +39,7 @@ function bodyIn(src, sig) {
 }
 const bodyOf = (sig) => bodyIn(APP, sig);
 
-test('入口：批次面板「重新扫描」同一行 + dock 栏收藏夹按钮下方；叠放图层图标 + 主题色强调', () => {
+test('入口：批次面板「重新扇描」同一行 + dock 栏收藏夹按钮下方；统计/导出分半图标 + 主题色强调', () => {
   const panel = bodyOf('function renderBatchPanel()');
   assert.match(panel, /id="batchRefresh"/, '批次面板工具栏应有重新扫描按钮');
   assert.match(panel, /id="batchMultiBtn"/, '多批次入口应在批次面板工具栏同一行');
@@ -47,9 +47,12 @@ test('入口：批次面板「重新扫描」同一行 + dock 栏收藏夹按钮
   const dock = bodyOf('function renderBatchDock()');
   assert.match(dock, /id="favToggle"[\s\S]{0,400}id="multiDockBtn"/, 'dock 里多批次入口在收藏夹 ★ 按钮之后（下方）');
   assert.match(dock, /multiFeatureOn\('all'\) \? '<button class="bd-btn is-multi" id="multiDockBtn"/, 'dock 入口受开关控制（带 is-multi 主题色强调）');
-  // 图标：内联 SVG「三层叠放卡片」（不再用像复制按钮的 ⧉）
+  // 图标：内联 SVG，**左右分半**：左半三根柱 = 统计，右半向下箭头 + 落地线 = 导出
   assert.match(APP, /const MULTI_ICON_SVG = '<svg class="mb-ico" viewBox="0 0 24 24"/, '入口图标是内联 SVG');
-  assert.match(APP, /MULTI_ICON_SVG = '<svg[\s\S]{0,400}<path d="M3 16\.6 12 21\.1l9-4\.5"/, '三层叠放（顶层实心 + 两层描边）');
+  assert.match(APP, /MULTI_ICON_SVG = '<svg[\s\S]{0,400}M4 19v-4\.4M6\.6 19v-7\.6M9\.2 19v-10\.8/, '左半三根柱 = 统计');
+  assert.match(APP, /MULTI_ICON_SVG = '<svg[\s\S]{0,900}M18 4\.4v8\.8/, '右半箭头 = 导出');
+  assert.match(APP, /MULTI_ICON_SVG = '<svg[\s\S]{0,900}M14\.2 19h7\.6/, '箭头下的落地线（导出至文件）');
+  assert.match(APP, /MULTI_ICON_SVG = '<svg[\s\S]{0,400}M12 4\.2v15\.4/, '中间分隔线（左右分半）');
   assert.match(dock, /id="multiDockBtn"[\s\S]{0,300}\+ MULTI_ICON_SVG \+/, 'dock 入口用新图标');
   assert.match(panel, /id="batchMultiBtn"[\s\S]{0,300}\+ MULTI_ICON_SVG \+/, '批次面板入口用新图标');
   assert.equal(/id="(?:multiDockBtn|batchMultiBtn)"[^>]*>⧉/.test(APP), false, '入口不再是 ⧉（看起来像复制按钮）');
@@ -398,8 +401,10 @@ test('导出：多批次作用域（批次列 / sheet 前缀 / baseName / 无筛
   assert.match(HTML, /\.exp-fields-all \{[^}]*border: 1px dashed var\(--border\)/, '说明条样式');
   // 关闭向导时清理作用域（避免单批次导出被上一次多批次污染）
   assert.match(APP, /backdrop\.remove\(\);\s*\n\s*EXPORT_SCOPE = null;/, '完成 / 关闭时清空 EXPORT_SCOPE');
-  assert.match(APP, /if \(!st\.busy\) \{ backdrop\.remove\(\); EXPORT_SCOPE = null; \}/, '点 ✕ / 遮罩关闭也清空');
-  assert.match(APP, /if \(tgt\.hasAttribute\('data-exp-cancel'\)\) \{ backdrop\.remove\(\); EXPORT_SCOPE = null; return; \}/, '取消按钮也清空');
+  assert.match(APP, /const closeExp = function \(\) \{\s*\n\s*if \(st\.busy\) return;\s*\n\s*backdrop\.remove\(\);\s*\n\s*EXPORT_SCOPE = null;/, '关窗入口（✕ / 取消 / ESC 共用）统一清空');
+  assert.match(APP, /if \(e\.target\.closest\('\.modal-close'\)\) \{ closeExp\(\); return; \}/, '✕ 关闭也清空');
+  assert.equal(/e\.target === backdrop/.test(bodyOf('function openExportWizard()')), false, '导出面板不允许点遮罩背景关闭');
+  assert.match(APP, /if \(tgt\.hasAttribute\('data-exp-cancel'\)\) \{ closeExp\(\); return; \}/, '取消按钮也清空');
   // 单批次列清单原样：14 / 10 列（不因为多批次把「批次」塞进去）
   const itemBlock = bodyOf('const EXPORT_ITEM_FIELDS = [');
   assert.equal((itemBlock.match(/\['[A-Za-z]+', 'exportCol[A-Za-z]+'\]/g) || []).length, 14, '单批次 item 列仍 14 列');

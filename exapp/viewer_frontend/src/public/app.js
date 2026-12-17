@@ -767,6 +767,7 @@
         if (p.lang && LANGS.some(function (l) { return l[0] === p.lang; })) LANG = p.lang;
         if (p.theme && THEMES.some(function (t) { return t[0] === p.theme; })) THEME = p.theme;
         if (typeof p.sidebarWidth === 'number') SIDEBAR_WIDTH = p.sidebarWidth;
+        // 统计结果面板的窗口宽 / 高**不落盘、不读回**（每次打开都是默认尺寸）
         if (p.batchDockSide === 'left' || p.batchDockSide === 'right') BATCH_STATE.side = p.batchDockSide;
         if (typeof p.dockY === 'number') BATCH_STATE.dockY = p.dockY;
         if (typeof p.listH === 'number') BATCH_STATE.listH = p.listH;
@@ -1267,12 +1268,15 @@
       });
     }
 
-    // 多批次（合并统计 / 合并导出）入口图标：三层叠放的卡片（一眼看出是「多个批次叠在一起」），
-    // 不再是像复制按钮的 ⧉；内联 SVG 用 currentColor 跟随按钮配色（入口按钮带主题色强调）。
-    const MULTI_ICON_SVG = '<svg class="mb-ico" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" focusable="false">' +
-      '<path d="M12 2.6 3 7.1l9 4.5 9-4.5-9-4.5Z" fill="currentColor"/>' +
-      '<path d="M3 12.1 12 16.6l9-4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>' +
-      '<path d="M3 16.6 12 21.1l9-4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>' +
+    // 多批次（统计 / 导出）入口图标：**左右分半**——左半三根柱 = 统计，右半向下箭头 + 落地线 = 导出，
+    // 中间一条淡分隔线；一眼看出这个入口同时管「统计」和「导出」（原来的三层叠放像复制按钮，含义太泛）。
+    // 内联 SVG 用 currentColor 跟随按钮配色（入口按钮带主题色强调）。
+    const MULTI_ICON_SVG = '<svg class="mb-ico" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false">' +
+      '<path d="M12 4.2v15.4" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" opacity=".4"/>' +
+      '<path d="M4 19v-4.4M6.6 19v-7.6M9.2 19v-10.8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>' +
+      '<path d="M18 4.4v8.8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>' +
+      '<path d="M15.4 10.7l2.6 2.8 2.6-2.8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>' +
+      '<path d="M14.2 19h7.6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>' +
       '</svg>';
     function renderBatchDock() {
       const dock = document.getElementById('batchDock');
@@ -7099,6 +7103,37 @@ export function parseHash(raw) {
       return { total: total, passed: passed, failed: failed, pct: ratePct(passed, total), unit: 'items' };
     }
 
+    // 当前统计维度的名称（标题后缀 / 图表提示共用）：与「统计选项」里的三个单选项文案一致
+    function healthStatModeLabel(mode) {
+      if (mode === 'platforms') return t('healthModePlatforms');
+      if (mode === 'items') return t('healthModeItems');
+      return t('healthModeFields');
+    }
+    // 窗口标题：健康总览（跨全部 item）·（单批次 = 当前批次 / 多批次 = 多批次统计）· 当前统计维度
+    function healthWinTitle() {
+      const dim = healthStatModeLabel(HEALTH_OPTS.mode);
+      return MULTI_SCOPE
+        ? t('healthTitle') + ' · ' + t('multiBatchStatsTitle') + ' · ' + dim
+        : t('healthTitle') + ' · ' + t('healthTitleCurrentBatch') + ' · ' + dim;
+    }
+    // 在「统计选项」里换了统计维度后：标题后缀要跟着换（不重开窗口）
+    function refreshHealthWinTitle() {
+      const h = document.getElementById('healthWinTitle');
+      if (h) h.textContent = healthWinTitle();
+    }
+    // 图表标题的 hover 说明：一句话讲清这张图怎么数，并补上当前统计方式
+    function healthChartTip(key) {
+      const map = {
+        overall: t('chartOverallTip'),
+        channel: t('chartChannelRateTip'),
+        failDist: t('chartFailDistTip'),
+        productCat: t('chartProductCatRateTip'),
+        product: t('chartProductRateTip'),
+        platform: t('chartPlatformRateTip'),
+      };
+      const txt = map[key];
+      return txt ? txt + ' ' + t('healthChartTipMode').replace('{mode}', healthStatModeLabel(HEALTH_OPTS.mode)) : '';
+    }
     function healthChartsHTML(h, channel) {
       const mode = HEALTH_OPTS.mode;
       const totals = healthTotals(h);
@@ -7114,25 +7149,24 @@ export function parseHash(raw) {
       // 每条目≈一条条形（约 34px），据此算环图直径，并限制在 72–124px（字号 / 环宽跟着缩，用 CSS 变量）。
       const ringSize = Math.max(72, Math.min(124, chList.length * 34));
       const ring = '<div class="chart-ring" style="--ho-ring:' + ringSize + 'px;background:conic-gradient(var(--pass) ' + totals.pct + '%, var(--bar-bg) ' + totals.pct + '% 100%)"><div class="chart-ring-val">' + healthRateText(totals.passed, totals.failed, totals.total) + '</div></div>';
-      // 环图右侧的三行说明：按当前口径换标签（字段总数 / Item 总数 / 平台 Item 数）
-      const metaLabel = totals.unit === 'platforms' ? t('healthPlatformItems') : (totals.unit === 'items' ? t('healthItems') : t('fieldsTotal'));
-      const ringMeta = '<div class="chart-ring-meta">' + esc(metaLabel) + ' <b>' + totals.total + '</b><br>' + t('passed') + ' <b>' + totals.passed + '</b><br>' + t('failed') + ' <b>' + totals.failed + '</b></div>';
+      // 环图右侧的三行说明：第一行统一叫「总数」（口径不同，但都是「总数 / 通过 / 失败」三行）
+      const ringMeta = '<div class="chart-ring-meta">' + esc(t('healthRingTotal')) + ' <b>' + totals.total + '</b><br>' + t('passed') + ' <b>' + totals.passed + '</b><br>' + t('failed') + ' <b>' + totals.failed + '</b></div>';
       const failBars = chList.map(function (c) {
         return healthChartRow(c.name, String(c.failed), ratePct(c.failed, c.total), 'fail');
       }).join('');
       const failBlock = failBars ? '<div class="chart-bars">' + failBars + '</div>' : '<div class="empty">无失败</div>';
-      const card = function (key, title, body) {
+      const card = function (key, title, body, tip) {
         if (!healthChartOn(key)) return '';
-        return '<div class="chart-card"><div class="chart-title">' + esc(title) + '</div>' + (body || '<div class="empty">无记录</div>') + '</div>';
+        return '<div class="chart-card"><div class="chart-title"' + (tip ? ' title="' + esc(tip) + '"' : '') + '>' + esc(title) + '</div>' + (body || '<div class="empty">无记录</div>') + '</div>';
       };
       // 顺序：整体 → 渠道通过率 → 失败分布（同维度相邻）→ 产品分类 → 产品 → 平台。
-      // 每张都可以在「统计选项」里单独关掉。
-      return card('overall', t('chartOverall'), '<div class="chart-ring-row">' + ring + ringMeta + '</div>') +
-        card('channel', t('chartChannelRate'), healthGroupBars(chList)) +
-        card('failDist', t('chartFailDist'), failBlock) +
-        card('productCat', t('chartProductCatRate'), healthGroupBars(catList)) +
-        card('product', t('chartProductRate'), healthGroupBars(prodList)) +
-        card('platform', t('chartPlatformRate'), healthGroupBars(platList));
+      // 每张都可以在「统计选项」里单独关掉；标题带 hover 说明（这张图怎么数）。
+      return card('overall', t('chartOverall'), '<div class="chart-ring-row">' + ring + ringMeta + '</div>', healthChartTip('overall')) +
+        card('channel', t('chartChannelRate'), healthGroupBars(chList), healthChartTip('channel')) +
+        card('failDist', t('chartFailDist'), failBlock, healthChartTip('failDist')) +
+        card('productCat', t('chartProductCatRate'), healthGroupBars(catList), healthChartTip('productCat')) +
+        card('product', t('chartProductRate'), healthGroupBars(prodList), healthChartTip('product')) +
+        card('platform', t('chartPlatformRate'), healthGroupBars(platList), healthChartTip('platform'));
     }
     // 「Item 详细列表」的搜索词（只匹配 item id / 平台 Trade ID；纯前端过滤，不触发重算）。
     let HEALTH_ITEM_SEARCH = '';
@@ -7199,6 +7233,15 @@ export function parseHash(raw) {
     }
     // 上下两层之间的拖动分隔：0 = 自动高度（上层按内容），>0 = 用户拖定的上层高度（px）。
     let HEALTH_SPLIT_H = 0;
+    // 窗口宽度（右边缘可拖动）：0 = 跟着样式表的默认宽度（1260px 上限），>0 = 用户拖定的宽度（px）。
+    // 拖宽后图表区改为自适应列数（.ho-wide），让 5 张图表卡能同排完整显示。
+    // **不缓存**：不写 localStorage（也不读回），每次打开统计结果面板都回默认尺寸。
+    let HEALTH_WIN_W = 0;
+    const HEALTH_WIN_MIN = 520;
+    // 窗口高度（下边缘可拖动）：0 = 样式表默认（92vh 上限），>0 = 用户拖定的高度（px）。
+    // 拖高后图表区不再自己限高（.ho-tall），6 张图表卡与卡内条形列表一次摊开。同样不缓存。
+    let HEALTH_WIN_H = 0;
+    const HEALTH_WIN_MIN_H = 320;
 
     /* ---------- 统计选项：统计方式 + 结果布局（持久化到 localStorage） ---------- */
     // 统计方式：
@@ -7259,6 +7302,16 @@ export function parseHash(raw) {
     function normalizeHealthOpts(raw, base) {
       const o = base || healthOptsDefault();
       if (!raw || typeof raw !== 'object') return o;
+      // base（= 配置口径）的原值快照：show=false 的项合并完要锁回这里
+      const lock = {
+        mode: o.mode, cards: o.cards, dist: o.dist, items: o.items, itemsPlatform: o.itemsPlatform,
+        charts: Object.assign({}, o.charts), filters: Object.assign({}, o.filters),
+        show: {
+          mode: o.show.mode, cards: o.show.cards, dist: o.show.dist,
+          items: o.show.items, itemsPlatform: o.show.itemsPlatform,
+          charts: Object.assign({}, o.show.charts), filters: Object.assign({}, o.show.filters),
+        },
+      };
       if (raw.mode === 'fields' || raw.mode === 'items' || raw.mode === 'platforms') o.mode = raw.mode;
       ['cards', 'dist', 'items', 'itemsPlatform'].forEach(function (k) { if (typeof raw[k] === 'boolean') o[k] = raw[k]; });
       // 兼容旧键名 items2（改名前的 localStorage / 配置）：新键缺省时才回退，不覆盖新值。
@@ -7281,6 +7334,15 @@ export function parseHash(raw) {
           HEALTH_FILTER_KEYS.forEach(function (k) { if (typeof sh.filters[k] === 'boolean') o.show.filters[k] = sh.filters[k]; });
         }
       }
+      // 配置里被隐藏（show=false）的项 = 部署时锁死的：用户既看不到，本地偏好也改不动，
+      // 值一律锁回配置值。这样「在 dev 点过应用」的浏览器切到 prod 也不会把 prod
+      // 收起来的摘要卡 / 分布再翻出来（多批次统计走的是同一份 HEALTH_OPTS）。
+      if (lock.show.mode === false) o.mode = lock.mode;
+      ['cards', 'dist', 'items', 'itemsPlatform'].forEach(function (k) {
+        if (lock.show[k] === false) o[k] = lock[k];
+      });
+      HEALTH_CHARTS.forEach(function (k) { if (lock.show.charts[k] === false) o.charts[k] = lock.charts[k]; });
+      HEALTH_FILTER_KEYS.forEach(function (k) { if (lock.show.filters[k] === false) o.filters[k] = lock.filters[k]; });
       return o;
     }
     function loadHealthOpts() {
@@ -7288,14 +7350,23 @@ export function parseHash(raw) {
       const base = healthOptsConfigDefault();
       let raw = null;
       try { raw = JSON.parse(localStorage.getItem(storageKey(HEALTH_OPT_KEY)) || 'null'); } catch (e) { raw = null; }
+      // show（哪些项对用户可见 / 管理员锁定）永远是配置决定的：旧版本把 show 也存进了偏好，
+      // 读的时候一律丢掉——否则在 dev 点过一次「应用」后切到 prod，会把 prod 的显隐设置覆盖掉。
+      if (raw && typeof raw === 'object' && raw.show !== undefined) { raw = Object.assign({}, raw); delete raw.show; }
       return normalizeHealthOpts(raw, base);
     }
     // 「配置里的默认选项」= 内置默认值叠加 config.json 的 healthOptions（恢复默认也用它）。
     function healthOptsConfigDefault() { return normalizeHealthOpts(HEALTH_CFG_OPTS, healthOptsDefault()); }
     let HEALTH_OPTS = loadHealthOpts();
+    // 写进 localStorage 的只是「用户自己能改的选项」：show 来自配置，不落盘
+    function healthOptsPrefValue(o) {
+      const v = Object.assign({}, o || HEALTH_OPTS);
+      delete v.show;
+      return v;
+    }
     function saveHealthOpts() {
       try {
-        localStorage.setItem(storageKey(HEALTH_OPT_KEY), JSON.stringify(HEALTH_OPTS));
+        localStorage.setItem(storageKey(HEALTH_OPT_KEY), JSON.stringify(healthOptsPrefValue(HEALTH_OPTS)));
         // 多批次作用域里落盘的是「有效选项」（明细列表被强制关掉）：改存单批次口径，
         // 否则单批次健康总览下次打开会发现自己的明细列表被莫名关上了。
         if (HEALTH_OPTS_MULTI && HEALTH_OPTS_SOLO) {
@@ -7303,7 +7374,7 @@ export function parseHash(raw) {
             mode: multiSoloMode(HEALTH_OPTS_SOLO.mode, HEALTH_OPTS.mode),
             cards: HEALTH_OPTS.cards, charts: HEALTH_OPTS.charts, dist: HEALTH_OPTS.dist, filters: HEALTH_OPTS.filters,
           });
-          localStorage.setItem(storageKey(HEALTH_OPT_KEY), JSON.stringify(solo));
+          localStorage.setItem(storageKey(HEALTH_OPT_KEY), JSON.stringify(healthOptsPrefValue(solo)));
         }
       } catch (e) {}
     }
@@ -7507,6 +7578,8 @@ export function parseHash(raw) {
           '</div>' +
         '</div>';
       const close = function () { backdrop.remove(); MULTI_OPTS_FORM = false; };
+      // ESC 也关得了统计选项（顶层弹窗自己收尾，见全局 keydown 里的 __escClose）
+      backdrop.__escClose = close;
       // 少于两项布局时：应用按钮置灰 + 就地提示（改一次勾选就刷新，不用等提交）。
       // 下限随「可见项」收缩：管理员把可选项缩到 1 个时，用户仍能应用。
       const syncApplyState = function () {
@@ -7542,6 +7615,7 @@ export function parseHash(raw) {
           close();
           // 启用项变了：筛选行要重建（增/删下拉），再按新筛选重新统计。
           refreshHealthFiltersBar();
+          refreshHealthWinTitle(); // 统计维度可能变了：标题后缀跟着换
           // 选项决定「算哪些统计项」（healthComputePlan）与「用哪些筛选」，所以一律重新统计：
           // 关掉又打开图表时，旧缓存里没有那部分数据，不能只重绘。
           // 从多批次面板打开（健康总览并未打开）时不能跑健康统计，只刷新多批次面板。
@@ -8190,6 +8264,45 @@ export function parseHash(raw) {
       HEALTH_CACHE = { key: healthCacheKey(HEALTH_DATE, HEALTH_CHANNEL), result: h };
       paintHealthBody(h);
     }
+    // 窗口尺寸拖动：右边缘改宽（.ho-wide → 图表区改自适应列数）、下边缘改高（.ho-tall → 图表区不再自己限高）。
+    // 两个抓手都双击复位（HEALTH_WIN_W / HEALTH_WIN_H = 0 → 样式表默认 1260px × 92vh）。
+    // 上限 = 遮罩层的可用尺寸（clientWidth / clientHeight 不含页面滚动条，再去掉 .modal-backdrop 的 20px 内边距）
+    function healthWinMax(backdrop) {
+      const bd = backdrop || document.querySelector('.modal-backdrop');
+      const base = bd && bd.clientWidth ? bd.clientWidth : window.innerWidth;
+      return Math.max(HEALTH_WIN_MIN, Math.round(base - 40));
+    }
+    function healthWinMaxH(backdrop) {
+      const bd = backdrop || document.querySelector('.modal-backdrop');
+      const base = bd && bd.clientHeight ? bd.clientHeight : window.innerHeight;
+      return Math.max(HEALTH_WIN_MIN_H, Math.round(base - 40));
+    }
+    function applyHealthWinSize(backdrop) {
+      const modal = backdrop ? backdrop.querySelector('.modal.modal-health') : null;
+      if (!modal) return;
+      if (HEALTH_WIN_W) {
+        const w = Math.max(HEALTH_WIN_MIN, Math.min(healthWinMax(backdrop), Math.round(HEALTH_WIN_W)));
+        HEALTH_WIN_W = w;
+        modal.style.width = w + 'px';
+        modal.style.maxWidth = 'none';
+        modal.classList.toggle('ho-wide', w > 1300);
+      } else {
+        modal.style.width = '';
+        modal.style.maxWidth = '';
+        modal.classList.remove('ho-wide');
+      }
+      if (HEALTH_WIN_H) {
+        const h = Math.max(HEALTH_WIN_MIN_H, Math.min(healthWinMaxH(backdrop), Math.round(HEALTH_WIN_H)));
+        HEALTH_WIN_H = h;
+        modal.style.height = h + 'px';
+        modal.style.maxHeight = 'none';
+        modal.classList.add('ho-tall');
+      } else {
+        modal.style.height = '';
+        modal.style.maxHeight = '';
+        modal.classList.remove('ho-tall');
+      }
+    }
     async function openHealthOverview() {
       // 不在这里先 await ensureAllLoaded()：多文件模式可能有几百个 item 文件，先把窗口打开、
       // 用进度条告诉用户「正在加载 / 正在统计」，比长时间无任何反馈好得多（renderHealthBody 会加载）。
@@ -8202,8 +8315,16 @@ export function parseHash(raw) {
       HEALTH_CONFLICTS = [];
       const backdrop = document.createElement('div');
       backdrop.className = 'modal-backdrop';
+      // 关窗只有两条路：右上角 ✕ 或 ESC（点遮罩背景不关）；统计进行中两条都不生效
+      const closeHo = function () {
+        if (backdrop.hasAttribute('data-ho-busy')) return;
+        closePopover(); // 多选浮层挂在 body 上，不跟着弹窗一起消失
+        multiExitHealthScope(); // 多批次统计：关窗就退出多批次作用域（单批次本来就不动）
+        backdrop.remove();
+      };
+      backdrop.__escClose = closeHo;
       backdrop.innerHTML =
-        '<div class="modal modal-health"><div class="modal-head"><h3>' + t('healthTitle') + (MULTI_SCOPE ? ' · ' + t('multiBatchStatsTitle') : '') + '</h3><button class="modal-close" aria-label="' + t('closeLabel') + '">✕</button></div><div class="modal-body">' +
+        '<div class="modal modal-health"><div class="modal-head"><h3 id="healthWinTitle">' + esc(healthWinTitle()) + '</h3><button class="modal-close" aria-label="' + t('closeLabel') + '">✕</button></div><div class="modal-body">' +
         '<div class="health-datebar">' +
         // 过滤器用一层可刷新的容器包住：在「统计选项」里换了启用项后只需重建这一块
         // （display:contents 让它不介入 flex 排版，按钮的 margin-left:auto 照旧生效）
@@ -8228,14 +8349,16 @@ export function parseHash(raw) {
           '</div>' +
         '</div>' +
         '<div id="healthBody"></div>' +
-        '</div></div>';
+        '</div>' +
+        // 右边缘 / 下边缘的尺寸抓手（双击复位）：拖宽把图表铺成一排，拖高把它们完整摊开
+        '<div class="ho-winresize" id="healthWinResize" role="separator" aria-orientation="vertical" title="' + esc(t('healthWinResize')) + '"></div>' +
+        '<div class="ho-winresize-h" id="healthWinResizeH" role="separator" aria-orientation="horizontal" title="' + esc(t('healthWinResizeH')) + '"></div>' +
+        '</div>';
       backdrop.addEventListener('click', function (e) {
-        // 统计进行中：✕ 与遮罩外的背景点击都不关窗（关了就看不到结果 / 失败原因）
-        if (e.target === backdrop || e.target.closest('.modal-close')) {
+        // 统计结果面板只允许显式关闭：右上角 ✕ 或 ESC（点遮罩外的背景不关，避免误点丢结果）
+        if (e.target.closest('.modal-close')) {
           if (backdrop.hasAttribute('data-ho-busy')) return;
-          closePopover(); // 多选浮层挂在 body 上，不跟着弹窗一起消失
-          multiExitHealthScope(); // 多批次统计：关窗就退出多批次作用域（单批次本来就不动）
-          backdrop.remove(); return;
+          closeHo(); return;
         }
         // 多选筛选（报告渠道 / 来源渠道 / 平台 / 产品类 / 产品）→ 复选浮层
         const hm = e.target.closest('[data-hmulti]');
@@ -8305,8 +8428,60 @@ export function parseHash(raw) {
         }
         if (e.target.id === 'healthDate') { renderHealthBody(e.target.value, HEALTH_CHANNEL); return; }
       });
-      // 上下两层之间的分隔条：拖动改上层高度（重绘后由 paintHealthBody 用 HEALTH_SPLIT_H 还原）。
+      // 上下两层之间的分隔条：拖动改上层高度（重绘后由 paintHealthBody 用 HEALTH_SPLIT_H 还原）；
+      // 右 / 下边缘的抓手：拖动改整个窗口尺寸（记住尺寸，拖宽改列数、拖高解除图表区限高）。
       backdrop.addEventListener('mousedown', function (e) {
+        const rz = e.target.closest('#healthWinResize');
+        if (rz) {
+          const modal = backdrop.querySelector('.modal.modal-health');
+          if (!modal) return;
+          e.preventDefault();
+          const startX = e.clientX;
+          const startW = modal.getBoundingClientRect().width;
+          // 上限给遮罩层留 40px（同 .modal-backdrop 的 padding 20px×2），避免把手柄拖出屏幕
+          const maxW = healthWinMax(backdrop);
+          document.body.classList.add('ho-winresizing');
+          function onMoveW(ev) {
+            const w = Math.max(HEALTH_WIN_MIN, Math.min(maxW, Math.round(startW + ev.clientX - startX)));
+            HEALTH_WIN_W = w;
+            modal.style.width = w + 'px';
+            modal.style.maxWidth = 'none';
+            modal.classList.toggle('ho-wide', w > 1300);
+          }
+          function onUpW() {
+            document.removeEventListener('mousemove', onMoveW);
+            document.removeEventListener('mouseup', onUpW);
+            document.body.classList.remove('ho-winresizing');
+          }
+          document.addEventListener('mousemove', onMoveW);
+          document.addEventListener('mouseup', onUpW);
+          return;
+        }
+        const rzH = e.target.closest('#healthWinResizeH');
+        if (rzH) {
+          const modal = backdrop.querySelector('.modal.modal-health');
+          if (!modal) return;
+          e.preventDefault();
+          const startY2 = e.clientY;
+          const startH = modal.getBoundingClientRect().height;
+          const maxH2 = healthWinMaxH(backdrop);
+          document.body.classList.add('ho-winresizing-h');
+          function onMoveH(ev) {
+            const h2 = Math.max(HEALTH_WIN_MIN_H, Math.min(maxH2, Math.round(startH + ev.clientY - startY2)));
+            HEALTH_WIN_H = h2;
+            modal.style.height = h2 + 'px';
+            modal.style.maxHeight = 'none';
+            modal.classList.add('ho-tall');
+          }
+          function onUpH() {
+            document.removeEventListener('mousemove', onMoveH);
+            document.removeEventListener('mouseup', onUpH);
+            document.body.classList.remove('ho-winresizing-h');
+          }
+          document.addEventListener('mousemove', onMoveH);
+          document.addEventListener('mouseup', onUpH);
+          return;
+        }
         const sp = e.target.closest('#healthSplitter');
         if (!sp) return;
         const tier1 = backdrop.querySelector('.ho-tier1');
@@ -8332,6 +8507,13 @@ export function parseHash(raw) {
         document.addEventListener('mousemove', onMove);
         document.addEventListener('mouseup', onUp);
       });
+      // 双击尺寸抓手：回到默认尺寸（右边缘复位宽度 / 下边缘复位高度，与导出向导字段列表的「双击复位」同一手势）
+      backdrop.addEventListener('dblclick', function (e) {
+        if (e.target.closest('#healthWinResizeH')) HEALTH_WIN_H = 0;
+        else if (e.target.closest('#healthWinResize')) HEALTH_WIN_W = 0;
+        else return;
+        applyHealthWinSize(backdrop);
+      });
       // 「Item 详细列表」/「Item 详细列表 2」搜索：只过滤列表，不触发重算。
       backdrop.addEventListener('input', function (e) {
         // 统计进行中：搜索框同样不接受输入（遮罩挡住鼠标，但焦点可能还在输入框里），输入内容回滚
@@ -8351,15 +8533,19 @@ export function parseHash(raw) {
         HEALTH_PAGE.items2 = 1;
         repaintHealthFromCache();
       });
-      // 每次打开都从「总体概览」页签、「无搜索、第 1 页」、自动上层高度开始（上次的状态不带过来）。
+      // 每次打开都从「总体概览」页签、「无搜索、第 1 页」、自动上层高度、默认窗口尺寸开始（上次的状态不带过来）。
       HEALTH_TAB = 'overview';
       HEALTH_SPLIT_H = 0;
+      // 窗口宽 / 高不缓存：每次打开都回到样式表默认尺寸（需要时当场拖，不记到下次）
+      HEALTH_WIN_W = 0;
+      HEALTH_WIN_H = 0;
       HEALTH_ITEM_SEARCH = '';
       HEALTH_ITEM2_SEARCH = '';
       HEALTH_ITEM_TAB = HEALTH_OPTS.items ? 'items' : 'items2';
       HEALTH_PAGE.peritem = 1;
       HEALTH_PAGE.items2 = 1;
       document.body.appendChild(backdrop);
+      applyHealthWinSize(backdrop); // 上次拖定的窗口尺寸（0 = 样式表默认）
       // 统计进行中：Tab 也锁在弹窗里 —— 否则能 Tab 到背景工具栏切主题 / 语言、开帮助，
       // 等于「统计时还能操作别的东西」。整轮统计期间直接吞掉 Tab（内容本就压着遮罩）。
       const onHoBusyKey = function (e) {
@@ -8471,6 +8657,19 @@ export function parseHash(raw) {
       };
     }
     function exportItemFieldOn(cfg, key) { return cfg.itemFields[key] !== false; }
+    // 配置关掉的格式 / 范围不选（配置优先于本地偏好与默认值）：依次回退到 默认值 → 任一可用项
+    function exportAllowedFormat(cfg, want) {
+      const ok = function (v) { return cfg.formats[v] !== false; };
+      if (ok(want)) return want;
+      if (ok(cfg.defaultFormat)) return cfg.defaultFormat;
+      return ['xlsx', 'csv'].filter(ok)[0] || cfg.defaultFormat;
+    }
+    function exportAllowedRange(cfg, want) {
+      const ok = function (v) { return cfg.ranges[v] !== false; };
+      if (ok(want)) return want;
+      if (ok(cfg.defaultRange)) return cfg.defaultRange;
+      return ['batch', 'include', 'exclude', 'filtered'].filter(ok)[0] || cfg.defaultRange;
+    }
     // 「固定勾选、不可取消」的 Item 级列（配置 requiredItemColumns，默认 TradeId / 报告渠道 / 结果）
     function exportRequiredItemCols() {
       const allowed = exportItemFields().map(function (f) { return f[0]; });
@@ -8584,9 +8783,11 @@ export function parseHash(raw) {
       });
       return {
         step: 1,
-        format: prefs.format === 'csv' ? 'csv' : cfg.defaultFormat,
+        // 配置可关闭某个格式 / 范围（`formats.csv=false` / `ranges.exclude=false` = 向导里不显示该项）：
+        // 本地偏好或默认值指向被关掉的项时，回退到仍然可用的项（配置优先于偏好，单/多批次一样）。
+        format: exportAllowedFormat(cfg, prefs.format === 'csv' ? 'csv' : cfg.defaultFormat),
         // 多批次没有「侧栏筛选结果」这个范围（侧栏是单批次上下文）→ 回退到「全部选中批次」
-        range: (EXPORT_SCOPE && cfg.defaultRange === 'filtered') ? 'batch' : cfg.defaultRange,
+        range: exportAllowedRange(cfg, (EXPORT_SCOPE && cfg.defaultRange === 'filtered') ? 'batch' : cfg.defaultRange),
         matchBy: prefs.matchBy === 'platformItemId' ? 'platformItemId' : cfg.defaultMatchBy,
         text: '',
         // 自定义导出目录（相对导出根的子目录或绝对路径，空 = 用配置 / 默认 exports）；只在本次向导内有效
@@ -9850,11 +10051,19 @@ export function parseHash(raw) {
         focusables[(i + step + focusables.length) % focusables.length].focus();
       };
       document.addEventListener('keydown', onExpBusyKey, true);
+      // 导出面板的关窗入口（✕ / 取消按钮 / ESC 共用）：导出进行中不关；多批次作用域一并清掉
+      const closeExp = function () {
+        if (st.busy) return;
+        backdrop.remove();
+        EXPORT_SCOPE = null;
+      };
+      backdrop.__escClose = closeExp;
       backdrop.addEventListener('click', function (e) {
-        if (e.target === backdrop || e.target.closest('.modal-close')) { if (!st.busy) { backdrop.remove(); EXPORT_SCOPE = null; } return; }
+        // 导出面板只允许显式关闭：右上角 ✕ / 取消按钮 / ESC（点遮罩外的背景不关，避免误点丢进度）
+        if (e.target.closest('.modal-close')) { closeExp(); return; }
         const tgt = e.target.closest('button');
         if (!tgt) return;
-        if (tgt.hasAttribute('data-exp-cancel')) { backdrop.remove(); EXPORT_SCOPE = null; return; }
+        if (tgt.hasAttribute('data-exp-cancel')) { closeExp(); return; }
         if (tgt.hasAttribute('data-exp-prev')) { if (st.step > 1 && !st.busy) { st.step -= 1; renderAll(); fitFieldCard(); } return; }
         if (tgt.hasAttribute('data-exp-next')) { if (!tgt.disabled) goNext(); return; }
         // 自定义导出目录：打开原生目录选择 / 恢复默认
@@ -11610,6 +11819,13 @@ export function parseHash(raw) {
           if (document.querySelector('.tw-backdrop[data-task-busy="1"]')) return;
           // 验证任务向导：全窗只有右上角的 ✕ 能关 —— ESC 一律不关（点遮罩也不关，见 task-wizard.js）
           if (document.querySelector('.tw-backdrop')) return;
+          // 统计结果 / 导出 / 统计选项：ESC 关**最上面那层**并走它自己的收尾（挂 backdrop.__escClose），
+          // 否则叠了两层时会关掉下面那层、留下孤儿弹窗。
+          const escModals = document.querySelectorAll('.modal-backdrop');
+          if (escModals.length) {
+            const escTop = escModals[escModals.length - 1];
+            if (typeof escTop.__escClose === 'function') { escTop.__escClose(); return; }
+          }
           if (document.querySelector('.modal-backdrop')) { closeModal(); return; }
           if (POPOVER.el) { closePopover(); return; }
           return;

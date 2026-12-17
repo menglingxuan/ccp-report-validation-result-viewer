@@ -165,9 +165,10 @@ test('UI：统计进行中锁定整个健康总览弹窗（✕ / 背景 / ESC / 
   assert.match(APP, /x\.setAttribute\('aria-disabled', on \? 'true' : 'false'\);/, '✕ 应有 aria-disabled');
   assert.match(HTML, /\.modal-backdrop\[data-ho-busy="1"\] \.modal-close \{ opacity: \.35; cursor: default; \}/, '锁定时 ✕ 应弱化');
 
-  // ② 鼠标：✕ / 遮罩外背景点击都不关窗。
+  // ② 鼠标：只有 ✕ 才关窗（且锁定时 ✕ 也不关）；点遮罩背景一律不关。
   const openBody = APP.slice(APP.indexOf('async function openHealthOverview()'));
-  assert.match(openBody, /if \(e\.target === backdrop \|\| e\.target\.closest\('\.modal-close'\)\) \{\s*if \(backdrop\.hasAttribute\('data-ho-busy'\)\) return;/, '锁定时不应被 ✕ / 背景点击关掉');
+  assert.match(openBody, /if \(e\.target\.closest\('\.modal-close'\)\) \{\s*if \(backdrop\.hasAttribute\('data-ho-busy'\)\) return;/, '锁定时不应被 ✕ 关掉');
+  assert.equal(/e\.target === backdrop/.test(openBody.slice(openBody.indexOf("backdrop.addEventListener('click', function (e) {"), openBody.indexOf("backdrop.addEventListener('change'"))), false, '统计结果面板不允许点遮罩背景关闭');
   // ③ 键盘：ESC 不关窗（全局 keydown 里在 closeModal() 之前拦），Tab 不出窗。
   assert.match(APP, /if \(document\.querySelector\('\.modal-backdrop\[data-ho-busy="1"\]'\)\) return;/, 'ESC 在统计进行中不应关窗');
   const escIdx = APP.indexOf("if (document.querySelector('.modal-backdrop[data-ho-busy=\"1\"]')) return;");

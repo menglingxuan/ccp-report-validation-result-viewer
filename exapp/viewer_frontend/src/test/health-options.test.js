@@ -61,7 +61,11 @@ test('持久化：配置默认值 + localStorage 叠加（带租户前缀，坏�
   assert.match(norm, /HEALTH_FILTER_KEYS\.forEach\(function \(k\) \{ if \(typeof raw\.filters\[k\] === 'boolean'\) o\.filters\[k\] = raw\.filters\[k\]; \}\);/, '过滤器开关读回');
   assert.equal(/typeof raw\.charts\[k\]/.test(APP), true, '只认布尔值，其它忽略');
   const save = bodyOf('function saveHealthOpts()');
-  assert.match(save, /localStorage\.setItem\(storageKey\(HEALTH_OPT_KEY\), JSON\.stringify\(HEALTH_OPTS\)\)/, '写 localStorage');
+  assert.match(save, /localStorage\.setItem\(storageKey\(HEALTH_OPT_KEY\), JSON\.stringify\(healthOptsPrefValue\(HEALTH_OPTS\)\)\)/, '写 localStorage（只写用户能改的项）');
+  // show（哪些项对用户可见 / 管理员锁定）永远以配置为准：不写进偏好、读偏好时也丢掉
+  const prefVal = bodyOf('function healthOptsPrefValue(o)');
+  assert.match(prefVal, /delete v\.show;/, '落盘前去掉 show');
+  assert.match(load, /if \(raw && typeof raw === 'object' && raw\.show !== undefined\) \{ raw = Object\.assign\(\{\}, raw\); delete raw\.show; \}/, '旧偏好里的 show 读取时丢弃（显隐回配置）');
 });
 
 test('独立设置窗口：按钮靠右带背景，点应用才生效（✕ / 遮罩 = 放弃）', () => {

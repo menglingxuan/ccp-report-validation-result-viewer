@@ -212,3 +212,42 @@ test('schema：healthOptions.show 与选项结构一一对应', () => {
     assert.equal(show.properties.filters.properties[k].default, true, 'show.filters.' + k + ' 默认 true');
   });
 });
+
+test('配置优先：被配置隐藏（show=false）的项，本地偏好改不动（多批次统计走同一份 HEALTH_OPTS）', () => {
+  const chartsSrc = APP.match(/const HEALTH_CHARTS = \[[^\]]*\];/)[0];
+  const keysSrc = APP.match(/const HEALTH_FILTER_KEYS = \[[^\]]*\];/)[0];
+  const defSrc = APP.match(/const HEALTH_OPT_DEFAULT = \{[\s\S]*?\n    \};/)[0];
+  const keySrc = APP.match(/const HEALTH_OPT_KEY = '[^']*';/)[0];
+  const factory = new Function('localStorage', 'HEALTH_CFG_OPTS', 'storageKey', [
+    keySrc, chartsSrc, keysSrc, defSrc,
+    bodyOf('function healthOptsDefault()'),
+    bodyOf('function normalizeHealthOpts(raw, base)'),
+    'function healthOptsConfigDefault() { return normalizeHealthOpts(HEALTH_CFG_OPTS, healthOptsDefault()); }',
+    bodyOf('function loadHealthOpts()'),
+    'return { loadHealthOpts: loadHealthOpts };',
+  ].join('\n'));
+  // 用户在 dev 点过「应用」留下的偏好（还带着旧版本存进去的 show）
+  const prefs = {
+    mode: 'fields', cards: true, dist: true, items: true, itemsPlatform: true,
+    charts: { overall: true, channel: true, failDist: true, productCat: true, product: true, platform: true },
+    filters: { date: true, channel: true, source: true, platform: true, category: true, product: true },
+    show: { cards: true, dist: true, charts: { failDist: true }, filters: { category: true, source: true } },
+  };
+  const prodCfg = JSON.parse(read(path.join(SRC_DIR, 'config-prod.json'))).healthOptions;
+  const o = factory({ getItem: () => JSON.stringify(prefs) }, prodCfg, (k) => k).loadHealthOpts();
+  assert.equal(o.cards, false, '配置隐藏的摘要卡：偏好改不动 → 仍是配置值 false');
+  assert.equal(o.dist, false, '配置隐藏的分布：偏好改不动');
+  assert.equal(o.charts.failDist, false, '配置隐藏的图表：偏好改不动');
+  assert.equal(o.filters.date, true, '配置隐藏的过滤器 = 管理员锁定，值仍取配置（照常生效）');
+  assert.equal(o.filters.category, false, '配置隐藏且默认关的过滤器：偏好也打不开');
+  assert.equal(o.show.cards, false, '显隐来自配置（旧偏好里的 show 被丢弃）');
+  assert.equal(o.show.charts.failDist, false);
+  assert.equal(o.show.filters.category, false);
+  assert.equal(o.show.filters.source, false);
+  // dev 口径（show 全开）：偏好照旧完全优先
+  const devCfg = JSON.parse(read(path.join(SRC_DIR, 'config-dev.json'))).healthOptions;
+  const o2 = factory({ getItem: () => JSON.stringify(prefs) }, devCfg, (k) => k).loadHealthOpts();
+  assert.equal(o2.cards, true, 'dev 下用户偏好仍优先');
+  assert.equal(o2.filters.category, true);
+  assert.equal(o2.show.cards, true, 'dev 配置没关这项 → 可见');
+});
